@@ -7,9 +7,14 @@ ideal-gas and liquid heat capacity) from `chemicals` and maps their coefficients
 onto the equation forms already used by :class:`pvttool.Component`, so the JSON
 schema is unchanged.
 
+Critical properties are taken from the best available quality-ranked source
+method (IUPAC, MATTHEWS, CRC, then PSRK, PD, YAWS, WEBBOOK, HEOS), skipping any
+value that fails a physical-plausibility check; the chosen method per property is
+recorded in the ``critical_source`` field.
+
 Coefficient mapping (validated against components already in the database)
 --------------------------------------------------------------------------
-Critical/scalar : chemicals.Tc/Pc/Vc/Zc/MW/acentric.omega  (MW g/mol -> kg/mol)
+Critical/scalar : chemicals.Tc/Pc/Vc/Zc (ranked methods) + MW/acentric.omega  (MW g/mol -> kg/mol)
 Vapor pressure  : Psat_data_Perrys2_8   (DIPPR 101) -> extended Antoine  [C1..C5]
 Enthalpy of vap : phase_change_data_Perrys2_150 (DIPPR 106) -> Watson    [C1*1000, C2..C4]
 Ideal-gas Cp    : Cp_data_Poling  Cp = R*(a0+a1*T+...) -> eq 2  [1000*R*a_i]
@@ -34,6 +39,27 @@ import pathlib
 import sys
 
 R = 8.314  # J/(mol*K) — must match Component's gas constant
+
+# Critical-property source methods in descending order of data quality.
+# High quality: IUPAC, MATTHEWS, CRC.  Acceptable: PSRK, PD, YAWS, WEBBOOK, HEOS.
+# (Methods not applicable to a given property, e.g. PD for Vc, are skipped.)
+CRIT_METHOD_ORDER = ("IUPAC", "MATTHEWS", "CRC", "PSRK", "PD", "YAWS", "WEBBOOK", "HEOS")
+
+
+def best_critical(fn, cas, lo, hi):
+    """Return (value, method) for the first quality-ranked method giving a
+    physically plausible value, falling back to the package default."""
+    for method in CRIT_METHOD_ORDER:
+        try:
+            val = fn(cas, method=method)
+        except Exception:
+            continue  # method not applicable to this property
+        if val is not None and lo <= float(val) <= hi:
+            return float(val), method
+    val = fn(cas)  # package-default selection
+    if val is not None and lo <= float(val) <= hi:
+        return float(val), "DEFAULT"
+    return None, None
 
 
 def _real(x):
@@ -93,29 +119,23 @@ def build_entry(cas, C, HC, PC, VP, pubchem_db):
         if cas not in tbl.index:
             raise KeyError(f"{cas} missing {label}")
 
-    Tc = C.Tc(cas)
-    Pc = C.Pc(cas)
-    Vc = C.Vc(cas)
-    Zc = C.Zc(cas)
+    # Critical properties: take the best quality-ranked, physically-plausible
+    # source per property.  The plausibility bounds reject mis-scaled values
+    # (e.g. `chemicals`' IUPAC Tc = 0.869 K for phenanthrene) so a lower-ranked
+    # but correct source (PSRK/YAWS/WEBBOOK) is used instead.
+    Tc, Tc_src = best_critical(C.Tc, cas, 50.0, 2000.0)
+    Pc, Pc_src = best_critical(C.Pc, cas, 1e4, 2e8)
+    Vc, Vc_src = best_critical(C.Vc, cas, 1e-5, 5e-3)
+    Zc, Zc_src = best_critical(C.Zc, cas, 0.1, 0.5)
     omega = C.acentric.omega(cas)
     MW = C.MW(cas)
     if None in (Tc, Pc, Vc, Zc, omega, MW):
-        raise KeyError(f"{cas} missing a scalar critical property")
-
-    # Physical-plausibility guard: `chemicals`' default method occasionally returns
-    # a mis-scaled value (e.g. Tc = 0.869 K for phenanthrene).  Reject such records
-    # rather than poison the database.
-    checks = {
-        "Tc [K]": (Tc, 50.0, 2000.0),
-        "Pc [Pa]": (Pc, 1e4, 2e8),
-        "Vc [m3/mol]": (Vc, 1e-5, 5e-3),
-        "Zc": (Zc, 0.1, 0.5),
-        "omega": (omega, -0.5, 2.0),
-        "MW [g/mol]": (MW, 1.0, 2000.0),
-    }
-    for label, (val, lo, hi) in checks.items():
-        if not (lo <= float(val) <= hi):
-            raise ValueError(f"{cas}: implausible {label} = {val}")
+        raise KeyError(f"{cas}: missing/implausible critical property")
+    if not (-0.5 <= float(omega) <= 2.0):
+        raise ValueError(f"{cas}: implausible acentric factor {omega}")
+    if not (1.0 <= float(MW) <= 2000.0):
+        raise ValueError(f"{cas}: implausible MW {MW}")
+    crit_sources = f"Tc:{Tc_src} Pc:{Pc_src} Vc:{Vc_src} Zc:{Zc_src}"
 
     meta = pubchem_db.search_CAS(cas)
     name = meta.common_name.strip().title()
@@ -196,6 +216,9 @@ def build_entry(cas, C, HC, PC, VP, pubchem_db):
         "dg_formation_ig": 0.0,  # Gibbs energy of formation not available in `chemicals`
         "ds_ideal_gas": s0,
         "dh_combustion": dh_comb,
+        # Provenance (informational; ignored by the runtime Component loader).
+        "data_source": "chemicals",
+        "critical_source": crit_sources,
     }
 
 
@@ -210,7 +233,20 @@ def main():
     db_path = repo / "src" / "pvttool" / "data" / "puredata.json"
     db = json.loads(db_path.read_text())
 
-    # CAS of components already present (skip these).
+    # Provenance: tag pre-existing rows as "builtin" the first time this runs.
+    n = len(db["component_name"])
+    if "data_source" not in db:
+        db["data_source"] = ["builtin"] * n
+        db["critical_source"] = [""] * n
+
+    # Idempotent refresh: drop rows previously added by this script so a re-run
+    # (e.g. after improving the source-method selection) rebuilds them cleanly,
+    # while never touching the original builtin components.
+    keep = [i for i, s in enumerate(db["data_source"]) if s != "chemicals"]
+    if len(keep) != len(db["data_source"]):
+        db = {key: [col[i] for i in keep] for key, col in db.items()}
+
+    # CAS of the builtin components (skip these as candidates).
     existing = set()
     for nm in db["component_name"]:
         try:

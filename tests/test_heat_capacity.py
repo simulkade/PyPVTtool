@@ -40,7 +40,15 @@ def test_liquid_cp_dippr114_real_and_reasonable():
 
 # --- newly imported chemicals ---
 
-NEW_CHEMICALS = ["Tetrahydrofuran", "1,4-Dioxane", "Dichloromethane", "1-Octanol"]
+# Phenanthrene is included as a regression: `chemicals`' default (IUPAC) reports a
+# mis-scaled Tc = 0.869 K; the quality-ranked lookup must recover Tc ~ 873 K.
+NEW_CHEMICALS = [
+    "Tetrahydrofuran",
+    "1,4-Dioxane",
+    "Dichloromethane",
+    "1-Octanol",
+    "Phenanthrene",
+]
 
 
 @pytest.mark.parametrize("name", NEW_CHEMICALS)

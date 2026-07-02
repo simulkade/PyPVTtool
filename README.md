@@ -32,7 +32,7 @@ from pvttool import (
     stability_test, vle_flash, FlashOptions,
 )
 
-# 1. Load components from the built-in database (253 compounds)
+# 1. Load components from the built-in database (254 compounds)
 comps = add_components(["Methane", "Ethane", "n-Decane"])
 
 # 2. Create a mixture at T = 300 K, P = 5 MPa
@@ -205,7 +205,7 @@ uv run python examples/01_vle_flash_methanol_water.py
 
 ## Component database
 
-Pure-component data lives in `src/pvttool/data/puredata.json` (253 compounds) and
+Pure-component data lives in `src/pvttool/data/puredata.json` (254 compounds) and
 is loaded lazily by `Component.from_database`. Each record carries critical
 properties plus the coefficients for four temperature-dependent correlations:
 
@@ -229,6 +229,15 @@ uv pip install chemicals          # build-time only; not a runtime dependency
 python scripts/add_chemicals.py --dry-run   # preview what would be added
 python scripts/add_chemicals.py             # append to puredata.json
 ```
+
+Critical properties are drawn from the best available quality-ranked source
+method — `IUPAC`, `MATTHEWS`, `CRC` first, then `PSRK`, `PD`, `YAWS`, `WEBBOOK`,
+`HEOS` — skipping any value that fails the plausibility check (this recovers, for
+example, phenanthrene, whose default `chemicals` source reports a mis-scaled
+`Tc = 0.869 K`). Each record records its origin in a `data_source` field
+(`builtin` vs `chemicals`) and the chosen method per critical property in
+`critical_source`, so the script is idempotent: re-running it refreshes the
+imported rows in place without touching the original builtin components.
 
 The runtime library has **no dependency** on `chemicals` — the script only runs
 at build time to regenerate the JSON data file.
