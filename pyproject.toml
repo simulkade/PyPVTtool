@@ -10,6 +10,9 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "pytest-cov"]
+# Build-time only: used by scripts/add_chemicals.py to extend the component
+# database. Not required to use the library at runtime.
+data = ["chemicals>=1.5"]
 
 [build-system]
 requires = ["hatchling"]

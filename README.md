@@ -32,7 +32,7 @@ from pvttool import (
     stability_test, vle_flash, FlashOptions,
 )
 
-# 1. Load components from the built-in database (231 compounds)
+# 1. Load components from the built-in database (253 compounds)
 comps = add_components(["Methane", "Ethane", "n-Decane"])
 
 # 2. Create a mixture at T = 300 K, P = 5 MPa
@@ -200,6 +200,38 @@ Run one with:
 ```bash
 uv run python examples/01_vle_flash_methanol_water.py
 ```
+
+---
+
+## Component database
+
+Pure-component data lives in `src/pvttool/data/puredata.json` (253 compounds) and
+is loaded lazily by `Component.from_database`. Each record carries critical
+properties plus the coefficients for four temperature-dependent correlations:
+
+| Property | Equation form |
+|---|---|
+| Vapor pressure | Extended Antoine / DIPPR-101: `exp(C1 + C2/T + C3·lnT + C4·T^C5)` |
+| Enthalpy of vaporization | Watson / DIPPR-106 |
+| Ideal-gas Cp | polynomial in T (eq 2) or DIPPR-107 hyperbolic (eq 1) |
+| Liquid Cp | DIPPR-100 polynomial in T (eq 1) or DIPPR-114 (eq 2) |
+
+### Adding more chemicals
+
+`scripts/add_chemicals.py` extends the database from the
+[`chemicals`](https://chemicals.readthedocs.io) package. It reads critical
+properties and the DIPPR correlation coefficients, maps them onto the equation
+forms above, validates each record for physical plausibility, and appends any
+chemical not already present (matched by CAS):
+
+```bash
+uv pip install chemicals          # build-time only; not a runtime dependency
+python scripts/add_chemicals.py --dry-run   # preview what would be added
+python scripts/add_chemicals.py             # append to puredata.json
+```
+
+The runtime library has **no dependency** on `chemicals` — the script only runs
+at build time to regenerate the JSON data file.
 
 ---
 

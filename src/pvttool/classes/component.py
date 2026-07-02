@@ -27,22 +27,26 @@ def _dh_vap(Tr: float, coef: list[float]) -> float:
     return coef[0] * (1.0 - Tr) ** exp / 1000.0
 
 
-def _cp_liq_1(Tr: float, coef: list[float]) -> float:
-    """Polynomial in Tr: (c0 + c1*Tr + c2*Tr^2 + c3*Tr^3 + c4*Tr^4) / 1000 [J/(mol*K)]."""
-    return (coef[0] + coef[1] * Tr + coef[2] * Tr**2 + coef[3] * Tr**3 + coef[4] * Tr**4) / 1000.0
+def _cp_liq_1(T: float, coef: list[float]) -> float:
+    """DIPPR-100 polynomial in T: (c0 + c1*T + c2*T^2 + c3*T^3 + c4*T^4) / 1000 [J/(mol*K)]."""
+    return (coef[0] + coef[1] * T + coef[2] * T**2 + coef[3] * T**3 + coef[4] * T**4) / 1000.0
 
 
 def _cp_liq_2(Tr: float, coef: list[float]) -> float:
-    """Riedel form: (c0^2/(1-Tr) + c1 - 2*c0*c2*(1-Tr) - ...) / 1000 [J/(mol*K)]."""
+    """DIPPR-114 form in t = 1 - Tr:
+
+    (c0^2/t + c1 - 2*c0*c2*t - c0*c3*t^2 - c2^2*t^3/3 - c2*c3*t^4/2 - c3^2*t^5/5) / 1000
+    [J/(mol*K)].
+    """
     dt = 1.0 - Tr
     val = (
         coef[0] ** 2 / dt
         + coef[1]
         - 2.0 * coef[0] * coef[2] * dt
         - coef[0] * coef[3] * dt**2
-        - coef[2] ** (2.0 / 3.0) * dt**3
+        - coef[2] ** 2 / 3.0 * dt**3
         - coef[2] * coef[3] / 2.0 * dt**4
-        - coef[3] ** (2.0 / 5.0) * dt**5
+        - coef[3] ** 2 / 5.0 * dt**5
     )
     return val / 1000.0
 
@@ -206,9 +210,11 @@ class Component:
         float
             Liquid heat capacity [J/(mol*K)].
         """
-        Tr = T / self.Tc
         if self.cp_liq_eq_num == 1:
-            return _cp_liq_1(Tr, self.cp_liq_coefs)
+            # DIPPR-100: polynomial in absolute temperature T.
+            return _cp_liq_1(T, self.cp_liq_coefs)
+        # DIPPR-114 (Riedel form): polynomial in reduced temperature.
+        Tr = T / self.Tc
         return _cp_liq_2(Tr, self.cp_liq_coefs)
 
     def cp_ig(self, T: float) -> float:
