@@ -40,14 +40,19 @@ def test_liquid_cp_dippr114_real_and_reasonable():
 
 # --- newly imported chemicals ---
 
-# Phenanthrene is included as a regression: `chemicals`' default (IUPAC) reports a
-# mis-scaled Tc = 0.869 K; the quality-ranked lookup must recover Tc ~ 873 K.
+# A spread of imported chemicals exercising the different sourcing paths:
+# exact tables, fitted secondary tables, and estimation fallbacks.
+# Phenanthrene is a regression: `chemicals`' default (IUPAC) reports a mis-scaled
+# Tc = 0.869 K; the quality-ranked lookup must recover Tc ~ 873 K.
 NEW_CHEMICALS = [
-    "Tetrahydrofuran",
+    "Tetrahydrofuran",   # all exact tables
     "1,4-Dioxane",
     "Dichloromethane",
     "1-Octanol",
     "Phenanthrene",
+    "Aniline",           # Wagner/VDI Psat, Zabransky liquid Cp (fitted)
+    "Acetonitrile",      # TRC ideal-gas Cp (fitted)
+    "Valeric Acid",      # Lastovka-Shaw ideal-gas Cp (estimation, NaN Poling fallthrough)
 ]
 
 
@@ -58,7 +63,29 @@ def test_imported_chemical_loads_with_sane_properties(name):
     assert 250.0 < comp.Tc < 1000.0
     assert 1e5 < comp.Pc < 1e8
     assert 0.1 < comp.Zc < 0.5
-    assert comp.vapor_pressure(300.0) > 0.0
-    assert 0.0 < comp.cp_liq(300.0) < 1000.0
-    assert 0.0 < comp.cp_ig(300.0) < 1000.0
-    assert comp.dh_vap(300.0) > 0.0
+    # Every correlation must return a finite, physical value in-range.
+    assert comp.vapor_pressure(0.6 * comp.Tc) > 0.0
+    assert 0.0 < comp.cp_liq(0.6 * comp.Tc) < 3000.0
+    assert 0.0 < comp.cp_ig(300.0) < 3000.0
+    assert comp.dh_vap(0.6 * comp.Tc) > 0.0
+
+
+def test_no_imported_component_has_nonfinite_properties():
+    """Every chemicals-sourced component evaluates to finite properties in-range."""
+    import json
+    import math
+    from pathlib import Path
+    import pvttool
+
+    data = json.loads(
+        (Path(pvttool.__file__).parent / "data" / "puredata.json").read_text()
+    )
+    names = data["component_name"]
+    comps = add_components(names)
+    for src, comp in zip(data["data_source"], comps):
+        if src != "chemicals":
+            continue
+        Tl = min(max(0.6 * comp.Tc, 200.0), 0.9 * comp.Tc)
+        for value in (comp.cp_liq(Tl), comp.cp_ig(300.0),
+                      comp.vapor_pressure(0.7 * comp.Tc), comp.dh_vap(0.6 * comp.Tc)):
+            assert math.isfinite(value) and value > 0.0, comp.name

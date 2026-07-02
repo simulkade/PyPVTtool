@@ -1,33 +1,42 @@
 """Extend src/pvttool/data/puredata.json with components from the `chemicals` package.
 
-This is a build-time script (not imported at runtime — the toolbox has no runtime
+Build-time script (not imported at runtime — the toolbox keeps no runtime
 dependency on `chemicals`).  It pulls pure-component critical properties and the
-temperature-dependent correlations (vapor pressure, enthalpy of vaporization,
-ideal-gas and liquid heat capacity) from `chemicals` and maps their coefficients
-onto the equation forms already used by :class:`pvttool.Component`, so the JSON
-schema is unchanged.
+four temperature-dependent correlations used by :class:`pvttool.Component`
+(vapor pressure, enthalpy of vaporization, ideal-gas Cp, liquid Cp) and maps them
+onto the equation forms already used by the toolbox, so the JSON schema is
+unchanged.
 
-Critical properties are taken from the best available quality-ranked source
-method (IUPAC, MATTHEWS, CRC, then PSRK, PD, YAWS, WEBBOOK, HEOS), skipping any
-value that fails a physical-plausibility check; the chosen method per property is
-recorded in the ``critical_source`` field.
+Data sourcing
+-------------
+Critical properties (Tc, Pc, Vc, Zc) use the best quality-ranked source method
+(IUPAC, MATTHEWS, CRC, then PSRK, PD, YAWS, WEBBOOK, HEOS) that passes a
+physical-plausibility check.
 
-Coefficient mapping (validated against components already in the database)
---------------------------------------------------------------------------
-Critical/scalar : chemicals.Tc/Pc/Vc/Zc (ranked methods) + MW/acentric.omega  (MW g/mol -> kg/mol)
-Vapor pressure  : Psat_data_Perrys2_8   (DIPPR 101) -> extended Antoine  [C1..C5]
-Enthalpy of vap : phase_change_data_Perrys2_150 (DIPPR 106) -> Watson    [C1*1000, C2..C4]
-Ideal-gas Cp    : Cp_data_Poling  Cp = R*(a0+a1*T+...) -> eq 2  [1000*R*a_i]
-Liquid Cp       : Cp_data_Perry_Table_153_100 (DIPPR 100) -> eq 1        [A..E]
+Each temperature-dependent correlation is resolved from the best available
+source, preferring real fitted data and falling back to estimation:
 
-Only chemicals that have the *full* set of experimental correlations above are
-added, matching the data quality of the existing database.  Chemicals already in
-the database (matched by CAS) are skipped.
+    vapor pressure : Perrys2_8 (DIPPR-101, exact) -> WagnerMcGarry / VDI_PPDS_3 /
+                     AntoineExtended (fit) -> Ambrose-Walton (estimate)
+    dHvap          : Perrys2_150 (DIPPR-106, exact) -> VDI_PPDS_4 (fit) -> MK (estimate)
+    ideal-gas Cp   : Poling (exact) -> TRC (fit) -> Lastovka-Shaw (estimate)
+    liquid Cp      : Perry-153 (DIPPR-100/114, exact) -> Zabransky (fit)
+                     -> Rowlinson-Poling (estimate)
+
+When a source is not already in the toolbox's equation form, its correlation is
+sampled over the valid temperature range and least-squares fitted to that form
+(polynomials for Cp; log-linear for Psat and Watson dHvap).  Every record stores
+its provenance in ``data_source`` (builtin / chemicals), ``critical_source`` and
+``thermal_source``.
+
+A chemical is added only if it has real vapor-pressure data (any Psat table) plus
+plausible critical properties and a parseable formula.  Chemicals already present
+(matched by CAS) are skipped; rows this script previously added are refreshed.
 
 Usage
 -----
-    python scripts/add_chemicals.py           # add all fully-covered new chemicals
-    python scripts/add_chemicals.py --dry-run # report what would be added, write nothing
+    python scripts/add_chemicals.py            # add all eligible new chemicals
+    python scripts/add_chemicals.py --dry-run  # report only, write nothing
 """
 
 from __future__ import annotations
@@ -37,35 +46,14 @@ import json
 import math
 import pathlib
 import sys
+import warnings
+
+import numpy as np
 
 R = 8.314  # J/(mol*K) — must match Component's gas constant
 
-# Critical-property source methods in descending order of data quality.
-# High quality: IUPAC, MATTHEWS, CRC.  Acceptable: PSRK, PD, YAWS, WEBBOOK, HEOS.
-# (Methods not applicable to a given property, e.g. PD for Vc, are skipped.)
+# Critical-property source methods, best quality first.
 CRIT_METHOD_ORDER = ("IUPAC", "MATTHEWS", "CRC", "PSRK", "PD", "YAWS", "WEBBOOK", "HEOS")
-
-
-def best_critical(fn, cas, lo, hi):
-    """Return (value, method) for the first quality-ranked method giving a
-    physically plausible value, falling back to the package default."""
-    for method in CRIT_METHOD_ORDER:
-        try:
-            val = fn(cas, method=method)
-        except Exception:
-            continue  # method not applicable to this property
-        if val is not None and lo <= float(val) <= hi:
-            return float(val), method
-    val = fn(cas)  # package-default selection
-    if val is not None and lo <= float(val) <= hi:
-        return float(val), "DEFAULT"
-    return None, None
-
-
-def _real(x):
-    """Coerce an informational range endpoint to a plain finite float (0.0 if not)."""
-    x = getattr(x, "real", x)
-    return float(x) if math.isfinite(x) else 0.0
 
 
 def _import_chemicals():
@@ -86,43 +74,245 @@ def _import_chemicals():
 
 
 # ---------------------------------------------------------------------------
-# Correlation evaluators (mirror pvttool.Component, for self-validation only)
+# Critical-property lookup
 # ---------------------------------------------------------------------------
 
-def _psat(T, c):
-    return math.exp(c[0] + c[1] / T + c[2] * math.log(T) + c[3] * T ** c[4])
+def best_critical(fn, cas, lo, hi):
+    """First quality-ranked method giving a plausible value (else package default)."""
+    for method in CRIT_METHOD_ORDER:
+        try:
+            val = fn(cas, method=method)
+        except Exception:
+            continue
+        if val is not None and lo <= float(val) <= hi:
+            return float(val), method
+    val = fn(cas)
+    if val is not None and lo <= float(val) <= hi:
+        return float(val), "DEFAULT"
+    return None, None
 
 
-def _dhvap(T, Tc, c):
+# ---------------------------------------------------------------------------
+# Fitting helpers: sample a correlation and fit it to a toolbox equation form
+# ---------------------------------------------------------------------------
+
+def _sample(f, Tlo, Thi, n=40):
+    T = np.linspace(Tlo, Thi, n)
+    y = np.array([f(t) for t in T], dtype=float)
+    if not np.all(np.isfinite(y)):
+        raise ValueError("non-finite correlation samples")
+    return T, y
+
+
+def _polyfit_cp(f, Tlo, Thi):
+    """Fit Cp(T) [J/mol/K] to (c0 + c1*T + ... + c4*T^4)/1000; return 5 coefs.
+
+    Fits in a scaled variable u = T/Thi for numerical conditioning, then rescales.
+    """
+    T, y = _sample(f, Tlo, Thi)
+    if np.any(y <= 0):
+        raise ValueError("non-positive Cp samples")
+    u = T / Thi
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", np.exceptions.RankWarning)
+        b = np.polyfit(u, 1000.0 * y, 4)[::-1]  # low -> high order in u
+    coefs = [float(b[i] / Thi**i) for i in range(5)]
+    _check_cp_fit(coefs, T, y)
+    return coefs
+
+
+def _eval_cp(coefs, T):
+    return sum(coefs[i] * T**i for i in range(5)) / 1000.0
+
+
+def _cp_liq_2(Tr, c):
+    """DIPPR-114 evaluator (mirrors pvttool.Component._cp_liq_2)."""
+    dt = 1.0 - Tr
+    return (c[0] ** 2 / dt + c[1] - 2.0 * c[0] * c[2] * dt - c[0] * c[3] * dt**2
+            - c[2] ** 2 / 3.0 * dt**3 - c[2] * c[3] / 2.0 * dt**4
+            - c[3] ** 2 / 5.0 * dt**5) / 1000.0
+
+
+def _check_cp_fit(coefs, T, y, tol=0.04):
+    yhat = np.array([_eval_cp(coefs, t) for t in T])
+    if np.max(np.abs(yhat - y) / np.abs(y)) > tol:
+        raise ValueError("poor Cp fit")
+
+
+def _fit_psat(f, Tlo, Thi):
+    """Fit ln P = C1 + C2/T + C3*ln(T) + C4*T^2; return DIPPR-101 coefs [C1..C4, 2].
+
+    The extra T^2 term (C5 = 2) captures near-critical curvature the plain
+    Antoine form misses, while keeping the fit linear in the coefficients.
+    """
+    T, P = _sample(f, Tlo, Thi)
+    if np.any(P <= 0):
+        raise ValueError("non-positive Psat samples")
+    A = np.column_stack([np.ones_like(T), 1.0 / T, np.log(T), T**2])
+    c, *_ = np.linalg.lstsq(A, np.log(P), rcond=None)
+    coefs = [float(c[0]), float(c[1]), float(c[2]), float(c[3]), 2.0]
+    Ph = np.exp(A @ c)
+    if np.max(np.abs(Ph - P) / P) > 0.05:
+        raise ValueError("poor Psat fit")
+    return coefs
+
+
+def _fit_hvap(f, Tc, Tlo, Thi):
+    """Fit Hvap = c0*(1-Tr)^(c1 + c2*Tr) / 1000; return Watson coefs [c0, c1, c2, 0].
+
+    The Tr-dependent exponent (matching the toolbox's Watson form) tracks the
+    DIPPR-106 curvature far better than a constant exponent, and the fit stays
+    linear in [ln c0, c1, c2].
+    """
+    T, H = _sample(f, Tlo, Thi)
+    if np.any(H <= 0):
+        raise ValueError("non-positive Hvap samples")
     Tr = T / Tc
-    return c[0] * (1.0 - Tr) ** (c[1] + c[2] * Tr + c[3] * Tr ** 2) / 1000.0
+    ln1mTr = np.log(1.0 - Tr)
+    A = np.column_stack([np.ones_like(Tr), ln1mTr, Tr * ln1mTr])
+    c, *_ = np.linalg.lstsq(A, np.log(1000.0 * H), rcond=None)
+    coefs = [float(math.exp(c[0])), float(c[1]), float(c[2]), 0.0]
+    Hh = np.exp(A @ c) / 1000.0
+    if np.max(np.abs(Hh - H) / H) > 0.05:
+        raise ValueError("poor Hvap fit")
+    return coefs
 
 
-def _cp_ig(T, c):
-    return (c[0] + c[1] * T + c[2] * T**2 + c[3] * T**3 + c[4] * T**4) / 1000.0
+# ---------------------------------------------------------------------------
+# Per-property resolvers -> (eq_num, coefs, T_range, source_label)
+# ---------------------------------------------------------------------------
+
+def resolve_psat(cas, ctx):
+    C, VP = ctx["C"], ctx["VP"]
+    Tc, Pc, omega = ctx["Tc"], ctx["Pc"], ctx["omega"]
+
+    t = VP.Psat_data_Perrys2_8
+    if cas in t.index:  # DIPPR-101 == extended Antoine (exact)
+        r = t.loc[cas]
+        if _finite(r.C1, r.C2, r.C3, r.C4, r.C5, r.Tmin, r.Tmax):
+            return [float(r.C1), float(r.C2), float(r.C3), float(r.C4), float(r.C5)], \
+                [float(r.Tmin), float(r.Tmax)], "Perry8"
+
+    for name, fn, cols in (
+        ("WagnerMcGarry", VP.Wagner_original, ("A", "B", "C", "D")),
+        ("VDI_PPDS_3", VP.Wagner, ("A", "B", "C", "D")),
+    ):
+        tbl = getattr(VP, f"Psat_data_{name}")
+        if cas in tbl.index:
+            r = tbl.loc[cas]
+            args = [float(r[c]) for c in cols]
+            f = lambda T, a=args: fn(T, Tc, Pc, *a)
+            lo = max(float(getattr(r, "Tmin", 0.40 * Tc)) or 0.40 * Tc, 0.40 * Tc)
+            coefs = _fit_psat(f, lo, 0.98 * Tc)
+            return coefs, [lo, 0.98 * Tc], f"{name}(fit)"
+
+    # estimation
+    f = lambda T: VP.Ambrose_Walton(T, Tc, Pc, omega)
+    coefs = _fit_psat(f, 0.45 * Tc, 0.98 * Tc)
+    return coefs, [0.45 * Tc, 0.98 * Tc], "AmbroseWalton(est)"
 
 
-def _cp_liq(T, c):
-    return (c[0] + c[1] * T + c[2] * T**2 + c[3] * T**3 + c[4] * T**4) / 1000.0
+def resolve_hvap(cas, ctx):
+    PC = ctx["PC"]
+    Tc, omega = ctx["Tc"], ctx["omega"]
+
+    t = PC.phase_change_data_Perrys2_150
+    if cas in t.index:  # DIPPR-106 == Watson (exact; C1 -> J/kmol basis)
+        r = t.loc[cas]
+        if _finite(r.C1, r.C2, r.C3, r.C4, r.Tmin, r.Tmax):
+            return [float(r.C1) * 1000.0, float(r.C2), float(r.C3), float(r.C4)], \
+                [float(r.Tmin), float(r.Tmax)], "Perry150"
+
+    tbl = PC.phase_change_data_VDI_PPDS_4
+    if cas in tbl.index:
+        r = tbl.loc[cas]
+        a = [float(r[c]) for c in ("A", "B", "C", "D", "E")]
+        f = lambda T: PC.PPDS12(T, Tc, *a)
+        lo, hi = 0.40 * Tc, 0.95 * Tc
+        return _fit_hvap(f, Tc, lo, hi), [lo, hi], "VDI_PPDS_4(fit)"
+
+    f = lambda T: PC.MK(T, Tc, omega)  # estimation
+    lo, hi = 0.40 * Tc, 0.95 * Tc
+    return _fit_hvap(f, Tc, lo, hi), [lo, hi], "MK(est)"
+
+
+def resolve_cp_ig(cas, ctx):
+    """Return (coefs, T_range, source, callable) — eq 2 (polynomial in T)."""
+    C, HC = ctx["C"], ctx["HC"]
+
+    t = HC.Cp_data_Poling
+    if cas in t.index:  # Poling: Cp = R*(a0+a1*T+...); exact map to eq 2
+        r = t.loc[cas]
+        if _finite(r.a0, r.a1, r.a2, r.a3, r.a4, r.Tmin, r.Tmax):
+            coefs = [1000.0 * R * float(v) for v in (r.a0, r.a1, r.a2, r.a3, r.a4)]
+            rng = [float(r.Tmin), float(r.Tmax)]
+            return coefs, rng, "Poling", (lambda T: _eval_cp(coefs, T))
+
+    tt = HC.TRC_gas_data
+    if cas in tt.index:
+        r = tt.loc[cas]
+        a = [float(r[f"a{i}"]) for i in range(8)]
+        f = lambda T: HC.TRCCp(T, *a)
+        # Restrict to the process-relevant window; a quartic cannot track the
+        # full 50-3000 K TRC range to tolerance.
+        lo, hi = max(float(r.Tmin), 200.0), min(float(r.Tmax), 1000.0)
+        coefs = _polyfit_cp(f, lo, hi)
+        return coefs, [lo, hi], "TRC(fit)", (lambda T: _eval_cp(coefs, T))
+
+    # estimation (Lastovka-Shaw)
+    sim = ctx["sim_var"]
+    MW = ctx["MW"]
+    f = lambda T: HC.Lastovka_Shaw(T, sim, MW=MW)
+    lo, hi = 200.0, 1000.0
+    coefs = _polyfit_cp(f, lo, hi)
+    return coefs, [lo, hi], "LastovkaShaw(est)", (lambda T: _eval_cp(coefs, T))
+
+
+def resolve_cp_liq(cas, ctx):
+    """Return (eq_num, coefs, T_range, source)."""
+    HC = ctx["HC"]
+    Tc, omega = ctx["Tc"], ctx["omega"]
+    cpig = ctx["cp_ig_callable"]
+
+    t100 = HC.Cp_data_Perry_Table_153_100
+    if cas in t100.index:  # DIPPR-100 poly-in-T (exact map to eq 1)
+        r = t100.loc[cas]
+        if _finite(r.A, r.B, r.C, r.D, r.E, r.Tmin, r.Tmax):
+            return 1, [float(r[c]) for c in ("A", "B", "C", "D", "E")], \
+                [float(r.Tmin), float(r.Tmax)], "Perry100"
+
+    t114 = HC.Cp_data_Perry_Table_153_114
+    if cas in t114.index:  # DIPPR-114 (exact map to eq 2)
+        r = t114.loc[cas]
+        if _finite(r.A, r.B, r.C, r.D, r.Tmin, r.Tmax):
+            return 2, [float(r[c]) for c in ("A", "B", "C", "D")] + [0.0], \
+                [float(r.Tmin), float(r.Tmax)], "Perry114"
+
+    for dname in ("zabransky_dict_iso_p", "zabransky_dict_const_p", "zabransky_dict_sat_p"):
+        d = getattr(HC, dname)
+        obj = d.get(cas)
+        if obj is not None:
+            lo = float(getattr(obj, "Tmin", 0.35 * Tc))
+            # Stay clear of the near-critical divergence in the quasipolynomial.
+            hi = min(float(getattr(obj, "Tmax", 0.90 * Tc)), 0.90 * Tc)
+            if hi - lo < 20.0:
+                continue
+            coefs = _polyfit_cp(obj.calculate, lo, hi)
+            return 1, coefs, [lo, hi], "Zabransky(fit)"
+
+    # estimation: Rowlinson-Poling needs ideal-gas Cp at each T
+    lo, hi = 0.40 * Tc, 0.90 * Tc
+    f = lambda T: HC.Rowlinson_Poling(T, Tc, omega, cpig(T))
+    coefs = _polyfit_cp(f, lo, hi)
+    return 1, coefs, [lo, hi], "RowlinsonPoling(est)"
 
 
 # ---------------------------------------------------------------------------
 
-def build_entry(cas, C, HC, PC, VP, pubchem_db):
-    """Build a single component record (dict of scalar/list fields) or raise KeyError."""
-    psat = HC and getattr(VP, "Psat_data_Perrys2_8")
-    hvap = getattr(PC, "phase_change_data_Perrys2_150")
-    cpig = getattr(HC, "Cp_data_Poling")
-    cpliq = getattr(HC, "Cp_data_Perry_Table_153_100")
+def build_entry(cas, ctx):
+    """Build a single component record, or raise on missing/implausible data."""
+    C, pubchem_db = ctx["C"], ctx["pubchem_db"]
 
-    for tbl, label in [(psat, "Psat"), (hvap, "Hvap"), (cpig, "CpIg"), (cpliq, "CpL")]:
-        if cas not in tbl.index:
-            raise KeyError(f"{cas} missing {label}")
-
-    # Critical properties: take the best quality-ranked, physically-plausible
-    # source per property.  The plausibility bounds reject mis-scaled values
-    # (e.g. `chemicals`' IUPAC Tc = 0.869 K for phenanthrene) so a lower-ranked
-    # but correct source (PSRK/YAWS/WEBBOOK) is used instead.
     Tc, Tc_src = best_critical(C.Tc, cas, 50.0, 2000.0)
     Pc, Pc_src = best_critical(C.Pc, cas, 1e4, 2e8)
     Vc, Vc_src = best_critical(C.Vc, cas, 1e-5, 5e-3)
@@ -135,37 +325,45 @@ def build_entry(cas, C, HC, PC, VP, pubchem_db):
         raise ValueError(f"{cas}: implausible acentric factor {omega}")
     if not (1.0 <= float(MW) <= 2000.0):
         raise ValueError(f"{cas}: implausible MW {MW}")
-    crit_sources = f"Tc:{Tc_src} Pc:{Pc_src} Vc:{Vc_src} Zc:{Zc_src}"
 
     meta = pubchem_db.search_CAS(cas)
     name = meta.common_name.strip().title()
     formula = meta.formula
+    atoms = C.simple_formula_parser(formula)
+    sim_var = C.similarity_variable(atoms, MW)
 
-    # --- vapor pressure: DIPPR 101 == extended Antoine (direct) ---
-    p = psat.loc[cas]
-    psat_coefs = [float(p.C1), float(p.C2), float(p.C3), float(p.C4), float(p.C5)]
-    psat_T = [float(p.Tmin), float(p.Tmax)]
+    ctx = {**ctx, "Tc": Tc, "Pc": Pc, "Vc": Vc, "Zc": Zc, "omega": omega,
+           "MW": MW, "sim_var": sim_var}
+
+    psat_coefs, psat_T, psat_src = resolve_psat(cas, ctx)
+    dhv_coefs, dhv_T, dhv_src = resolve_hvap(cas, ctx)
+    cpig_coefs, cpig_T, cpig_src, cpig_f = resolve_cp_ig(cas, ctx)
+    ctx["cp_ig_callable"] = cpig_f
+    cpl_eq, cpl_coefs, cpl_T, cpl_src = resolve_cp_liq(cas, ctx)
+
+    # Final safety net: every stored correlation must evaluate to a finite,
+    # positive value at the midpoint of its own validity range.
+    for coefs, rng, fn in (
+        (psat_coefs, psat_T, lambda T: _psat(T, psat_coefs)),
+        (cpig_coefs, cpig_T, lambda T: _eval_cp(cpig_coefs, T)),
+    ):
+        v = fn(0.5 * (rng[0] + rng[1]))
+        if not (math.isfinite(v) and v > 0):
+            raise ValueError(f"{name}: non-finite/negative correlation")
+    Tmid_cpl = 0.5 * (cpl_T[0] + cpl_T[1])
+    cpl_mid = _eval_cp(cpl_coefs + [0.0] * 5, Tmid_cpl) if cpl_eq == 1 \
+        else _cp_liq_2(Tmid_cpl / Tc, cpl_coefs)
+    if not (math.isfinite(cpl_mid) and cpl_mid > 0):
+        raise ValueError(f"{name}: non-finite/negative liquid Cp")
+
+    # informational property ranges
     psat_p = [_real(_psat(psat_T[0], psat_coefs)), _real(_psat(psat_T[1], psat_coefs))]
-
-    # --- enthalpy of vaporization: DIPPR 106 == Watson (C1 -> J/kmol basis) ---
-    h = hvap.loc[cas]
-    dhv_coefs = [float(h.C1) * 1000.0, float(h.C2), float(h.C3), float(h.C4)]
-    dhv_T = [float(h.Tmin), float(h.Tmax)]
     dhv_range = [_real(_dhvap(dhv_T[0], Tc, dhv_coefs)), 0.0]
+    cpig_range = [_real(_eval_cp(cpig_coefs, cpig_T[0])), _real(_eval_cp(cpig_coefs, cpig_T[1]))]
+    cpl_range = [_real(_eval_cp(cpl_coefs + [0.0] * 5, cpl_T[0])),
+                 _real(_eval_cp(cpl_coefs + [0.0] * 5, cpl_T[1]))] if cpl_eq == 1 else [0.0, 0.0]
 
-    # --- ideal-gas Cp: Poling R*(a0+a1*T+...) -> equation 2 poly-in-T ---
-    g = cpig.loc[cas]
-    cpig_coefs = [1000.0 * R * float(v) for v in (g.a0, g.a1, g.a2, g.a3, g.a4)]
-    cpig_T = [float(g.Tmin), float(g.Tmax)]
-    cpig_range = [_real(_cp_ig(cpig_T[0], cpig_coefs)), _real(_cp_ig(cpig_T[1], cpig_coefs))]
-
-    # --- liquid Cp: DIPPR 100 poly-in-T -> equation 1 (direct) ---
-    l = cpliq.loc[cas]
-    cpl_coefs = [float(v) for v in (l.A, l.B, l.C, l.D, l.E)]
-    cpl_T = [float(l.Tmin), float(l.Tmax)]
-    cpl_range = [_real(_cp_liq(cpl_T[0], cpl_coefs)), _real(_cp_liq(cpl_T[1], cpl_coefs))]
-
-    # --- formation / combustion (informational; not used in calculations) ---
+    # formation / combustion (informational; not used in calculations)
     try:
         dhf = float(C.Hfg(cas)) if C.Hfg(cas) is not None else 0.0
     except Exception:
@@ -180,23 +378,14 @@ def build_entry(cas, C, HC, PC, VP, pubchem_db):
     except Exception:
         dh_comb = 0.0
 
-    # --- sanity: all correlations must be finite & positive over their range ---
-    for T in (psat_T[0], sum(psat_T) / 2, psat_T[1]):
-        if not math.isfinite(_psat(T, psat_coefs)):
-            raise ValueError(f"{name}: non-finite Psat")
-    if not (0.0 < _cp_ig(cpig_T[0], cpig_coefs) < 5000):
-        raise ValueError(f"{name}: implausible Cp_ig")
-    if not (0.0 < _cp_liq(cpl_T[0], cpl_coefs) < 5000):
-        raise ValueError(f"{name}: implausible Cp_liq")
+    thermal_src = f"Psat:{psat_src} Hvap:{dhv_src} CpIg:{cpig_src} CpL:{cpl_src}"
+    crit_src = f"Tc:{Tc_src} Pc:{Pc_src} Vc:{Vc_src} Zc:{Zc_src}"
 
     return name, {
         "component_name": name,
         "component_formula": formula,
-        "MW": MW / 1000.0,  # g/mol -> kg/mol
-        "Tc": Tc,
-        "Pc": Pc,
-        "Vc": Vc,
-        "Zc": Zc,
+        "MW": MW / 1000.0,
+        "Tc": Tc, "Pc": Pc, "Vc": Vc, "Zc": Zc,
         "acentric_factor": omega,
         "vapor_pressure_coefs": psat_coefs,
         "vapor_pressure_T_range": psat_T,
@@ -204,8 +393,8 @@ def build_entry(cas, C, HC, PC, VP, pubchem_db):
         "dh_vaporization_coefs": dhv_coefs,
         "dh_vaporization_T_range": dhv_T,
         "dh_vaporization_dhv_range": dhv_range,
-        "liquid_heat_capacity_equation_num": 1,
-        "liquid_heat_capacity_coef": cpl_coefs,
+        "liquid_heat_capacity_equation_num": cpl_eq,
+        "liquid_heat_capacity_coef": cpl_coefs + [0.0] * (5 - len(cpl_coefs)),
         "liquid_heat_capacity_T_range": cpl_T,
         "liquid_heat_capacity_cp_range": cpl_range,
         "ideal_gas_heat_capacity_equation_num": 2,
@@ -213,40 +402,68 @@ def build_entry(cas, C, HC, PC, VP, pubchem_db):
         "ideal_gas_heat_capacity_T_range": cpig_T,
         "ideal_gas_heat_capacity_cp_range": cpig_range,
         "dh_formation_ig": dhf,
-        "dg_formation_ig": 0.0,  # Gibbs energy of formation not available in `chemicals`
+        "dg_formation_ig": 0.0,
         "ds_ideal_gas": s0,
         "dh_combustion": dh_comb,
-        # Provenance (informational; ignored by the runtime Component loader).
         "data_source": "chemicals",
-        "critical_source": crit_sources,
+        "critical_source": crit_src,
+        "thermal_source": thermal_src,
     }
 
 
+# --- toolbox-form evaluators (self-validation of informational ranges) ---
+
+def _psat(T, c):
+    return math.exp(c[0] + c[1] / T + c[2] * math.log(T) + c[3] * T ** c[4])
+
+
+def _dhvap(T, Tc, c):
+    Tr = T / Tc
+    return c[0] * (1.0 - Tr) ** (c[1] + c[2] * Tr + c[3] * Tr**2) / 1000.0
+
+
+def _real(x):
+    x = getattr(x, "real", x)
+    return float(x) if math.isfinite(x) else 0.0
+
+
+def _finite(*vals):
+    """True iff every value is a finite real number (guards direct-map tables
+    that occasionally carry NaN coefficients or temperature bounds)."""
+    try:
+        return all(math.isfinite(float(v)) for v in vals)
+    except (TypeError, ValueError):
+        return False
+
+
+# ---------------------------------------------------------------------------
+
+PROVENANCE_DEFAULTS = {"data_source": "builtin", "critical_source": "", "thermal_source": ""}
+
+
 def main():
-    ap = argparse.ArgumentParser(description=__doc__)
+    ap = argparse.ArgumentParser(description="Extend puredata.json from `chemicals`.")
     ap.add_argument("--dry-run", action="store_true", help="report only; write nothing")
     args = ap.parse_args()
 
     C, HC, PC, VP, CAS_from_any, pubchem_db = _import_chemicals()
+    ctx = {"C": C, "HC": HC, "PC": PC, "VP": VP, "pubchem_db": pubchem_db}
 
     repo = pathlib.Path(__file__).parent.parent
     db_path = repo / "src" / "pvttool" / "data" / "puredata.json"
     db = json.loads(db_path.read_text())
-
-    # Provenance: tag pre-existing rows as "builtin" the first time this runs.
     n = len(db["component_name"])
-    if "data_source" not in db:
-        db["data_source"] = ["builtin"] * n
-        db["critical_source"] = [""] * n
 
-    # Idempotent refresh: drop rows previously added by this script so a re-run
-    # (e.g. after improving the source-method selection) rebuilds them cleanly,
-    # while never touching the original builtin components.
+    # Provenance columns (tag pre-existing rows as builtin the first time).
+    for key, default in PROVENANCE_DEFAULTS.items():
+        if key not in db:
+            db[key] = [default] * n
+
+    # Idempotent refresh: drop rows previously added by this script.
     keep = [i for i, s in enumerate(db["data_source"]) if s != "chemicals"]
     if len(keep) != len(db["data_source"]):
         db = {key: [col[i] for i in keep] for key, col in db.items()}
 
-    # CAS of the builtin components (skip these as candidates).
     existing = set()
     for nm in db["component_name"]:
         try:
@@ -254,20 +471,17 @@ def main():
         except Exception:
             pass
 
-    # Candidates: full experimental dataset available.
-    candidates = (
-        set(getattr(HC, "Cp_data_Poling").index)
-        & set(getattr(HC, "Cp_data_Perry_Table_153_100").index)
-        & set(getattr(VP, "Psat_data_Perrys2_8").index)
-        & set(getattr(PC, "phase_change_data_Perrys2_150").index)
-    )
-    new_cas = sorted(candidates - existing)
+    # Candidate gate: any chemical with real vapor-pressure fit data.
+    psat_cas = set()
+    for name in ("Psat_data_Perrys2_8", "Psat_data_WagnerMcGarry", "Psat_data_VDI_PPDS_3"):
+        psat_cas |= set(getattr(VP, name).index)
+    new_cas = sorted(psat_cas - existing)
 
     added, skipped = [], []
     existing_names = {n.strip().lower() for n in db["component_name"]}
     for cas in new_cas:
         try:
-            name, entry = build_entry(cas, C, HC, PC, VP, pubchem_db)
+            name, entry = build_entry(cas, ctx)
         except Exception as e:
             skipped.append((cas, str(e)))
             continue
@@ -279,19 +493,14 @@ def main():
             db[key].append(value)
         added.append(name)
 
-    added.sort()
-    print(f"Added {len(added)} chemicals:")
-    for n in added:
-        print(f"  + {n}")
-    if skipped:
-        print(f"\nSkipped {len(skipped)} (incomplete/invalid data).")
-
+    print(f"Added {len(added)} chemicals; skipped {len(skipped)}.")
     if args.dry_run:
+        print("\n".join(f"  + {n}" for n in sorted(added)))
         print("\n[dry-run] no file written.")
         return
 
     db_path.write_text(json.dumps(db, indent=2))
-    print(f"\nWrote {len(db['component_name'])} components to {db_path}")
+    print(f"Wrote {len(db['component_name'])} components to {db_path}")
 
 
 if __name__ == "__main__":

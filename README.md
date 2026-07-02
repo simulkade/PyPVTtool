@@ -32,7 +32,7 @@ from pvttool import (
     stability_test, vle_flash, FlashOptions,
 )
 
-# 1. Load components from the built-in database (254 compounds)
+# 1. Load components from the built-in database (508 compounds)
 comps = add_components(["Methane", "Ethane", "n-Decane"])
 
 # 2. Create a mixture at T = 300 K, P = 5 MPa
@@ -205,7 +205,7 @@ uv run python examples/01_vle_flash_methanol_water.py
 
 ## Component database
 
-Pure-component data lives in `src/pvttool/data/puredata.json` (254 compounds) and
+Pure-component data lives in `src/pvttool/data/puredata.json` (508 compounds) and
 is loaded lazily by `Component.from_database`. Each record carries critical
 properties plus the coefficients for four temperature-dependent correlations:
 
@@ -219,10 +219,7 @@ properties plus the coefficients for four temperature-dependent correlations:
 ### Adding more chemicals
 
 `scripts/add_chemicals.py` extends the database from the
-[`chemicals`](https://chemicals.readthedocs.io) package. It reads critical
-properties and the DIPPR correlation coefficients, maps them onto the equation
-forms above, validates each record for physical plausibility, and appends any
-chemical not already present (matched by CAS):
+[`chemicals`](https://chemicals.readthedocs.io) package:
 
 ```bash
 uv pip install chemicals          # build-time only; not a runtime dependency
@@ -230,14 +227,30 @@ python scripts/add_chemicals.py --dry-run   # preview what would be added
 python scripts/add_chemicals.py             # append to puredata.json
 ```
 
-Critical properties are drawn from the best available quality-ranked source
-method — `IUPAC`, `MATTHEWS`, `CRC` first, then `PSRK`, `PD`, `YAWS`, `WEBBOOK`,
-`HEOS` — skipping any value that fails the plausibility check (this recovers, for
-example, phenanthrene, whose default `chemicals` source reports a mis-scaled
-`Tc = 0.869 K`). Each record records its origin in a `data_source` field
-(`builtin` vs `chemicals`) and the chosen method per critical property in
-`critical_source`, so the script is idempotent: re-running it refreshes the
-imported rows in place without touching the original builtin components.
+A chemical is added if it has real vapor-pressure data plus plausible critical
+properties and a parseable formula. Each correlation is taken from the **best
+available source**, preferring real fitted data and falling back to estimation
+only for gaps:
+
+| Property | Preference order (real data → estimation) |
+|---|---|
+| Vapor pressure | Perry DIPPR-101 (exact) → Wagner / VDI (fit) → Ambrose-Walton (est.) |
+| Enthalpy of vaporization | Perry DIPPR-106 (exact) → VDI PPDS (fit) → MK CSP (est.) |
+| Ideal-gas Cp | Poling (exact) → TRC (fit) → Lastovka-Shaw (est.) |
+| Liquid Cp | Perry DIPPR-100/114 (exact) → Zabransky (fit) → Rowlinson-Poling (est.) |
+
+When a source is not already in the toolbox's equation form, its correlation is
+sampled and least-squares fitted to that form (polynomials for Cp; log-linear for
+Psat and Watson dHvap), and the fit is rejected if it exceeds a few-percent
+tolerance. Critical properties use the best quality-ranked method (`IUPAC`,
+`MATTHEWS`, `CRC`, then `PSRK`, `PD`, `YAWS`, `WEBBOOK`, `HEOS`), skipping any
+value that fails a plausibility check (this recovers, e.g., phenanthrene, whose
+default source reports a mis-scaled `Tc = 0.869 K`).
+
+Provenance is recorded per record: `data_source` (`builtin` vs `chemicals`),
+`critical_source` (method per critical property) and `thermal_source` (source per
+correlation). The script is idempotent — re-running it refreshes the imported
+rows in place, never touching the original builtin components.
 
 The runtime library has **no dependency** on `chemicals` — the script only runs
 at build time to regenerate the JSON data file.
