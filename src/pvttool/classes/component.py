@@ -165,6 +165,12 @@ class Component:
     # Extra fields for activity models (UNIQUAC)
     uniquacR: float = 0.0
     uniquacQ: float = 0.0
+    # CAS registry number, where known
+    cas: str = ""
+    # UNIFAC subgroups by variant: {"UNIFAC": {subgroup number: count}, ...}
+    unifac_groups: dict = field(default_factory=dict)
+    # Mathias-Copeman constants (c1, c2, c3) of the SRK alpha function, for PSRK
+    mathias_copeman: Optional[tuple] = None
 
     def vapor_pressure(self, T: float) -> float:
         """Return saturation pressure [Pa] at temperature T [K].
@@ -235,6 +241,50 @@ class Component:
         elif self.cp_ig_eq_num == 2:
             return _cp_ig_2(T, self.cp_ig_coefs)
         return _cp_ig_3(T, self.cp_ig_coefs)
+
+    @classmethod
+    def from_critical(
+        cls,
+        name: str,
+        Tc: float,
+        Pc: float,
+        acentric_factor: float,
+        *,
+        MW: float = math.nan,
+        formula: str = "",
+        cas: str = "",
+        unifac_groups: dict | None = None,
+        mathias_copeman: tuple | None = None,
+    ) -> "Component":
+        """A component known by its critical constants only (for a cubic
+        equation of state); its temperature-dependent correlations are
+        absent (NaN).
+
+        Parameters
+        ----------
+        name : str
+        Tc : float
+            Critical temperature [K].
+        Pc : float
+            Critical pressure [Pa].
+        acentric_factor : float
+        MW : float, optional
+            Molar mass [kg/mol].
+        formula, cas : str, optional
+        unifac_groups : dict, optional
+            UNIFAC subgroups by variant.
+        mathias_copeman : tuple, optional
+            ``(c1, c2, c3)`` for PSRK.
+        """
+        nan5 = [math.nan] * 5
+        return cls(name=name, formula=formula, MW=MW, Tc=Tc, Pc=Pc, Vc=math.nan,
+                   Zc=math.nan, acentric_factor=acentric_factor, psat_coefs=nan5,
+                   psat_T_range=[math.nan, math.nan], dh_vap_coefs=nan5[:4],
+                   dh_vap_T_range=[math.nan, math.nan], cp_liq_eq_num=1,
+                   cp_liq_coefs=nan5, cp_liq_T_range=[math.nan, math.nan], cp_ig_eq_num=2,
+                   cp_ig_coefs=nan5, cp_ig_T_range=[math.nan, math.nan], dhf_ig=math.nan,
+                   dgf_ig=math.nan, ds_ig=math.nan, dh_comb=math.nan, cas=cas,
+                   unifac_groups=dict(unifac_groups or {}), mathias_copeman=mathias_copeman)
 
     @classmethod
     def from_database(cls, name: str) -> "Component":

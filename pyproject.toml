@@ -11,8 +11,10 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "pytest-cov"]
 # Build-time only: used by scripts/add_chemicals.py to extend the component
-# database. Not required to use the library at runtime.
-data = ["chemicals>=1.5"]
+# database, and by scripts/convert_unifac.py to write the UNIFAC tables. Not required to use the library at runtime.
+data = ["chemicals>=1.5", "thermo>=0.6"]
+# UNIFAC groups from a SMILES string (pvttool.groups), by ugropy.
+groups = ["ugropy>=3.2"]
 
 [build-system]
 requires = ["hatchling"]

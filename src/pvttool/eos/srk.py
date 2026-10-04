@@ -83,11 +83,13 @@ def srkeos(
     return z_liq, z_vap, fugacity, HR, props
 
 
-def _fugacity_srk(thermo, x, bip, ai, bi, a, b, A_coef, B_coef, zz, T, mixture):
-    """Compute fugacity coefficients for SRK EOS."""
+def _fugacity_srk(thermo, x, bip, ai, bi, a, b, A_coef, B_coef, zz, T, mixture, Q=None):
+    """Compute fugacity coefficients for SRK EOS (``Q``: the MHV constants
+    ``[q1, q2]`` where they are not the mixing rule's defaults)."""
     mr = thermo.mixing_rule
     s1 = _S1_SRK
     N = len(x)
+    p = mixture.pressure
 
     if mr == 1:
         part1 = bi / b * (zz - 1.0) - np.log(zz - B_coef)
@@ -113,7 +115,9 @@ def _fugacity_srk(thermo, x, bip, ai, bi, a, b, A_coef, B_coef, zz, T, mixture):
         return np.exp(logfi)
 
     q2 = 0.0
-    if mr == 3:
+    if Q is not None:
+        q1, q2 = float(Q[0]), float(Q[1])
+    elif mr == 3:
         q1 = -0.593
     else:
         q1, q2 = -0.478, -0.0047

@@ -141,6 +141,16 @@ is a dict of residual properties.
 | `preos` | Peng–Robinson (1976) |
 | `srkeos` | Soave–Redlich–Kwong (1972) |
 | `pr78eos` | Peng–Robinson with 1978 alpha correction (better for ω > 0.491) |
+| `psrkeos` | PSRK: SRK + Mathias–Copeman alpha + MHV1 (q1 = −0.64663) + UNIFAC (PSRK table) |
+
+`psrkeos` takes the Mathias–Copeman constants from `Component.mathias_copeman`
+(`mathias_copeman(cas)` looks up ChemSep's PSRK table, 350 components); without
+them it is SRK. Two helpers work with any of the equations of state:
+
+| Function | Description |
+|---|---|
+| `eos_vapor_pressure(component, T, thermo=None)` | A pure component's vapour pressure (PSRK by default) |
+| `fugacity_coefficient_infinite_dilution(solute, solvent, x_solvent, T, P)` | A solute's fugacity coefficient at infinite dilution in a liquid |
 
 **Residual properties** (keys of the `props` dict):
 
@@ -162,6 +172,26 @@ All share the signature `g_ert, gamma = model(T, x, components, bip)`.
 | `nrtl` | Non-Random Two-Liquid |
 | `wilson` | Wilson model |
 | `uniquac` | Universal Quasi-Chemical |
+| `unifac`, `unifac_dortmund`, `unifac_psrk`, `unifac_model(variant)` | UNIFAC group contribution: reads `Component.unifac_groups[variant]` |
+
+**UNIFAC** (`pvttool.activity.unifac`) has six parameter tables (`UNIFAC_VARIANTS`),
+each with its references (`unifac_parameters(variant).references`): `"UNIFAC"`
+(original, VLE), `"UNIFAC-LLE"` (Magnussen et al. 1981), `"UNIFAC 2.0"` (matrix
+completed by machine learning, Hayer et al. 2025), `"Dortmund"` (modified UNIFAC,
+2016 public matrix), `"Dortmund 2.0"` and `"PSRK"`. The tables are those the
+`thermo` package ships, written to `src/pvttool/data/unifac/` by
+`scripts/convert_unifac.py`. `unifac_gammas(T, x, groups, variant)` and
+`gamma_infinite(T, solute, solvent, x_solvent, variant)` take the groups directly.
+
+`pvttool.groups.unifac_groups(smiles, variant)` finds a molecule's subgroups with
+ugropy (optional: `pip install 'pvttool[groups]'`).
+
+```python
+from pvttool import gamma_infinite
+from pvttool.groups import unifac_groups
+
+gamma_infinite(298.15, unifac_groups("c1ccccc1"), [unifac_groups("O")])  # 2413
+```
 
 ### Mixing rules
 
@@ -169,7 +199,7 @@ All share the signature `g_ert, gamma = model(T, x, components, bip)`.
 |---|---|---|
 | 1 | van der Waals | No activity model needed |
 | 2 | Huron–Vidal (HV) | Requires activity model |
-| 3 | Modified HV-1 (MHV1) | Requires activity model |
+| 3 | Modified HV-1 (MHV1) | Requires activity model (PSRK: its own q1) |
 | 4 | Modified HV-2 (MHV2) | Requires activity model |
 
 ### Convenience functions

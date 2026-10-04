@@ -21,10 +21,26 @@ from pvttool.classes.flash_options import FlashOptions
 from pvttool.eos.pr import preos
 from pvttool.eos.srk import srkeos
 from pvttool.eos.pr78 import pr78eos
+from pvttool.eos.psrk import (
+    psrkeos,
+    eos_vapor_pressure,
+    fugacity_coefficient_infinite_dilution,
+    mathias_copeman,
+)
 
 from pvttool.activity.nrtl import nrtl
 from pvttool.activity.wilson import wilson
 from pvttool.activity.uniquac import uniquac
+from pvttool.activity.unifac import (
+    UNIFAC_VARIANTS,
+    unifac,
+    unifac_dortmund,
+    unifac_psrk,
+    unifac_model,
+    unifac_gammas,
+    unifac_parameters,
+    gamma_infinite,
+)
 
 from pvttool.flash.vle import vle_flash, vle_flash_negative
 from pvttool.flash.lle import lle_flash
@@ -43,9 +59,12 @@ __all__ = [
     # Classes
     "Component", "BIP", "Mixture", "ThermoModel", "FlashOptions",
     # EOS
-    "preos", "srkeos", "pr78eos",
+    "preos", "srkeos", "pr78eos", "psrkeos",
+    "eos_vapor_pressure", "fugacity_coefficient_infinite_dilution", "mathias_copeman",
     # Activity models
     "nrtl", "wilson", "uniquac",
+    "UNIFAC_VARIANTS", "unifac", "unifac_dortmund", "unifac_psrk", "unifac_model",
+    "unifac_gammas", "unifac_parameters", "gamma_infinite",
     # Flash
     "vle_flash", "vle_flash_negative", "lle_flash",
     "bubble_pressure", "bubble_temperature",

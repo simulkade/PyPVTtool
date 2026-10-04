@@ -1,0 +1,332 @@
+"""UNIFAC group-contribution activity coefficient model.
+
+Variants (:data:`UNIFAC_VARIANTS`), each a table of subgroups and main-group
+interaction parameters in ``data/unifac/`` (written by
+``scripts/convert_unifac.py``, with its references):
+
+* ``"UNIFAC"``: original UNIFAC (Fredenslund et al. 1975), vapour-liquid
+  parameters (the public DDBST matrix, Hansen et al. 1991, Wittig et al. 2003);
+* ``"UNIFAC-LLE"``: original UNIFAC, liquid-liquid parameters (Magnussen et
+  al. 1981);
+* ``"UNIFAC 2.0"``: original UNIFAC's groups, the matrix refitted and completed
+  by machine learning (Hayer et al. 2025);
+* ``"Dortmund"``: modified UNIFAC (Dortmund) (Weidlich and Gmehling 1987; the
+  public matrix of Constantinescu and Gmehling 2016);
+* ``"Dortmund 2.0"``: modified UNIFAC's groups, the matrix completed by machine
+  learning (Hayer et al. 2025);
+* ``"PSRK"``: the gE model of the PSRK equation of state (Holderbaum and
+  Gmehling 1991; Horstmann et al. 2005).
+
+The original form (UNIFAC, LLE, 2.0, PSRK) has the Staverman-Guggenheim
+combinatorial part; the Dortmund form takes ``r^(3/4)`` in its volume
+fraction.  The residual part's ``Psi_mn = exp(-(a + b T + c T^2) / T)``,
+with ``b = c = 0`` in the original and LLE tables.
+
+A component's groups are a mapping ``{subgroup number: count}`` in its
+variant's numbering (:func:`pvttool.groups.unifac_groups` gives them from a
+SMILES string).  A solute at infinite dilution is a mole fraction of 0: the
+expressions hold there (:func:`gamma_infinite`).
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Mapping, Sequence
+
+import numpy as np
+
+
+_DATA = Path(__file__).parent.parent / "data" / "unifac"
+
+#: The variants, by name, with their parameter files.
+UNIFAC_VARIANTS = {
+    "UNIFAC": "unifac",
+    "UNIFAC-LLE": "unifac_lle",
+    "UNIFAC 2.0": "unifac_2",
+    "Dortmund": "dortmund",
+    "Dortmund 2.0": "dortmund_2",
+    "PSRK": "psrk",
+}
+
+
+class UnifacError(ValueError):
+    """A mixture the variant cannot describe."""
+
+
+class UnknownSubgroup(UnifacError):
+    """A subgroup number the variant's table does not have."""
+
+
+class MissingInteraction(UnifacError):
+    """A pair of main groups with no interaction parameter in the table.
+
+    Attributes
+    ----------
+    pairs : list[tuple[str, str]]
+        The main groups' names, each pair once.
+    """
+
+    def __init__(self, variant: str, pairs: list[tuple[str, str]]):
+        self.variant = variant
+        self.pairs = pairs
+        super().__init__(f"{variant}: no interaction parameters for "
+                         + ", ".join(f"{a}/{b}" for a, b in pairs))
+
+
+@dataclass(frozen=True)
+class Subgroup:
+    """A UNIFAC subgroup: its name, main group, volume ``R`` and area ``Q``."""
+
+    number: int
+    name: str
+    main: int
+    R: float
+    Q: float
+
+
+@dataclass(frozen=True)
+class UnifacParameters:
+    """A variant's parameter table.
+
+    Attributes
+    ----------
+    variant : str
+        The variant's name (a key of :data:`UNIFAC_VARIANTS`).
+    form : str
+        ``"original"`` or ``"dortmund"``.
+    subgroups : dict[int, Subgroup]
+    main_groups : dict[int, str]
+        Main group names by number.
+    interactions : dict[tuple[int, int], tuple[float, float, float]]
+        ``(a, b, c)`` [K, -, 1/K] by ordered pair of main groups ``(m, n)``.
+    references : tuple[str, ...]
+    doc : str
+    """
+
+    variant: str
+    form: str
+    subgroups: dict
+    main_groups: dict
+    interactions: dict
+    references: tuple
+    doc: str
+
+    def subgroup_by_name(self, name: str) -> Subgroup:
+        """The subgroup called ``name`` (case and spaces ignored)."""
+        key = name.replace(" ", "").upper()
+        for g in self.subgroups.values():
+            if g.name.replace(" ", "").upper() == key:
+                return g
+        raise UnknownSubgroup(f"{self.variant}: no subgroup {name!r}")
+
+
+@functools.lru_cache(maxsize=None)
+def unifac_parameters(variant: str = "UNIFAC") -> UnifacParameters:
+    """The parameter table of ``variant`` (see :data:`UNIFAC_VARIANTS`).
+
+    Raises
+    ------
+    KeyError
+        If the variant is unknown.
+    """
+    if variant not in UNIFAC_VARIANTS:
+        raise KeyError(f"no UNIFAC variant {variant!r}; the variants are "
+                       f"{', '.join(UNIFAC_VARIANTS)}")
+    with open(_DATA / f"{UNIFAC_VARIANTS[variant]}.json", encoding="utf-8") as f:
+        d = json.load(f)
+    subgroups = {int(n): Subgroup(int(n), g["name"], g["main"], g["R"], g["Q"])
+                 for n, g in d["subgroups"].items()}
+    inter = {(int(m), int(n)): tuple(v)
+             for m, row in d["interactions"].items() for n, v in row.items()}
+    return UnifacParameters(variant=variant, form=d["form"], subgroups=subgroups,
+                            main_groups={int(k): v for k, v in d["main_groups"].items()},
+                            interactions=inter, references=tuple(d["references"]),
+                            doc=d["doc"])
+
+
+@dataclass(frozen=True)
+class _Setup:
+    """The arrays of a set of components under one variant."""
+
+    nu: np.ndarray        # (n_components, n_groups) counts
+    R: np.ndarray         # (n_groups,)
+    Q: np.ndarray
+    r: np.ndarray         # (n_components,)
+    q: np.ndarray
+    a: np.ndarray         # (n_groups, n_groups) interaction a, b, c by subgroup
+    b: np.ndarray
+    c: np.ndarray
+    form: str
+
+
+def _setup(groups: Sequence[Mapping[int, int]], variant: str) -> _Setup:
+    p = unifac_parameters(variant)
+    numbers = sorted({int(k) for g in groups for k in g})
+    unknown = [k for k in numbers if k not in p.subgroups]
+    if unknown:
+        raise UnknownSubgroup(f"{variant}: no subgroup {unknown}")
+    sg = [p.subgroups[k] for k in numbers]
+    nu = np.array([[float(g.get(k, 0)) for k in numbers] for g in groups])
+    R = np.array([s.R for s in sg])
+    Q = np.array([s.Q for s in sg])
+    n = len(sg)
+    a, b, c = np.zeros((n, n)), np.zeros((n, n)), np.zeros((n, n))
+    missing = []
+    for i, si in enumerate(sg):
+        for j, sj in enumerate(sg):
+            if si.main == sj.main:
+                continue
+            v = p.interactions.get((si.main, sj.main))
+            if v is None:
+                pair = tuple(sorted((p.main_groups.get(si.main, str(si.main)),
+                                     p.main_groups.get(sj.main, str(sj.main)))))
+                if pair not in missing:
+                    missing.append(pair)
+                continue
+            a[i, j], b[i, j], c[i, j] = v
+    if missing:
+        raise MissingInteraction(variant, missing)
+    return _Setup(nu=nu, R=R, Q=Q, r=nu @ R, q=nu @ Q, a=a, b=b, c=c, form=p.form)
+
+
+def _ln_gamma(s: _Setup, T: float, x: np.ndarray) -> np.ndarray:
+    # Combinatorial part
+    V = s.r / (x @ s.r)
+    F = s.q / (x @ s.q)
+    if s.form == "dortmund":
+        r34 = s.r ** 0.75
+        Vp = r34 / (x @ r34)
+        ln_c = 1.0 - Vp + np.log(Vp) - 5.0 * s.q * (1.0 - V / F + np.log(V / F))
+    else:
+        ln_c = 1.0 - V + np.log(V) - 5.0 * s.q * (1.0 - V / F + np.log(V / F))
+
+    # Residual part: Psi[m, n] between subgroups (by their main groups)
+    psi = np.exp(-(s.a + s.b * T + s.c * T * T) / T)
+
+    def ln_Gamma(X: np.ndarray) -> np.ndarray:
+        """ln Gamma_k for group mole fractions X (rows: mixtures)."""
+        theta = X * s.Q
+        theta = theta / theta.sum(axis=-1, keepdims=True)
+        S = theta @ psi                              # S[., k] = sum_m theta_m psi_mk
+        return s.Q * (1.0 - np.log(S) - (theta / S) @ psi.T)
+
+    X_mix = x @ s.nu
+    X_mix = X_mix / X_mix.sum()
+    X_pure = s.nu / s.nu.sum(axis=1, keepdims=True)  # each component alone
+    ln_G_mix = ln_Gamma(X_mix)
+    ln_G_pure = ln_Gamma(X_pure)
+    ln_r = (s.nu * (ln_G_mix[None, :] - ln_G_pure)).sum(axis=1)
+    return ln_c + ln_r
+
+
+def unifac_gammas(
+    T: float,
+    x: Sequence[float],
+    groups: Sequence[Mapping[int, int]],
+    variant: str = "UNIFAC",
+) -> tuple[float, np.ndarray]:
+    """Activity coefficients by UNIFAC.
+
+    Parameters
+    ----------
+    T : float
+        Temperature [K].
+    x : sequence of float, shape (n,)
+        Mole fractions (a component at infinite dilution has 0).
+    groups : sequence of mapping
+        Each component's subgroups, ``{subgroup number: count}``, in the
+        variant's numbering.
+    variant : str
+        One of :data:`UNIFAC_VARIANTS`.
+
+    Returns
+    -------
+    g_ert : float
+        Excess Gibbs energy over RT [-].
+    gamma : np.ndarray, shape (n,)
+        Activity coefficients.
+
+    Raises
+    ------
+    UnknownSubgroup, MissingInteraction
+        If the variant's table cannot describe the mixture.
+    """
+    x = np.asarray(x, dtype=float)
+    ln_g = _ln_gamma(_setup(groups, variant), float(T), x)
+    return float(x @ ln_g), np.exp(ln_g)
+
+
+def gamma_infinite(
+    T: float,
+    solute: Mapping[int, int],
+    solvent: Sequence[Mapping[int, int]],
+    x_solvent: Sequence[float] | None = None,
+    variant: str = "UNIFAC",
+) -> float:
+    """The activity coefficient of ``solute`` at infinite dilution in a
+    solvent of one or more components.
+
+    Parameters
+    ----------
+    T : float
+        Temperature [K].
+    solute : mapping
+        The solute's subgroups.
+    solvent : sequence of mapping
+        The solvent's components' subgroups.
+    x_solvent : sequence of float, optional
+        The solvent's composition (default: a single component; required for
+        more than one).  It is normalised.
+    variant : str
+        One of :data:`UNIFAC_VARIANTS`.
+
+    Returns
+    -------
+    float
+        ``gamma_inf`` of the solute [-] (mole-fraction scale, the pure liquid
+        as reference).
+    """
+    if x_solvent is None:
+        if len(solvent) != 1:
+            raise ValueError("gamma_infinite: give x_solvent for a mixed solvent")
+        x_solvent = [1.0]
+    xs = np.asarray(x_solvent, dtype=float)
+    x = np.concatenate([[0.0], xs / xs.sum()])
+    _, g = unifac_gammas(T, x, [solute, *solvent], variant)
+    return float(g[0])
+
+
+def unifac_model(variant: str = "UNIFAC"):
+    """An activity model for :class:`~pvttool.ThermoModel` (signature
+    ``(T, x, components, bip) -> (g_ert, gamma)``) by the UNIFAC ``variant``.
+
+    It reads each component's ``unifac_groups[variant]`` (its subgroups in the
+    variant's numbering); the binary interaction parameters are not used.
+    """
+    unifac_parameters(variant)
+
+    def model(T: float, x: np.ndarray, components: list, bip=None) -> tuple[float, np.ndarray]:
+        groups = []
+        for c in components:
+            g = (getattr(c, "unifac_groups", None) or {}).get(variant)
+            if not g:
+                raise UnifacError(f"{variant}: component {c.name!r} has no groups for it "
+                                  f"(Component.unifac_groups[{variant!r}])")
+            groups.append(g)
+        return unifac_gammas(T, x, groups, variant)
+
+    model.__name__ = f"unifac_{UNIFAC_VARIANTS[variant]}"
+    model.__doc__ = f"UNIFAC ({variant}) activity model."
+    model.variant = variant
+    return model
+
+
+#: The original UNIFAC as an activity model.
+unifac = unifac_model("UNIFAC")
+#: The modified UNIFAC (Dortmund) as an activity model.
+unifac_dortmund = unifac_model("Dortmund")
+#: The PSRK equation of state's UNIFAC as an activity model.
+unifac_psrk = unifac_model("PSRK")
