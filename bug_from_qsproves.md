@@ -23,3 +23,18 @@ Found while building qsproves' thermodynamic platform (qsproves `thermo_plan.md`
 * `pvttool.activity.unifac.gamma_infinite_many`: γ∞ of many solutes in several
   compositions of one solvent (water, wet and dry octanol in one call), NaN with a reason
   where a table cannot describe the solute.
+
+## 2026-12-11 (added, no bug: qsproves T4, findings F178)
+
+* `pvttool.activity.unifac.extend_parameters(base, subgroups, main_groups, interactions)`:
+  a table extended by subgroups, main groups and interactions the base lacks. Every
+  function that takes a `variant` now also takes a `UnifacParameters` (`unifac_parameters`
+  passes one through). qsproves uses it for its pseudo-subgroups: atom-centred groups in an
+  existing main group, which need no new interaction (option a), or new main groups whose
+  interactions with CH2, OH and H2O are fitted (option b).
+* Error messages name the table by `p.variant`, not the argument, so an extended table
+  reads as its name.
+* Tests: `test_extend_parameters_adds_subgroups_and_main_groups`, and
+  `test_splitting_a_subgroup_within_its_main_group_changes_nothing`. The second checks
+  that two subgroups of one main group with additive R and Q give exactly the γ of the
+  unsplit group, which the atom-centred design relies on.

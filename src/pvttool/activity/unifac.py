@@ -123,8 +123,62 @@ class UnifacParameters:
         raise UnknownSubgroup(f"{self.variant}: no subgroup {name!r}")
 
 
+def unifac_parameters(variant: "str | UnifacParameters" = "UNIFAC") -> UnifacParameters:
+    """The parameter table of ``variant``: a name (see :data:`UNIFAC_VARIANTS`), or a
+    :class:`UnifacParameters` (an extended table, :func:`extend_parameters`), returned as
+    it is.
+
+    Raises
+    ------
+    KeyError
+        If the variant is unknown.
+    """
+    if isinstance(variant, UnifacParameters):
+        return variant
+    return _table(variant)
+
+
+def extend_parameters(
+    base: "str | UnifacParameters",
+    subgroups: Sequence[Subgroup] = (),
+    main_groups: Mapping[int, str] | None = None,
+    interactions: Mapping[tuple[int, int], tuple[float, float, float]] | None = None,
+    variant: str | None = None,
+) -> UnifacParameters:
+    """A table extended by subgroups, main groups and interactions the base lacks.
+
+    Every function that takes a ``variant`` takes the result.  A subgroup in a main group
+    of the base uses that main group's interactions, so new subgroups of existing main
+    groups need no new parameters.  New entries replace the base's where both exist.
+
+    Parameters
+    ----------
+    base : str or UnifacParameters
+        The table to extend.
+    subgroups : sequence of Subgroup
+        New subgroups (numbers the base does not use, or replacements).
+    main_groups : mapping, optional
+        New main groups, ``{number: name}``.
+    interactions : mapping, optional
+        ``{(m, n): (a, b, c)}`` for ordered pairs of main groups.
+    variant : str, optional
+        The new table's name (default: the base's name with " (extended)").
+    """
+    p = unifac_parameters(base)
+    subs = dict(p.subgroups)
+    subs.update({int(g.number): g for g in subgroups})
+    mains = dict(p.main_groups)
+    mains.update({int(k): v for k, v in (main_groups or {}).items()})
+    inter = dict(p.interactions)
+    inter.update({(int(m), int(n)): tuple(map(float, v))
+                  for (m, n), v in (interactions or {}).items()})
+    return UnifacParameters(variant=variant or f"{p.variant} (extended)", form=p.form,
+                            subgroups=subs, main_groups=mains, interactions=inter,
+                            references=p.references, doc=p.doc)
+
+
 @functools.lru_cache(maxsize=None)
-def unifac_parameters(variant: str = "UNIFAC") -> UnifacParameters:
+def _table(variant: str) -> UnifacParameters:
     """The parameter table of ``variant`` (see :data:`UNIFAC_VARIANTS`).
 
     Raises
@@ -162,12 +216,12 @@ class _Setup:
     form: str
 
 
-def _setup(groups: Sequence[Mapping[int, int]], variant: str) -> _Setup:
+def _setup(groups: Sequence[Mapping[int, int]], variant) -> _Setup:
     p = unifac_parameters(variant)
     numbers = sorted({int(k) for g in groups for k in g})
     unknown = [k for k in numbers if k not in p.subgroups]
     if unknown:
-        raise UnknownSubgroup(f"{variant}: no subgroup {unknown}")
+        raise UnknownSubgroup(f"{p.variant}: no subgroup {unknown}")
     sg = [p.subgroups[k] for k in numbers]
     nu = np.array([[float(g.get(k, 0)) for k in numbers] for g in groups])
     R = np.array([s.R for s in sg])
@@ -188,7 +242,7 @@ def _setup(groups: Sequence[Mapping[int, int]], variant: str) -> _Setup:
                 continue
             a[i, j], b[i, j], c[i, j] = v
     if missing:
-        raise MissingInteraction(variant, missing)
+        raise MissingInteraction(p.variant, missing)
     return _Setup(nu=nu, R=R, Q=Q, r=nu @ R, q=nu @ Q, a=a, b=b, c=c, form=p.form)
 
 

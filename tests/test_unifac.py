@@ -108,3 +108,37 @@ def test_groups_from_smiles():
     # Atrazine: no UNIFAC subgroup describes its triazine ring.
     with pytest.raises(NoGroups):
         unifac_groups("CCNc1nc(Cl)nc(NC(C)C)n1")
+
+
+def test_extend_parameters_adds_subgroups_and_main_groups():
+    from pvttool.activity.unifac import Subgroup, extend_parameters, unifac_parameters
+
+    base = unifac_parameters("UNIFAC 2.0")
+    # A subgroup in an existing main group needs no new interactions.
+    ext = extend_parameters("UNIFAC 2.0", subgroups=[Subgroup(1001, "X", 1, 0.3, 0.2)])
+    assert ext.subgroups[1001].main == 1 and ext.interactions is not base.interactions
+    assert set(base.subgroups) < set(ext.subgroups)
+    assert unifac_parameters(ext) is ext            # a table passes through
+    # Every variant-taking function takes the extended table.
+    g = gamma_infinite(298.15, {1: 1, 2: 1, 1001: 1, 14: 1}, [{16: 1}], variant=ext)
+    assert np.isfinite(g) and g > 1
+    # A new main group needs its interactions.
+    ext2 = extend_parameters("UNIFAC 2.0", subgroups=[Subgroup(1002, "Y", 1001, 0.5, 0.4)],
+                             main_groups={1001: "Y"})
+    with pytest.raises(MissingInteraction):
+        gamma_infinite(298.15, {1: 1, 1002: 1}, [{16: 1}], variant=ext2)
+
+
+def test_splitting_a_subgroup_within_its_main_group_changes_nothing():
+    """UNIFAC reads a main group's subgroups only through their summed R and Q (and the
+    combinatorial term through r and q), so CH2 split into two halves of main group 1
+    gives the same gamma."""
+    from pvttool.activity.unifac import Subgroup, extend_parameters, unifac_parameters
+
+    ch2 = unifac_parameters("UNIFAC 2.0").subgroups[2]
+    halves = [Subgroup(1001, "h1", 1, 0.3 * ch2.R, 0.6 * ch2.Q),
+              Subgroup(1002, "h2", 1, 0.7 * ch2.R, 0.4 * ch2.Q)]
+    ext = extend_parameters("UNIFAC 2.0", subgroups=halves)
+    ref = gamma_infinite(298.15, {1: 1, 2: 1, 14: 1}, [{16: 1}], variant="UNIFAC 2.0")
+    split = gamma_infinite(298.15, {1: 1, 1001: 1, 1002: 1, 14: 1}, [{16: 1}], variant=ext)
+    assert split == pytest.approx(ref, rel=1e-12)
