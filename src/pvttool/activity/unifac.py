@@ -299,6 +299,68 @@ def gamma_infinite(
     return float(g[0])
 
 
+def gamma_infinite_many(
+    T: float,
+    solutes: Sequence[Mapping[int, int] | None],
+    solvent: Sequence[Mapping[int, int]],
+    x_solvent: Sequence[Sequence[float]] | Sequence[float] | None = None,
+    variant: str = "UNIFAC",
+) -> tuple[np.ndarray, list[str | None]]:
+    """``gamma_inf`` of many solutes, each in one or more compositions of the
+    same solvent.
+
+    One table set-up per solute serves every composition, so water, wet
+    octanol and dry octanol cost one call: ``solvent = [water, octanol]``,
+    ``x_solvent = [[1, 0], [0.275, 0.725], [0, 1]]``.
+
+    Parameters
+    ----------
+    T : float
+        Temperature [K].
+    solutes : sequence of mapping or None
+        Each solute's subgroups; ``None`` (no groups) gives NaN.
+    solvent : sequence of mapping
+        The solvent's components' subgroups.
+    x_solvent : array_like, shape (n_compositions, n_solvent) or (n_solvent,)
+        The solvent compositions (each row normalised).  Default: one
+        component, pure.
+    variant : str
+        One of :data:`UNIFAC_VARIANTS`.
+
+    Returns
+    -------
+    gamma : np.ndarray, shape (n_solutes, n_compositions)
+        NaN where the table cannot describe the solute.
+    errors : list of str or None
+        Per solute, why it has no value (``"no groups"``, or the exception's
+        class and message), or None.
+    """
+    if x_solvent is None:
+        if len(solvent) != 1:
+            raise ValueError("gamma_infinite_many: give x_solvent for a mixed solvent")
+        x_solvent = [[1.0]]
+    xs = np.atleast_2d(np.asarray(x_solvent, dtype=float))
+    if xs.shape[1] != len(solvent):
+        raise ValueError("gamma_infinite_many: x_solvent needs a column per solvent component")
+    xs = xs / xs.sum(axis=1, keepdims=True)
+    x = np.hstack([np.zeros((xs.shape[0], 1)), xs])
+    out = np.full((len(solutes), xs.shape[0]), np.nan)
+    errors: list[str | None] = [None] * len(solutes)
+    T = float(T)
+    for i, solute in enumerate(solutes):
+        if not solute:
+            errors[i] = "no groups"
+            continue
+        try:
+            s = _setup([solute, *solvent], variant)
+        except UnifacError as e:
+            errors[i] = f"{type(e).__name__}: {e}"
+            continue
+        for j in range(xs.shape[0]):
+            out[i, j] = np.exp(_ln_gamma(s, T, x[j])[0])
+    return out, errors
+
+
 def unifac_model(variant: str = "UNIFAC"):
     """An activity model for :class:`~pvttool.ThermoModel` (signature
     ``(T, x, components, bip) -> (g_ert, gamma)``) by the UNIFAC ``variant``.

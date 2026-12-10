@@ -40,6 +40,12 @@ from pvttool.activity.unifac import (
     unifac_gammas,
     unifac_parameters,
     gamma_infinite,
+    gamma_infinite_many,
+)
+from pvttool.eos.pure import (
+    saturation_pressure,
+    vaporization_enthalpy,
+    boiling_temperature,
 )
 
 from pvttool.flash.vle import vle_flash, vle_flash_negative
@@ -64,7 +70,9 @@ __all__ = [
     # Activity models
     "nrtl", "wilson", "uniquac",
     "UNIFAC_VARIANTS", "unifac", "unifac_dortmund", "unifac_psrk", "unifac_model",
-    "unifac_gammas", "unifac_parameters", "gamma_infinite",
+    "unifac_gammas", "unifac_parameters", "gamma_infinite", "gamma_infinite_many",
+    # Pure-component cubic saturation (vectorised)
+    "saturation_pressure", "vaporization_enthalpy", "boiling_temperature",
     # Flash
     "vle_flash", "vle_flash_negative", "lle_flash",
     "bubble_pressure", "bubble_temperature",

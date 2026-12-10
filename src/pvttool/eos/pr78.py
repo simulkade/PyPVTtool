@@ -23,7 +23,7 @@ def pr78eos(
     Identical to PREOS except the m-parameter is modified for components
     with acentric factor > 0.491:
 
-    * omega <= 0.491: m = 0.37646 + 1.54226*omega - 0.26992*omega^2
+    * omega <= 0.491: m = 0.37464 + 1.54226*omega - 0.26992*omega^2
     * omega > 0.491: m = 0.379642 + 1.48503*omega - 0.164423*omega^2 + 0.016666*omega^3
 
     Parameters
@@ -63,7 +63,7 @@ def pr78eos(
     # PR78 alpha: different m for omega > 0.491
     mi = np.where(
         omega <= 0.491,
-        0.37646 + (1.54226 - 0.26992 * omega) * omega,
+        0.37464 + (1.54226 - 0.26992 * omega) * omega,
         0.379642 + 1.48503 * omega - 0.164423 * omega**2 + 0.016666 * omega**3,
     )
 

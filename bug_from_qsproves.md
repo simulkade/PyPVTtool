@@ -1,0 +1,25 @@
+# Bugs found from qsproves
+
+Found while building qsproves' thermodynamic platform (qsproves `thermo_plan.md` T0,
+`findings.md` F175). Fixed here directly; each entry says what changed.
+
+## 2026-12-10
+
+1. **Peng–Robinson's kappa constant was 0.37646; the published value is 0.37464**
+   (Peng & Robinson 1976, Ind. Eng. Chem. Fundam. 15, 59; `eos/pr.py`, `eos/pr78.py`).
+   0.37646 is a transposition that some textbooks carry. It changes the saturation
+   pressure by about 0.7 % (benzene at 298 K: 13 505 → 13 594 Pa). Fixed in both files.
+2. **PR's fugacity coefficient used rounded constants** 2.828, 2.414 and 0.414 for 2√2 and
+   1 ± √2 (`eos/pr.py`, `_fugacity_pr`, vdW mixing rule; the MATLAB port's figures). For a
+   liquid, Z is of order B, and the rounding moves P_sat by about 0.05 %. Fixed to the exact
+   values. The HV/MHV branches already used `np.sqrt(2.0)`.
+
+## Added at the same time (features qsproves needs, kept here per its plan's Q1)
+
+* `pvttool.eos.pure`: vectorised pure-component saturation pressure, enthalpy of
+  vaporisation (residual enthalpies at saturation) and boiling temperature for PR, PR78 and
+  SRK, taking arrays of (Tc, Pc, ω). The liquid root is Newton-polished, so Tr ≈ 0.3 still
+  converges. Tested against `eos_vapor_pressure` (`tests/test_pure.py`).
+* `pvttool.activity.unifac.gamma_infinite_many`: γ∞ of many solutes in several
+  compositions of one solvent (water, wet and dry octanol in one call), NaN with a reason
+  where a table cannot describe the solute.

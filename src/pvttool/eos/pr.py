@@ -55,7 +55,7 @@ def preos(
 
     bi = 0.077796 * _R * Tc / Pc
     aci = 0.457235 * (_R * Tc) ** 2 / Pc
-    mi = 0.37646 + (1.54226 - 0.26992 * omega) * omega
+    mi = 0.37464 + (1.54226 - 0.26992 * omega) * omega
     Tr = T / Tc
     alfai = 1.0 + mi * (1.0 - np.sqrt(Tr))
     ai = aci * alfai ** 2
@@ -100,8 +100,9 @@ def _fugacity_pr(thermo, x, bip, ai, bi, a, b, A_coef, B_coef, zz, T, mixture):
         cross = np.array([
             np.sum(x * np.sqrt(ai[i] * ai) * (1.0 - kij[i, :])) for i in range(N)
         ])
-        part3 = (A_coef / (2.828 * B_coef) * (bi / b - 2.0 / a * cross)
-                 * np.log((zz + 2.414 * B_coef) / (zz - 0.414 * B_coef)))
+        part3 = (A_coef / (2.0 * np.sqrt(2.0) * B_coef) * (bi / b - 2.0 / a * cross)
+                 * np.log((zz + (1.0 + np.sqrt(2.0)) * B_coef)
+                          / (zz + (1.0 - np.sqrt(2.0)) * B_coef)))
         return np.exp(part1 + part3)
 
     activity_fn = thermo.activity_model
