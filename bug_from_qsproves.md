@@ -38,3 +38,18 @@ Found while building qsproves' thermodynamic platform (qsproves `thermo_plan.md`
   `test_splitting_a_subgroup_within_its_main_group_changes_nothing`. The second checks
   that two subgroups of one main group with additive R and Q give exactly the γ of the
   unsplit group, which the atom-centred design relies on.
+
+## 2026-12-11 (added, no bug: qsproves T6, findings F180)
+
+* `pvttool.activity.solubility.binary_solubility(T, solute, solvent, variant, ln_f)`: a
+  solute's solubility in a solvent from a UNIFAC table. A solid saturates at
+  x γ(x) = F (SLE); a liquid that splits does so at equal activities of both components in
+  both phases (LLE); a liquid that does not split is miscible (no value). A solid whose
+  lean binodal activity is below F oils out first, and its solubility is the LLE's.
+  The binary is scanned on a grid log-spaced at both dilute ends, so the instability
+  region is found before the LLE is solved (successive substitution from the dilute
+  limits, then Newton on the logits).
+* Tests (`tests/test_solubility.py`): water/1-octanol in UNIFAC 2.0 gives x_o 1.39e-4 in
+  water and x_w 0.263 in octanol (qsproves' T5.4 value) with equal activities; sparingly
+  soluble liquids sit at 1/γ∞; ethanol and acetone are miscible; naphthalene's activity
+  at saturation is F; butanol at F ≈ 1 oils out.
