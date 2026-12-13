@@ -87,15 +87,21 @@ def _roots(A, B, u, w):
 
     Returns (z_liquid, z_vapour, n_real) with z_liquid the smallest real root
     above B and z_vapour the largest."""
-    c2 = -(1.0 + B - u * B)
-    c1 = A + w * B**2 - u * B - u * B**2
-    c0 = -(A * B + w * B**2 + w * B**3)
+    with np.errstate(over="ignore", invalid="ignore"):
+        c2 = -(1.0 + B - u * B)
+        c1 = A + w * B**2 - u * B - u * B**2
+        c0 = -(A * B + w * B**2 + w * B**3)
     n = A.size
     comp = np.zeros((n, 3, 3))
     comp[:, 0, :] = np.stack([-c2, -c1, -c0], axis=1)
     comp[:, 1, 0] = 1.0
     comp[:, 2, 1] = 1.0
-    ev = np.linalg.eigvals(comp)
+    # a row whose coefficients overflowed (a diverging pressure iterate) has no root;
+    # it must not stop the rest of the batch
+    finite = np.isfinite(comp).all(axis=(1, 2))
+    ev = np.full((n, 3), np.nan, dtype=complex)
+    if finite.any():
+        ev[finite] = np.linalg.eigvals(comp[finite])
     real = np.abs(ev.imag) <= 1e-9 * np.maximum(1.0, np.abs(ev.real))
     z = np.where(real & (ev.real > B[:, None]), ev.real, np.nan)
     n_real = np.isfinite(z).sum(axis=1)

@@ -53,3 +53,14 @@ Found while building qsproves' thermodynamic platform (qsproves `thermo_plan.md`
   water and x_w 0.263 in octanol (qsproves' T5.4 value) with equal activities; sparingly
   soluble liquids sit at 1/γ∞; ethanol and acetone are miscible; naphthalene's activity
   at saturation is F; butanol at F ≈ 1 oils out.
+
+## 2026-12-13 (bug: qsproves T2, findings F183 §1)
+
+* `eos.pure._roots` raised `LinAlgError` ("Array must not contain infs or NaNs") for a
+  whole batch when one row's cubic coefficients overflowed. qsproves' effective-PR fit
+  hit it: `boiling_temperature` at T/Tc ≈ 0.25 with an extreme trial ω let `_solve`'s
+  pressure iterate diverge, so A, B ≈ 10¹⁰³ and B³ overflowed. Rows with non-finite
+  coefficients now get NaN roots (no real root), which `_solve`, `saturation_pressure`,
+  `vaporization_enthalpy` and `boiling_temperature` already report as NaN; the rest of
+  the batch is solved as before.
+* Test: `test_an_overflowed_row_does_not_stop_the_batch` (tests/test_pure.py).

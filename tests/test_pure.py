@@ -84,3 +84,16 @@ def test_gamma_infinite_many_matches_gamma_infinite():
     assert err[:2] == [None, None]
     assert err[2] == "no groups" and np.isnan(g[2]).all()
     assert err[3].startswith("UnknownSubgroup") and np.isnan(g[3]).all()
+
+
+def test_an_overflowed_row_does_not_stop_the_batch():
+    # a diverging pressure iterate (qsproves T2: T/Tc 0.25 with an extreme omega) gave
+    # A, B ~ 1e103, whose cubic coefficients overflow; eigvals then raised on the batch
+    from pvttool.eos.pure import _roots
+
+    A = np.array([3.10532868e103, 0.05])
+    B = np.array([7.88270606e102, 0.004])
+    zl, zv, n_real = _roots(A, B, 2.0, -1.0)
+    assert np.isnan(zl[0]) and np.isnan(zv[0]) and n_real[0] == 0
+    ref = _roots(A[1:], B[1:], 2.0, -1.0)
+    assert zl[1] == ref[0][0] and zv[1] == ref[1][0]
