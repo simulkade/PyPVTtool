@@ -1,7 +1,7 @@
 from .nrtl import nrtl
 from .wilson import wilson
 from .uniquac import uniquac
-from .solubility import BinarySolubility, binary_solubility
+from .solubility import BinarySolubility, binary_solubility, solid_fugacity_ratio
 from .unifac import (
     UNIFAC_VARIANTS,
     MissingInteraction,
@@ -30,5 +30,5 @@ __all__ = [
     "unifac_excess_enthalpy", "excess_enthalpy_infinite", "excess_enthalpy_infinite_many",
     "extend_parameters", "UnifacParameters", "Subgroup",
     "UnifacError", "UnknownSubgroup", "MissingInteraction",
-    "binary_solubility", "BinarySolubility",
+    "binary_solubility", "BinarySolubility", "solid_fugacity_ratio",
 ]

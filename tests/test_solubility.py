@@ -1,12 +1,15 @@
-"""Binary solubility from UNIFAC (pvttool.activity.solubility)."""
+"""Binary solubility from UNIFAC and other activity models (pvttool.activity.solubility)."""
 import numpy as np
 import pytest
 
-from pvttool.activity.solubility import binary_solubility
+from pvttool import BIP, Component, add_components, nrtl, wilson
+from pvttool._constants import R
+from pvttool.activity.solubility import binary_solubility, solid_fugacity_ratio
 from pvttool.activity.unifac import (
     UNIFAC_VARIANTS,
     extend_parameters,
     gamma_infinite,
+    unifac_dortmund,
     unifac_gammas,
 )
 from pvttool.groups import unifac_groups
@@ -150,3 +153,120 @@ def test_the_gap_is_the_same_from_either_side(variant, solute):
 def test_a_gap_narrower_than_the_old_grid(variant, T_, solute, solvent):
     r = binary_solubility(T_, *_pair(solute, solvent, variant), variant)
     assert r.state == "lle" and r.x1_rich - r.x1 < 0.25
+
+
+# --- any activity model ---------------------------------------------------------------------
+
+def _component(name, smiles, variant):
+    return Component.from_critical(name, 500.0, 4e6, 0.3,
+                                   unifac_groups={variant: unifac_groups(smiles, variant)})
+
+
+@pytest.mark.parametrize("solute, solvent, ln_f", [
+    ("CCCCCCCCO", "O", 0.0), ("CCO", "O", 0.0), ("c1ccc2ccccc2c1", "CCCCCCCCO", -1.15),
+    ("c1ccc2cc3ccccc3cc2c1", "O", -25.0), ("CCCCO", "O", -1e-6), ("C" * 40, "CCCCCCCCO", 0.0),
+])
+def test_unifac_as_a_model_equals_its_table(solute, solvent, ln_f):
+    a = binary_solubility(T, *_pair(solute, solvent, "Dortmund"), "Dortmund", ln_f)
+    b = binary_solubility(T, _component("1", solute, "Dortmund"),
+                          _component("2", solvent, "Dortmund"), unifac_dortmund, ln_f)
+    assert a.state == b.state
+    np.testing.assert_allclose([b.x1, b.x1_rich], [a.x1, a.x1_rich], rtol=1e-9)
+
+
+def _margules(A):
+    """ln gamma_i = A (1 - x_i)^2, which splits for A > 2."""
+    def model(T, x, components, bip):
+        return A * x[0] * x[1], np.exp(A * (1 - np.asarray(x)) ** 2)
+    return model
+
+
+@pytest.mark.parametrize("A", [2.02, 2.5, 4.0, 12.0])
+def test_a_symmetric_model_has_its_analytic_binodal(A):
+    """ln(x/(1-x)) = A (2x - 1)."""
+    r = binary_solubility(T, None, None, _margules(A))
+    assert r.state == "lle" and r.x1 + r.x1_rich == pytest.approx(1.0, abs=1e-9)
+    assert np.log(r.x1 / (1 - r.x1)) == pytest.approx(A * (2 * r.x1 - 1), abs=1e-8)
+
+
+def test_an_ideal_model():
+    assert binary_solubility(T, None, None, _margules(0.0)).state == "miscible"
+    r = binary_solubility(T, None, None, _margules(0.0), ln_f=-1.2)
+    assert r.state == "sle" and r.x1 == pytest.approx(np.exp(-1.2), rel=1e-12)
+
+
+def _nrtl_bip(tau12, tau21):
+    bip = BIP(2)
+    bip.nrtl_cons = R * T * np.array([[0.0, tau12], [tau21, 0.0]])
+    bip.nrtl_alfa = np.array([[0.0, 0.2], [0.2, 0.0]])
+    return bip
+
+
+def test_nrtl_from_either_side():
+    comps = add_components(["1-Butanol", "Water"])
+    bip, swapped = _nrtl_bip(0.5, 3.5), _nrtl_bip(3.5, 0.5)
+    r = binary_solubility(T, *comps, nrtl, bip=bip)
+    q = binary_solubility(T, *comps[::-1], nrtl, bip=swapped)
+    assert r.state == q.state == "lle" and r.x1 < 0.1 < r.x1_rich
+    assert [q.x1, q.x1_rich] == pytest.approx([1 - r.x1_rich, 1 - r.x1], rel=1e-8)
+    a = [np.array([x, 1 - x]) * nrtl(T, np.array([x, 1 - x]), comps, bip)[1]
+         for x in (r.x1, r.x1_rich)]
+    np.testing.assert_allclose(a[0], a[1], rtol=1e-8)
+
+
+def test_wilson_never_splits():
+    bip = BIP(2)
+    bip.wilson_cons = np.array([[1.0, 0.01], [0.02, 1.0]])
+    assert binary_solubility(T, *add_components(["1-Butanol", "Water"]), wilson,
+                             bip=bip).state == "miscible"
+
+
+# --- the fugacity ratio of a solid ----------------------------------------------------------
+
+def test_fugacity_ratio_of_naphthalene():
+    """Ideal solubility at 298.15 K: 0.30; measured in benzene: 0.296."""
+    ln_f = solid_fugacity_ratio(T, 353.4, 19010.0)
+    assert np.exp(ln_f) == pytest.approx(0.302, abs=0.002)
+    r = binary_solubility(T, *_pair("c1ccc2ccccc2c1", "c1ccccc1", "UNIFAC"), "UNIFAC", ln_f)
+    assert r.state == "sle" and r.x1 == pytest.approx(0.296, rel=0.05)
+
+
+@pytest.mark.parametrize("dCp", [0.0, 40.0])
+def test_fugacity_ratio_follows_the_enthalpy_of_fusion(dCp):
+    """d ln F / dT = dH(T) / (R T^2), with dH(T) = dH_fus + dCp (T - Tm)."""
+    Tm, dH, t, h = 400.0, 2e4, 320.0, 0.01
+    slope = (solid_fugacity_ratio(t + h, Tm, dH, dCp)
+             - solid_fugacity_ratio(t - h, Tm, dH, dCp)) / (2 * h)
+    assert slope == pytest.approx((dH + dCp * (t - Tm)) / (R * t * t), rel=1e-7)
+
+
+def test_fugacity_ratio_of_liquids_and_missing_values():
+    ln_f = solid_fugacity_ratio(T, [250.0, T, 350.0, np.nan, 350.0], [1e4, 1e4, 1e4, 1e4, np.nan])
+    assert ln_f[0] == ln_f[1] == 0.0 and ln_f[2] < 0 and np.all(np.isnan(ln_f[3:]))
+    for bad in ((0.0, 300.0, 1e4), (300.0, -5.0, 1e4), (300.0, 350.0, -1.0)):
+        with pytest.raises(ValueError, match="solid_fugacity_ratio"):
+            solid_fugacity_ratio(*bad)
+
+
+@pytest.mark.parametrize("tau12, tau21, alpha", [
+    (4.63, 4.18, 0.45), (4.83, 3.37, 0.4), (3.33, 4.21, 0.45), (5.96, 3.50, 0.4),
+    (5.11, 2.77, 0.45)])
+def test_two_gaps_give_the_one_on_the_solvent_side(tau12, tau21, alpha):
+    """NRTL with a large alpha can have three liquids.  The solvent-rich one is then saturated
+    when the middle one forms, and no mixture lies below their common tangent."""
+    bip = _nrtl_bip(tau12, tau21)
+    bip.nrtl_alfa = np.array([[0.0, alpha], [alpha, 0.0]])
+
+    def ln_a(x):
+        return np.log([x, 1 - x]) + np.log(nrtl(T, np.array([x, 1 - x]), None, bip)[1])
+
+    r = binary_solubility(T, None, None, nrtl, bip=bip)
+    assert r.state == "lle"
+    lean, rich = ln_a(r.x1), ln_a(r.x1_rich)
+    np.testing.assert_allclose(lean, rich, atol=1e-7)
+    xs = np.linspace(5e-4, 1 - 5e-4, 1999)
+    tpd = np.array([np.dot([x, 1 - x], ln_a(x) - lean) for x in xs])
+    assert tpd.min() > -1e-7
+    assert np.all(np.diff([ln_a(x)[0] for x in xs[xs < r.x1]]) > 0)      # no gap before it
+    solid = binary_solubility(T, None, None, nrtl, ln_f=lean[0] - 0.5, bip=bip)
+    assert solid.state == "sle" and ln_a(solid.x1)[0] == pytest.approx(lean[0] - 0.5, abs=1e-9)

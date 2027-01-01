@@ -29,7 +29,11 @@ from pvttool.eos.psrk import (
 from pvttool.activity.nrtl import nrtl
 from pvttool.activity.wilson import wilson
 from pvttool.activity.uniquac import uniquac
-from pvttool.activity.solubility import BinarySolubility, binary_solubility
+from pvttool.activity.solubility import (
+    BinarySolubility,
+    binary_solubility,
+    solid_fugacity_ratio,
+)
 from pvttool.activity.unifac import (
     UNIFAC_VARIANTS,
     MissingInteraction,
@@ -83,7 +87,7 @@ __all__ = [
     "unifac_excess_enthalpy", "excess_enthalpy_infinite", "excess_enthalpy_infinite_many",
     "extend_parameters", "UnifacParameters", "Subgroup",
     "UnifacError", "UnknownSubgroup", "MissingInteraction",
-    "binary_solubility", "BinarySolubility",
+    "binary_solubility", "BinarySolubility", "solid_fugacity_ratio",
     # Pure-component cubic saturation (vectorised)
     "saturation_pressure", "vaporization_enthalpy", "boiling_temperature",
     # Flash
