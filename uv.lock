@@ -773,10 +773,9 @@ cbc = [
 
 [[package]]
 name = "pvttool"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
-    { name = "matplotlib" },
     { name = "numpy" },
     { name = "scipy" },
 ]
@@ -790,6 +789,9 @@ dev = [
     { name = "pytest" },
     { name = "pytest-cov" },
 ]
+examples = [
+    { name = "matplotlib" },
+]
 groups = [
     { name = "ugropy" },
 ]
@@ -797,7 +799,7 @@ groups = [
 [package.metadata]
 requires-dist = [
     { name = "chemicals", marker = "extra == 'data'", specifier = ">=1.5" },
-    { name = "matplotlib", specifier = ">=3.10.9" },
+    { name = "matplotlib", marker = "extra == 'examples'", specifier = ">=3.10.9" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
     { name = "pytest-cov", marker = "extra == 'dev'" },
@@ -805,7 +807,7 @@ requires-dist = [
     { name = "thermo", marker = "extra == 'data'", specifier = ">=0.6" },
     { name = "ugropy", marker = "extra == 'groups'", specifier = ">=3.2" },
 ]
-provides-extras = ["dev", "data", "groups"]
+provides-extras = ["dev", "data", "groups", "examples"]
 
 [[package]]
 name = "pydantic"
