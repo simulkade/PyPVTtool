@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (not released)
+## 0.3.0 (2027-01-01)
 
 New functions for solubility and partitioning. No result of 0.2.0 changes.
 
