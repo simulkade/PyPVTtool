@@ -8,9 +8,12 @@ import json
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional, TYPE_CHECKING
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from pvttool.eos.cpa import CPAParameters
 
 
 # ---------------------------------------------------------------------------
@@ -287,6 +290,8 @@ class Component:
     # set from the CAS number for a component of the database, unless they are poor
     twu_pr: Optional[tuple] = None
     volume_translation: Optional[float] = None
+    # Simplified CPA (sCPA) parameters, for cpaeos; set from the CAS number where published
+    cpa: Optional["CPAParameters"] = None
     smiles: str = ""
     # Normal melting temperature [K] and enthalpy of fusion at Tm [J/mol]; NaN if unknown
     Tm: float = math.nan
@@ -387,6 +392,7 @@ class Component:
         Tm: float = math.nan,
         dH_fus: float = math.nan,
         smiles: str = "",
+        cpa: Any = None,
     ) -> "Component":
         """A component known by its critical constants only (for a cubic
         equation of state); its temperature-dependent correlations are
@@ -415,6 +421,8 @@ class Component:
             Enthalpy of fusion at ``Tm`` [J/mol].
         smiles : str, optional
             SMILES string.
+        cpa : CPAParameters, optional
+            Pure-component sCPA parameters for :func:`~pvttool.cpaeos`.
         """
         from pvttool._constants import R
 
@@ -429,7 +437,7 @@ class Component:
                    cp_ig_coefs=nan5, cp_ig_T_range=[math.nan, math.nan], dhf_ig=math.nan,
                    dgf_ig=math.nan, ds_ig=math.nan, dh_comb=math.nan, cas=cas,
                    unifac_groups=dict(unifac_groups or {}), mathias_copeman=mathias_copeman,
-                   smiles=smiles, Tm=Tm, dH_fus=dH_fus)
+                   cpa=cpa, smiles=smiles, Tm=Tm, dH_fus=dH_fus)
 
     @classmethod
     def from_smiles(
@@ -506,6 +514,7 @@ class Component:
                 comp.mathias_copeman = None
                 comp.twu_pr = None
                 comp.volume_translation = None
+                comp.cpa = None
             if changed_crit:
                 comp.Zc = (comp.Pc * comp.Vc / (R * comp.Tc)
                            if (math.isfinite(comp.Vc) and comp.Vc > 0.0
@@ -635,6 +644,7 @@ class Component:
         Lists are copied, so that changing a component leaves the cached database intact.
         """
         # here, because eos imports this module
+        from pvttool.eos.cpa import cpa_parameters
         from pvttool.eos.psrk import POOR_MATHIAS_COPEMAN, mathias_copeman
         from pvttool.eos.vtpr import POOR_TWU_PR, twu_pr
 
@@ -674,6 +684,7 @@ class Component:
             mathias_copeman=None if cas in POOR_MATHIAS_COPEMAN else mathias_copeman(cas),
             twu_pr=None if tp is None else tp[:3],
             volume_translation=None if tp is None else tp[3],
+            cpa=cpa_parameters(cas),
             Tm=_number(db["Tm"][i]) if "Tm" in db else math.nan,
             dH_fus=_number(db["dH_fus"][i]) if "dH_fus" in db else math.nan,
         )

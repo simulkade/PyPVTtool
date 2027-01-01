@@ -1,0 +1,19 @@
+{
+  "description": "Published simplified CPA (sCPA, Kontogeorgis et al.) pure-component parameters in SI units (a0 [Pa*m^6/mol^2], b [m^3/mol], c1 [-], epsilon [J/mol], beta [-]).",
+  "constants": {
+    "7732-18-5": {"name": "Water", "a0": 0.12277, "b": 1.4515e-5, "c1": 0.67359, "epsilon": 16655.0, "beta": 0.0692, "scheme": "4C", "source": "Kontogeorgis et al. (1999, 2006)"},
+    "67-56-1":   {"name": "Methanol", "a0": 0.40531, "b": 3.0978e-5, "c1": 0.43102, "epsilon": 24591.0, "beta": 0.0161, "scheme": "2B", "source": "Kontogeorgis et al. (1999, 2006)"},
+    "64-17-5":   {"name": "Ethanol", "a0": 0.86716, "b": 4.9110e-5, "c1": 0.73690, "epsilon": 21532.0, "beta": 0.0080, "scheme": "2B", "source": "Kontogeorgis et al. (1999, 2006)"},
+    "71-23-8":   {"name": "1-Propanol", "a0": 1.19102, "b": 6.4110e-5, "c1": 0.91709, "epsilon": 21000.0, "beta": 0.0081, "scheme": "2B", "source": "Kontogeorgis et al. (1999, 2006)"},
+    "67-63-0":   {"name": "2-Propanol", "a0": 1.16380, "b": 6.5800e-5, "c1": 1.16150, "epsilon": 17107.0, "beta": 0.0141, "scheme": "2B", "source": "Kontogeorgis et al. (2006)"},
+    "71-36-3":   {"name": "1-Butanol", "a0": 1.56949, "b": 7.9700e-5, "c1": 0.97840, "epsilon": 21000.0, "beta": 0.0082, "scheme": "2B", "source": "Kontogeorgis et al. (1999, 2006)"},
+    "71-41-0":   {"name": "1-Pentanol", "a0": 2.27576, "b": 9.7400e-5, "c1": 0.93580, "epsilon": 21000.0, "beta": 0.0036, "scheme": "2B", "source": "Kontogeorgis et al. (1999, 2006)"},
+    "111-27-3":  {"name": "1-Hexanol", "a0": 2.71170, "b": 1.1350e-4, "c1": 0.98800, "epsilon": 20972.0, "beta": 0.0042, "scheme": "2B", "source": "Kontogeorgis et al. (1999, 2006)"},
+    "111-87-5":  {"name": "1-Octanol", "a0": 4.09880, "b": 1.4940e-4, "c1": 0.88770, "epsilon": 28184.0, "beta": 0.0006, "scheme": "2B", "source": "Kontogeorgis et al. (2006)"},
+    "112-30-1":  {"name": "1-Decanol", "a0": 5.48620, "b": 1.8470e-4, "c1": 0.97060, "epsilon": 29023.0, "beta": 0.0004, "scheme": "2B", "source": "Kontogeorgis et al. (2006)"},
+    "107-21-1":  {"name": "Ethylene glycol", "a0": 1.08190, "b": 5.1400e-5, "c1": 0.67440, "epsilon": 19752.0, "beta": 0.0141, "scheme": "4C", "source": "Derawi et al. (2003)"},
+    "64-19-7":   {"name": "Acetic acid", "a0": 0.91196, "b": 4.6800e-5, "c1": 0.46440, "epsilon": 40323.0, "beta": 0.0045, "scheme": "1A", "source": "Derawi et al. (2004); Kontogeorgis et al. (2006)"},
+    "79-09-4":   {"name": "Propionic acid", "a0": 1.32676, "b": 6.4100e-5, "c1": 0.68910, "epsilon": 39975.3, "beta": 0.0021, "scheme": "1A", "source": "Derawi et al. (2004)"},
+    "124-38-9":  {"name": "Carbon dioxide", "a0": 0.35079, "b": 2.7200e-5, "c1": 0.76020, "epsilon": 0.0, "beta": 0.0, "scheme": null, "source": "Tsivintzelis et al. (2011)"}
+  }
+}

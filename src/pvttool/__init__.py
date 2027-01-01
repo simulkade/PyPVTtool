@@ -29,6 +29,14 @@ from pvttool.eos.psrk import (
 )
 from pvttool.eos.umr import umr_pru_model, umrprueos
 from pvttool.eos.vtpr import twu_pr, vtpr_model, vtpreos
+from pvttool.eos.cpa import (
+    CPA_SCHEMES,
+    CPAParameters,
+    cpa_model,
+    cpa_monomer_fraction,
+    cpa_parameters,
+    cpaeos,
+)
 
 from pvttool.activity.nrtl import nrtl
 from pvttool.activity.wilson import wilson
@@ -97,6 +105,8 @@ __all__ = [
     # EOS
     "preos", "srkeos", "pr78eos", "psrkeos", "umrprueos", "umr_pru_model",
     "vtpreos", "vtpr_model", "twu_pr", "ppr78eos", "ppr78_kij", "gamma_phi",
+    "CPA_SCHEMES", "CPAParameters", "cpa_parameters", "cpa_model", "cpaeos",
+    "cpa_monomer_fraction",
     "eos_vapor_pressure", "fugacity_coefficient_infinite_dilution", "mathias_copeman",
     # Activity models
     "nrtl", "wilson", "uniquac",

@@ -2,6 +2,18 @@
 
 ## 0.6.0 (not released)
 
+### Added
+
+* **Simplified CPA equation of state (`cpaeos`, `cpa_model`, `CPAParameters`, `CPA_SCHEMES`,
+  `cpa_parameters`, `cpa_monomer_fraction`)** in `pvttool.eos.cpa` (Phase C item 2):
+  SRK physical term combined with Wertheim's association term using the simplified radial
+  distribution function (`g = 1 / (1 - 1.9 eta)`), Michelsen & Hendriks (2001) / Michelsen (2006)
+  modified-Newton association solver, safeguarded volume root solver in `xi = b / v`, CR-1 and ECR
+  combining rules with optional `cross_assoc` overrides, exact analytical/Taylor-jet temperature
+  derivatives, and 14 verified pure-component sCPA parameter sets in `data/cpa.json` (water,
+  C1–C6/C8/C10 alcohols, ethylene glycol, acetic acid, propionic acid, and CO₂), auto-loaded onto
+  `Component.cpa` (non-associating components fall back to SRK).
+
 ### Changed
 
 * **Exact analytical / Taylor-jet derivatives in `_cubic.py` and `gamma_phi`** (Phase C item 1):

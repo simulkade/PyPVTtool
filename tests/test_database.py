@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 import pvttool
-from pvttool import Component, add_components, eos_vapor_pressure, mathias_copeman, twu_pr
+from pvttool import Component, add_components, cpa_parameters, eos_vapor_pressure, mathias_copeman, twu_pr
 from pvttool._constants import R
 from pvttool.eos.psrk import POOR_MATHIAS_COPEMAN
 from pvttool.eos.vtpr import POOR_TWU_PR
@@ -84,6 +84,11 @@ def test_twu_pr_constants_are_set():
     assert t is not None and b.twu_pr == t[:3] and b.volume_translation == t[3]
     assert Component.from_database("Air").twu_pr is None
     assert Component.from_database("1,2-Propylene glycol").twu_pr is None
+
+
+def test_cpa_parameters_are_set():
+    assert Component.from_database("Water").cpa == cpa_parameters("7732-18-5")
+    assert Component.from_database("Methane").cpa is None
 
 
 @pytest.mark.slow

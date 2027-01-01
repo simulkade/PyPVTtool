@@ -17,6 +17,7 @@ src/pvttool/
 │   ├── umr.py           UMR-PRU: PR78 with the Universal Mixing Rule and UNIFAC
 │   ├── vtpr.py          VTPR: PR78 with Twu alpha, volume translation and residual UNIFAC
 │   ├── ppr78.py         E-PPR78: PR78 with kij(T) from groups
+│   ├── cpa.py           sCPA: SRK with Wertheim hydrogen-bonding association (Kontogeorgis et al.)
 │   ├── gamma_phi.py     an activity model and an ideal gas, in the form of an equation of state
 │   └── pure.py          saturation of many pure components at once (arrays, no Component)
 ├── mixing_rules.py      a, b, alpha_bar and b_bar of a mixture (vdW, HV, MHV1, MHV2, WS, UMR, VTPR)
@@ -36,7 +37,7 @@ src/pvttool/
 ├── _constants.py        R and the cubics' critical constants
 ├── _jet.py              2nd-order scalar Taylor jets for exact temperature derivatives
 └── data/                puredata.json, identifiers.json (names, SMILES, groups), interactions.json,
-                         ppr78.json, the UNIFAC tables, Mathias-Copeman and Twu PR constants
+                         ppr78.json, cpa.json, the UNIFAC tables, Mathias-Copeman and Twu PR constants
 scripts/                 write the data files; not needed at run time
 ```
 
