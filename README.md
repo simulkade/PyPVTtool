@@ -303,3 +303,7 @@ The suite (50 tests) covers class construction, EOS Z-factors and residual prope
 
 BSD 2-Clause — see source file headers.
 Copyright © 2012–2013 Ali Akbar Eftekhari.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).
