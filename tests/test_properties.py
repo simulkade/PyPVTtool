@@ -104,3 +104,12 @@ def test_gamma_phi_and_missing_data():
 
     bare = phase_properties(add_mixture([Component.from_critical("X", 500.0, 4e6, 0.2)], 400.0, 1e5), ThermoModel(), 2)
     assert np.isfinite(bare.molar_volume) and np.isnan([bare.H, bare.Cp, bare.density]).all()
+
+
+def test_volume_shift_rejects_missing_vc_and_gamma_phi():
+    bare = [Component.from_critical("X", 500.0, 4e6, 0.2)]
+    with pytest.raises(ValueError, match="positive finite critical volume Vc"):
+        volume_shift(bare, ThermoModel())
+    c = add_components(["Ethanol", "Water"])
+    with pytest.raises(ValueError, match="gamma_phi"):
+        volume_shift(c, ThermoModel(eos=gamma_phi, activity_model=unifac))

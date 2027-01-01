@@ -54,7 +54,10 @@ def gamma_phi(
 
     It is for low pressure (up to a few bar) and for components below their critical temperatures.  The
     vapour is an ideal gas, which is wrong for carboxylic acids (they form dimers), and the effect of pressure on the
-    liquid is left out.  Two liquids are treated as well: :func:`~pvttool.lle_flash` uses the activity model only.
+    liquid is left out.  Liquid residual enthalpy ``HR`` and heat capacity ``Cp_R`` come from
+    ``-R T^2 d ln(gamma P_sat) / dT``, which implicitly assumes ``Delta Z_vap = 1`` and no Poynting effect;
+    they are accurate at low pressure and low reduced temperature (``Tr << 1``) and deviate as ``T`` approaches
+    ``Tc``.  Two liquids are treated as well: :func:`~pvttool.lle_flash` uses the activity model only.
     There is no critical point, so :func:`~pvttool.phase_envelope` does not apply.
 
     Parameters
@@ -102,9 +105,22 @@ def gamma_phi(
     elif not liquid:
         props = dict.fromkeys(PROPERTIES, 0.0) | {"dP_dT": P / T, "dP_dv": -P**2 / (R * T)}
     else:
-        up, down = float(x @ ln_f(T + _DT)), float(x @ ln_f(T - _DT))
         mid = float(x @ here)
-        d1, d2 = (up - down) / (2.0 * _DT), (up - 2.0 * mid + down) / _DT**2
+        T_max = min(c.Tc for c in components)
+        margin = T_max - T
+        if margin > _DT and T > _DT:
+            h = _DT
+            up, down = float(x @ ln_f(T + h)), float(x @ ln_f(T - h))
+            d1, d2 = (up - down) / (2.0 * h), (up - 2.0 * mid + down) / h**2
+        elif margin >= 1e-3 and T > 0.5 * margin:
+            h = 0.5 * margin
+            up, down = float(x @ ln_f(T + h)), float(x @ ln_f(T - h))
+            d1, d2 = (up - down) / (2.0 * h), (up - 2.0 * mid + down) / h**2
+        else:
+            h = min(_DT, 0.25 * T)
+            f1, f2 = float(x @ ln_f(T - h)), float(x @ ln_f(T - 2.0 * h))
+            d1 = (3.0 * mid - 4.0 * f1 + f2) / (2.0 * h)
+            d2 = (mid - 2.0 * f1 + f2) / h**2
         HR, GR = -R * T**2 * d1, R * T * (mid - np.log(P))
         props = {"HR": HR, "SR": (HR - GR) / T, "GR": GR, "VR": R * T * (z_liq - 1.0) / P,
                  "Cp_R": -R * (2.0 * T * d1 + T**2 * d2),

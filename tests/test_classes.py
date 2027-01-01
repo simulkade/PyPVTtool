@@ -140,3 +140,18 @@ def test_replace_keeps_the_composition_and_bip():
 def test_normalize():
     assert normalize([1, 3]) == pytest.approx([0.25, 0.75])
     assert normalize(np.array([2.0, 2.0])) == pytest.approx([0.5, 0.5])
+
+
+def test_cp_ig_1_guards_zero_and_large_arguments():
+    from pvttool.classes.component import _cp_ig_1
+
+    assert _cp_ig_1(300.0, [20786.0, 0.0, 0.0, 0.0, 0.0]) == pytest.approx(20.786)
+    assert _cp_ig_1(300.0, [20786.0, 1000.0, 0.0, 500.0, 0.0]) == pytest.approx(21.786)
+    assert _cp_ig_1(1.0, [20786.0, 1000.0, 1000.0, 500.0, 1000.0]) == pytest.approx(20.786)
+
+
+def test_cp_liq_2_returns_nan_at_and_above_tc():
+    ch4 = Component.from_database("Methane")
+    assert ch4.cp_liq_eq_num == 2
+    assert np.isnan(ch4.cp_liq(ch4.Tc))
+    assert np.isnan(ch4.cp_liq(ch4.Tc + 10.0))

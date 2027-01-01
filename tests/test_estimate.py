@@ -29,6 +29,7 @@ def test_butanone_in_water():
     assert gamma_infinite(298.15, unifac_groups("CCC(=O)C"), [{16: 1}]) == pytest.approx(32.0, rel=0.01)
 
 
+@pytest.mark.slow
 def test_unifac_groups_gives_the_groups_of_the_database():
     """The database has DDBST's published assignments.  Three Dortmund ones of ring ethers differ in all of it:
     ethylene oxide, paraldehyde and 1,4-dioxane."""
@@ -82,3 +83,45 @@ def test_molecules_the_method_does_not_cover():
         estimate_component("not a smiles")
     with pytest.raises(NoGroups, match="plausible"):
         estimate_component("C" * 90)
+
+
+@pytest.mark.parametrize("Tb", [0.0, -100.0, np.nan, np.inf])
+def test_invalid_boiling_point_raises_value_error(Tb):
+    with pytest.raises(ValueError, match="Tb must be a positive finite temperature"):
+        estimate_component("CCCCCCC", Tb=Tb)
+
+
+@pytest.mark.parametrize("n", [30, 40, 60])
+def test_large_alkanes_past_joback_turnaround_raise_no_groups(n):
+    with pytest.raises(NoGroups, match="plausible"):
+        estimate_component("C" * n)
+
+
+def test_tiebreak_supports_multiple_solutions():
+    import ugropy
+    from pvttool.groups import _solver
+
+    result = ugropy.unifac.get_groups(
+        "CCC(=O)C", "smiles", solver=_solver("unifac"), search_multiple_solutions=True
+    )
+    assert len(result) == 2
+    assert result[0].subgroups_num == {1: 1, 2: 1, 18: 1}
+    assert result[1].subgroups_num == {1: 2, 19: 1}
+
+
+def test_raw_groups_caches_by_ugropy_model():
+    from pvttool.groups import _groups, _raw_groups
+
+    _groups.cache_clear()
+    _raw_groups.cache_clear()
+    for variant in ("UNIFAC", "UNIFAC 2.0", "UNIFAC-LLE"):
+        try:
+            unifac_groups("CCCOCCO", variant)
+        except NoGroups:
+            pass
+    info = _raw_groups.cache_info()
+    assert info.misses == 1 and info.hits == 2
+    for variant in ("Dortmund", "Dortmund 2.0"):
+        unifac_groups("CCCOCCO", variant)
+    info = _raw_groups.cache_info()
+    assert info.misses == 2 and info.hits == 3

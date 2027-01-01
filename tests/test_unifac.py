@@ -219,3 +219,24 @@ def test_lle_numbers_keep_each_subgroups_size():
     pytest.importorskip("ugropy")
     with pytest.raises(NoGroups, match="CH3NH2"):
         unifac_groups("CN", "UNIFAC-LLE")
+
+
+@pytest.mark.parametrize("bad_groups", [[{}, {16: 1}], [{1: -1}, {16: 1}], [{4: 1}, {16: 1}]])
+def test_invalid_groups_raise_unifac_error(bad_groups):
+    from pvttool.activity.unifac import UnifacError
+
+    with pytest.raises(UnifacError):
+        unifac_gammas(298.15, [0.5, 0.5], bad_groups)
+
+
+@pytest.mark.parametrize("T", [0.0, -10.0, np.nan, np.inf])
+def test_invalid_temperature_raises_value_error(T):
+    from pvttool.activity.unifac import gamma_infinite_many, unifac_excess_enthalpy
+
+    groups = [{1: 1, 2: 1, 14: 1}, {16: 1}]
+    with pytest.raises(ValueError, match="temperature must be positive"):
+        unifac_gammas(T, [0.5, 0.5], groups)
+    with pytest.raises(ValueError, match="temperature must be positive"):
+        unifac_excess_enthalpy(T, [0.5, 0.5], groups)
+    with pytest.raises(ValueError, match="temperature must be positive"):
+        gamma_infinite_many(T, [], [{16: 1}])

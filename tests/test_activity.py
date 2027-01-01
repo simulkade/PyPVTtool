@@ -106,3 +106,11 @@ def test_the_parameters_are_not_modified(model):
     _run(model, [0.2, 0.3, 0.5], b)
     for k, v in vars(b).items():
         assert np.array_equal(v, before[k]), k
+
+
+def test_wilson_accepts_list_composition():
+    b = _bip(2)
+    g_list, gamma_list = wilson(T, [0.5, 0.5], [None, None], b)
+    g_arr, gamma_arr = wilson(T, np.array([0.5, 0.5]), [None, None], b)
+    assert g_list == pytest.approx(g_arr)
+    np.testing.assert_allclose(gamma_list, gamma_arr)

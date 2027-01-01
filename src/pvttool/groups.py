@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import functools
 import math
+import warnings
 
 import numpy as np
 
@@ -113,6 +114,15 @@ def _solver(model_name: str):
             for atom in self.universe:
                 problem += pulp.lpSum(x[i] for i, (_, atoms) in enumerate(fragments)
                                       if atom in atoms) == 1
+            if not_valid_solutions:
+                opt = int(np.sum(np.array(not_valid_solutions[0], dtype=int)))
+                if not self.search_nonoptimal:
+                    problem += pulp.lpSum(x[i] for i in range(len(fragments))) == opt
+                for solution in not_valid_solutions:
+                    problem += (
+                        pulp.lpSum(x[i] * solution[i] for i in range(len(fragments)))
+                        <= sum(solution) - 1
+                    )
             stats = problem.solve(pulp.getSolver("COIN_CMD", msg=False, gapRel=0.0, gapAbs=0.0))
             if not stats.has_solution:
                 return None
@@ -124,17 +134,26 @@ def _solver(model_name: str):
 
 
 @functools.lru_cache(maxsize=4096)
-def _groups(smiles: str, variant: str) -> tuple:
+def _raw_groups(smiles: str, model_name: str) -> tuple[tuple[int, int], ...]:
     ug = _ugropy()
-    name = _UGROPY_MODEL[variant]
-    model = getattr(ug, name)
+    model = getattr(ug, model_name)
     try:
-        result = model.get_groups(smiles, "smiles", solver=_solver(name))
+        result = model.get_groups(smiles, "smiles", solver=_solver(model_name))
     except Exception as e:  # rdkit cannot read it, or ugropy fails on it
-        raise NoGroups(f"{variant}: ugropy cannot fragment {smiles!r} ({e})") from e
+        raise NoGroups(f"ugropy cannot fragment {smiles!r} ({e})") from e
     numbers = dict(result.subgroups_num or {})
     if not numbers:
-        raise NoGroups(f"{variant}: the subgroups do not cover {smiles!r}")
+        raise NoGroups(f"the subgroups do not cover {smiles!r}")
+    return tuple(sorted((int(k), int(v)) for k, v in numbers.items()))
+
+
+@functools.lru_cache(maxsize=4096)
+def _groups(smiles: str, variant: str) -> tuple:
+    name = _UGROPY_MODEL[variant]
+    try:
+        numbers = dict(_raw_groups(smiles, name))
+    except NoGroups as e:
+        raise NoGroups(f"{variant}: {e}") from e
     if variant == "UNIFAC-LLE":
         lle = _lle_numbers()
         lacking = [unifac_parameters("UNIFAC").subgroups[int(k)].name
@@ -217,12 +236,19 @@ def estimate_component(smiles: str, name: str | None = None, Tb: float | None = 
 
     Raises
     ------
+    ValueError
+        If ``Tb`` is given and is not a positive, finite temperature [K].
     NoGroups
-        If the method's groups do not cover the molecule, or it is too large for the method: Tc no longer
-        exceeds Tb by a plausible ratio.
+        If the method's groups do not cover the molecule, or it lies outside the method's plausible
+        domain (e.g. past the parabolic turnaround of Joback's ``Tc`` formula, implausible ``Zc`` or
+        ``omega``).
     ImportError
         If ugropy is not installed.
     """
+    if Tb is not None:
+        Tb = float(Tb)
+        if not (math.isfinite(Tb) and Tb > 0.0):
+            raise ValueError(f"estimate_component: Tb must be a positive finite temperature [K] (got {Tb!r})")
     ug = _ugropy()
     try:
         with np.errstate(invalid="ignore"):
@@ -231,17 +257,41 @@ def estimate_component(smiles: str, name: str | None = None, Tb: float | None = 
         raise NoGroups(f"Joback: ugropy cannot fragment {smiles!r} ({e})") from e
     if not j.subgroups:
         raise NoGroups(f"Joback: the groups do not cover {smiles!r}")
-    Tb = float(Tb or j.normal_boiling_point.magnitude)
-    Tc, Pc = float(j.critical_temperature.magnitude), float(j.critical_pressure.magnitude) * 1e5
-    if not 0.4 < Tb / Tc < 0.9:
-        raise NoGroups(f"Joback: no plausible critical temperature for {smiles!r} (Tb = {Tb:.4g} K, "
+    Tb_val = float(j.normal_boiling_point.magnitude) if Tb is None else Tb
+    if not (math.isfinite(Tb_val) and Tb_val > 0.0):
+        raise NoGroups(f"Joback: no plausible boiling point for {smiles!r} (Tb = {Tb_val:.4g} K)")
+    contrib = ug.joback.properties_contributions["Tc"]
+    sum_dt = float(sum(count * contrib.loc[g] for g, count in j.subgroups.items()))
+    Tc = float(j.critical_temperature.magnitude)
+    Pc = float(j.critical_pressure.magnitude) * 1e5
+    Vc = float(j.critical_volume.magnitude) * 1e-6
+    Zc = Pc * Vc / (R * Tc)
+    if sum_dt > 0.4825:
+        raise NoGroups(f"Joback: no plausible critical temperature for {smiles!r} "
+                       f"(sum(dT) = {sum_dt:.4g} exceeds 0.4825 turnaround limit)")
+    if not (math.isfinite(Tc) and Tc > 0.0 and 0.4 < Tb_val / Tc < 0.9):
+        raise NoGroups(f"Joback: no plausible critical temperature for {smiles!r} (Tb = {Tb_val:.4g} K, "
                        f"Tc = {Tc:.4g} K)")
+    if not (math.isfinite(Pc) and Pc > 0.0):
+        raise NoGroups(f"Joback: no plausible critical pressure for {smiles!r} (Pc = {Pc:.4g} Pa)")
+    if math.isfinite(Vc) and (Vc <= 0.0 or not 0.12 <= Zc <= 0.36):
+        raise NoGroups(f"Joback: no plausible critical compressibility for {smiles!r} "
+                       f"(Vc = {Vc:.4g} m3/mol, Zc = {Zc:.4g})")
 
     # Lee and Kesler: ln(P/Pc) = a0 - a1/Tr - a2 ln Tr + a3 Tr^6, each a = f0 + omega f1
     f0, f1 = (5.92714, 6.09648, 1.28862, 0.169347), (15.2518, 15.6875, 13.4721, 0.43577)
-    terms = (1.0, -Tc / Tb, -math.log(Tb / Tc), (Tb / Tc) ** 6)
+    terms = (1.0, -Tc / Tb_val, -math.log(Tb_val / Tc), (Tb_val / Tc) ** 6)
     omega = ((math.log(P_ATM / Pc) - sum(f * t for f, t in zip(f0, terms)))
              / sum(f * t for f, t in zip(f1, terms)))
+    if not (math.isfinite(omega) and -0.4 <= omega <= 2.5):
+        raise NoGroups(f"Joback: no plausible acentric factor for {smiles!r} (omega = {omega:.4g})")
+    if omega > 1.0 or sum_dt > 0.40:
+        warnings.warn(
+            f"estimate_component: {smiles!r} is near the upper size limit of Joback's method "
+            f"(sum(dT)={sum_dt:.3f}, omega={omega:.3f}); critical and vapour-pressure estimates may be inaccurate",
+            UserWarning,
+            stacklevel=2,
+        )
     a = [x + omega * y for x, y in zip(f0, f1)]
     psat = [math.log(Pc) + a[0] + a[2] * math.log(Tc), -a[1] * Tc, -a[2], a[3] / Tc**6, 6.0]
 
@@ -249,11 +299,11 @@ def estimate_component(smiles: str, name: str | None = None, Tb: float | None = 
         name or smiles, Tc, Pc, omega, MW=float(j.molecular_weight.magnitude) / 1e3,
         formula=_formula(j.molecule))
     c.smiles = smiles
-    c.Vc = float(j.critical_volume.magnitude) * 1e-6
-    c.Zc = Pc * c.Vc / (R * Tc)
+    c.Vc = Vc
+    c.Zc = Zc
     c.psat_coefs, c.psat_T_range = psat, [0.5 * Tc, Tc]
     dh = float(j.vaporization_enthalpy.magnitude) * 1e3
-    c.dh_vap_coefs, c.dh_vap_T_range = [1e3 * dh / (1.0 - Tb / Tc) ** 0.38, 0.38, 0.0, 0.0], [0.5 * Tc, Tc]
+    c.dh_vap_coefs, c.dh_vap_T_range = [1e3 * dh / (1.0 - Tb_val / Tc) ** 0.38, 0.38, 0.0, 0.0], [0.5 * Tc, Tc]
     cp = [float(v) for v in j.heat_capacity_ideal_gas_params]
     if cp:
         c.cp_ig_coefs, c.cp_ig_T_range = [1e3 * v for v in cp] + [0.0], [280.0, 1100.0]

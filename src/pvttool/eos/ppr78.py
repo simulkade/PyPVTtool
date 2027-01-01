@@ -10,7 +10,9 @@ from __future__ import annotations
 import dataclasses
 import functools
 import json
+import math
 from pathlib import Path
+import warnings
 
 import numpy as np
 
@@ -60,6 +62,10 @@ def _groups(components) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
                 missing.append(f"{a}/{names[m]}")
                 continue
             A_, B_ = pairs[a, names[m]]
+            if A_ == 0.0:
+                if B_ != 0.0:
+                    raise ValueError(f"E-PPR78: invalid parameters (A=0, B={B_}) for {a}/{names[m]}")
+                continue
             A[k, m] = A[m, k] = A_ * 1e6
             E[k, m] = E[m, k] = B_ / A_ - 1.0
     if missing:
@@ -77,18 +83,31 @@ def _kij(components):
     root_ac, b = np.sqrt(PR.omega_a / Pc) * R * Tc, PR.omega_b * R * Tc / Pc
 
     def kij(T):
+        if not (math.isfinite(T) and T > 0.0):
+            raise ValueError(f"E-PPR78: temperature must be positive and finite [K] (got {T!r})")
         M = A * (298.15 / T) ** E
         XMX = X @ M @ X.T
         d = np.diag(XMX)
         groups = d[:, None] + d - 2.0 * XMX       # sum_kl (X_ik - X_jk)(X_il - X_jl) M_kl
         delta = root_ac * np.sqrt(alpha(T)) / b
-        return (-0.5 * groups - (delta[:, None] - delta) ** 2) / (2.0 * np.outer(delta, delta))
+        res = (-0.5 * groups - (delta[:, None] - delta) ** 2) / (2.0 * np.outer(delta, delta))
+        if not np.all(np.isfinite(res)) or np.any(np.abs(res) > 1.0):
+            warnings.warn(
+                f"E-PPR78: predicted |kij| exceeds 1.0 at T = {T:.4g} K (max |kij| = {np.nanmax(np.abs(res)):.3g}); "
+                "some group pairs have large temperature exponents and extrapolate poorly far from 298.15 K",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+        return res
     return kij
 
 
 def ppr78_kij(components: list, T: float) -> np.ndarray:
     """The binary interaction parameters ``kij`` that E-PPR78 predicts at ``T`` [K], for the 1978 form of
     Peng and Robinson's equation (:func:`~pvttool.pr78eos`).
+
+    A few published group pairs (e.g. alkyne/alkene pairs such as ``('CH', 'C≡C')``) have large exponents
+    ``|B/A - 1|`` and extrapolate poorly far from 298.15 K; a ``RuntimeWarning`` is emitted if ``|kij| > 1``.
 
     Returns
     -------
@@ -97,7 +116,8 @@ def ppr78_kij(components: list, T: float) -> np.ndarray:
     Raises
     ------
     ValueError
-        If a component has no E-PPR78 groups, or a pair of groups has no published parameters.
+        If ``T`` is not positive and finite, a component has no E-PPR78 groups, or a pair of groups has no
+        published or valid parameters.
     """
     return _kij(components)(float(T))
 
@@ -110,6 +130,8 @@ def ppr78eos(
 
     The groups of 198 components of the database are filled in (``Component.unifac_groups["E-PPR78"]``, such
     as ``{"CH3": 2, "CH2": 1}`` for propane).  The mixing rule is its own; ``mixture.bip`` is not used.
+    Some published group pairs (e.g. alkyne/alkene pairs with large ``|B/A - 1|``) extrapolate poorly far
+    from 298.15 K; a ``RuntimeWarning`` is emitted when ``|kij| > 1``.
 
     Parameters
     ----------

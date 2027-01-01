@@ -99,14 +99,15 @@ def identifiers() -> dict:
     cas = [c for c in db["cas"] if c]
     with ProcessPoolExecutor(max_workers=10) as pool:
         records = dict(pool.map(component, cas, chunksize=8))
-    # A name that two components share, or that is another's own name, identifies neither
+    # A name that two components share, or that is another's own name or a formula, identifies neither
     own = {n.strip().lower(): c for n, c in zip(db["component_name"], db["cas"])}
+    formulas = {f.strip().lower() for f in db["component_formula"]}
     count: dict[str, int] = {}
     for r in records.values():
         for n in r["names"]:
             count[n] = count.get(n, 0) + 1
     for c, r in records.items():
-        r["names"] = [n for n in r["names"] if count[n] == 1 and n not in own]
+        r["names"] = [n for n in r["names"] if count[n] == 1 and n not in own and n not in formulas]
     return {"sources": ["chemicals (PubChem)", "DDBST group assignments (thermo)", "ugropy"],
             "components": records}
 
@@ -138,6 +139,12 @@ def interactions() -> dict:
     return out
 
 
+#: Rows that pass single-model checks but disagree badly with the other model and LLE data.
+KNOWN_BAD_INTERACTIONS = {
+    ("NRTL", "108-20-3 7732-18-5"): "disagrees with UNIQUAC and LLE data (gE/RT = 0.32 vs 0.87)",
+}
+
+
 def _implausible(model: str, rows: dict) -> dict[str, str]:
     """Rows that cannot be right, and why: an NRTL alpha outside 0.05 to 1 (ChemSep's methanol/DMF has 9.2, a
     shifted column), or an activity coefficient at infinite dilution outside 1e-3 to 1e5 at 350 K."""
@@ -148,6 +155,9 @@ def _implausible(model: str, rows: dict) -> dict[str, str]:
 
     out = {}
     for key, row in rows.items():
+        if (model, key) in KNOWN_BAD_INTERACTIONS:
+            out[key] = KNOWN_BAD_INTERACTIONS[(model, key)]
+            continue
         if model == "NRTL" and not 0.05 <= row[2] <= 1.0:
             out[key] = f"alpha = {row[2]}"
             continue

@@ -236,6 +236,11 @@ class _Setup:
 
 def _setup(groups: Sequence[Mapping[int, int]], variant) -> _Setup:
     p = unifac_parameters(variant)
+    for i, g in enumerate(groups):
+        if not g:
+            raise UnifacError(f"{p.variant}: component {i} has no subgroups")
+        if any(v < 0 for v in g.values()):
+            raise UnifacError(f"{p.variant}: component {i} has negative subgroup counts")
     numbers = sorted({int(k) for g in groups for k in g})
     unknown = [k for k in numbers if k not in p.subgroups]
     if unknown:
@@ -244,6 +249,9 @@ def _setup(groups: Sequence[Mapping[int, int]], variant) -> _Setup:
     nu = np.array([[float(g.get(k, 0)) for k in numbers] for g in groups])
     R = np.array([s.R for s in sg])
     Q = np.array([s.Q for s in sg])
+    r, q = nu @ R, nu @ Q
+    if np.any(r <= 0.0) or np.any(q <= 0.0):
+        raise UnifacError(f"{p.variant}: every component must have positive volume r and area q")
     n = len(sg)
     a, b, c = np.zeros((n, n)), np.zeros((n, n)), np.zeros((n, n))
     missing = []
@@ -261,7 +269,7 @@ def _setup(groups: Sequence[Mapping[int, int]], variant) -> _Setup:
             a[i, j], b[i, j], c[i, j] = v
     if missing:
         raise MissingInteraction(p.variant, missing)
-    return _Setup(nu=nu, R=R, Q=Q, r=nu @ R, q=nu @ Q, a=a, b=b, c=c, form=p.form)
+    return _Setup(nu=nu, R=R, Q=Q, r=r, q=q, a=a, b=b, c=c, form=p.form)
 
 
 def _ln_gamma(s: _Setup, T: float, x: np.ndarray) -> np.ndarray:
@@ -300,6 +308,8 @@ def _dln_gamma_dT(s: _Setup, T: float, x: np.ndarray) -> np.ndarray:
 
 def _psi(s: _Setup, T: float) -> np.ndarray:
     """Psi[m, n] between subgroups, by their main groups."""
+    if not (np.isfinite(T) and T > 0.0):
+        raise ValueError(f"UNIFAC: temperature must be positive and finite [K] (got {T!r})")
     return np.exp(-(s.a + s.b * T + s.c * T * T) / T)
 
 
@@ -439,6 +449,9 @@ def gamma_infinite_many(
 
 def _infinite_many(name, prop, T, solutes, solvent, x_solvent, variant):
     """``prop(setup, T, x)`` of each solute at infinite dilution, for the function ``name``."""
+    T = float(T)
+    if not (np.isfinite(T) and T > 0.0):
+        raise ValueError(f"UNIFAC: temperature must be positive and finite [K] (got {T!r})")
     if x_solvent is None:
         if len(solvent) != 1:
             raise ValueError(f"{name}: give x_solvent for a mixed solvent")
@@ -450,7 +463,6 @@ def _infinite_many(name, prop, T, solutes, solvent, x_solvent, variant):
     x = np.hstack([np.zeros((xs.shape[0], 1)), xs])
     out = np.full((len(solutes), xs.shape[0]), np.nan)
     errors: list[str | None] = [None] * len(solutes)
-    T = float(T)
     for i, solute in enumerate(solutes):
         if not solute:
             errors[i] = "no groups"

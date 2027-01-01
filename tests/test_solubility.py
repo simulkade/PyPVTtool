@@ -270,3 +270,9 @@ def test_two_gaps_give_the_one_on_the_solvent_side(tau12, tau21, alpha):
     assert np.all(np.diff([ln_a(x)[0] for x in xs[xs < r.x1]]) > 0)      # no gap before it
     solid = binary_solubility(T, None, None, nrtl, ln_f=lean[0] - 0.5, bip=bip)
     assert solid.state == "sle" and ln_a(solid.x1)[0] == pytest.approx(lean[0] - 0.5, abs=1e-9)
+
+
+def test_solid_fugacity_ratio_warns_when_dcp_gives_positive_ln_f():
+    with pytest.warns(RuntimeWarning, match="ln\\(f_S/f_L\\) > 0"):
+        ln_f = solid_fugacity_ratio(200.0, 300.0, 5000.0, dCp=100.0)
+    assert ln_f > 0.0

@@ -37,6 +37,7 @@ def wilson(
     gamma : np.ndarray, shape (n,)
         Activity coefficients.
     """
+    x = np.asarray(x, dtype=float)
     L = bip.wilson_cons + bip.wilson_tdep * T
     np.fill_diagonal(L, 1.0)
 

@@ -1,6 +1,38 @@
 # Changelog
 
-## 0.4.0 (not released)
+## 0.4.1 (2027-01-01)
+
+Correctness, validation and hygiene fixes from Round-2 auditing.
+
+### Fixed
+
+* **`estimate_component` (`pvttool.groups`)**: validates that `Tb` (if supplied) is positive and finite
+  (`ValueError`), rejects molecules past the parabolic turnaround of Joback's `Tc` formula (`sum(dT) > 0.4825`)
+  as well as implausible `Tc`, `Pc`, `Zc` (when `Vc` is finite) and Lee–Kesler `omega` (`NoGroups`), and warns
+  near the upper size limit (`omega > 1.0` or `sum(dT) > 0.40`).
+* **`TieBreak` and MILP caching (`pvttool.groups`)**: `TieBreak.solve_one_problem` now enforces
+  `not_valid_solutions` exclusion constraints (preventing an infinite loop when `search_multiple_solutions=True`).
+  Raw ugropy fragmentations are now cached by `(smiles, model_name)` so `UNIFAC`, `UNIFAC 2.0`, `UNIFAC-LLE`
+  share one solve and `Dortmund` / `Dortmund 2.0` share one solve.
+* **`ppr78eos` / `ppr78_kij`**: validates `T > 0` and finite, guards `A == 0` in the interaction table, and emits
+  a `RuntimeWarning` when predicted `|kij| > 1.0` (e.g. alkyne/alkene pairs extrapolated far from 298.15 K).
+* **`gamma_phi`**: uses a narrowed central or backward temperature difference near `Tc` so liquid residual
+  properties no longer raise `VapourPressureError` at `T = Tc - 0.1 K`; documents the low-`Tr` assumption for
+  liquid `HR` and `Cp_R`.
+* **`phase_envelope` and `volume_shift`**: raise a clear `ValueError` for `gamma_phi`, and `volume_shift`
+  raises `ValueError` when a component lacks a positive finite `Vc`.
+* **Core edge cases**: `wilson` accepts Python lists for `x`; `unifac` rejects empty/negative groups,
+  non-positive `r` or `q`, and non-positive/non-finite `T` (including in `gamma_infinite_many` and
+  `excess_enthalpy_infinite_many`); `_cp_ig_1` guards `c2 = 0`, `c4 = 0` and overflow; DIPPR-114 `_cp_liq_2`
+  returns `NaN` at or above `Tc`; `solid_fugacity_ratio` warns when constant-`dCp` extrapolation gives
+  `ln(f_S / f_L) > 0` below `Tm`.
+* **Database metadata**: removed formula-clashing synonyms (including shadowed `c3h6` and `c6h15n`) from
+  `identifiers.json`, and removed the faulty `Diisopropyl Ether / Water` NRTL row (`108-20-3 7732-18-5`) from
+  `interactions.json`. Updated `scripts/build_identifiers.py` to keep both filtered.
+* **Tests**: added `@pytest.mark.slow` marker for wide sweeps and full-database/example tests, plus regression
+  tests for all fixes above.
+
+## 0.4.0 (2027-01-01)
 
 The models work from the components' names, and give total properties. One correction changes results: see below.
 

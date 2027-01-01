@@ -77,6 +77,7 @@ def test_mathias_copeman_constants_are_set():
     assert Component.from_database("Air").mathias_copeman is None
 
 
+@pytest.mark.slow
 def test_poor_mathias_copeman_constants_are_not_set(database):
     """Poor: more than 20 % off the database's vapour pressure, and worse than Soave's alpha function."""
     poor = set()
@@ -227,9 +228,11 @@ def test_other_names_identify_one_component(database):
     from pvttool.classes.component import _identifiers
 
     own = {c.name.lower() for c in database}
+    formulas = {c.formula.strip().lower() for c in database}
     others = [n for r in _identifiers().values() for n in r["names"]]
     assert len(set(others)) == len(others)
     assert not own & set(others)
+    assert not formulas & set(others)
 
 
 def test_an_unknown_name_suggests_similar_ones():

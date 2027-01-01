@@ -145,11 +145,22 @@ def volume_shift(components: list, thermo: ThermoModel) -> np.ndarray:
     ``Component.Vc``).
 
     It is a constant, so it does not help near the critical point.
+
+    Raises
+    ------
+    ValueError
+        If ``thermo.eos`` is :func:`~pvttool.gamma_phi`, or any component lacks a positive finite ``Vc``.
     """
+    from pvttool.eos.gamma_phi import gamma_phi
     from pvttool.eos.psrk import eos_vapor_pressure
+
+    if thermo.eos is gamma_phi:
+        raise ValueError("volume_shift does not apply to gamma_phi (it already uses Yamada-Gunn liquid volumes)")
 
     out = []
     for c in components:
+        if not (np.isfinite(c.Vc) and c.Vc > 0.0):
+            raise ValueError(f"volume_shift: component {c.name!r} needs a positive finite critical volume Vc")
         T = 0.7 * c.Tc
         P = eos_vapor_pressure(c, T, thermo)
         th = dataclasses.replace(thermo, phase=1, fugacity_switch=0, residual_switch=0)

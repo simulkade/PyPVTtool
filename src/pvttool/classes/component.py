@@ -39,6 +39,8 @@ def _cp_liq_2(Tr: float, coef: list[float]) -> float:
     (c0^2/t + c1 - 2*c0*c2*t - c0*c3*t^2 - c2^2*t^3/3 - c2*c3*t^4/2 - c3^2*t^5/5) / 1000
     [J/(mol*K)].
     """
+    if Tr >= 1.0:
+        return math.nan
     dt = 1.0 - Tr
     val = (
         coef[0] ** 2 / dt
@@ -56,9 +58,9 @@ def _cp_ig_1(T: float, coef: list[float]) -> float:
     """DIPPR 107 hyperbolic: (c0 + c1*(c2/T/sinh(c2/T))^2 + c3*(c4/T/cosh(c4/T))^2) / 1000."""
     t1 = coef[2] / T
     t2 = coef[4] / T
-    sinh_t1 = math.sinh(t1)
-    cosh_t2 = math.cosh(t2)
-    val = coef[0] + coef[1] * (t1 / sinh_t1) ** 2 + coef[3] * (t2 / cosh_t2) ** 2
+    term1 = 1.0 if t1 == 0.0 else (0.0 if abs(t1) > 700.0 else (t1 / math.sinh(t1)) ** 2)
+    term2 = 0.0 if (t2 == 0.0 or abs(t2) > 700.0) else (t2 / math.cosh(t2)) ** 2
+    val = coef[0] + coef[1] * term1 + coef[3] * term2
     return val / 1000.0
 
 
@@ -306,7 +308,7 @@ class Component:
         Returns
         -------
         float
-            Liquid heat capacity [J/(mol*K)].
+            Liquid heat capacity [J/(mol*K)]; NaN at or above Tc for DIPPR-114.
         """
         if self.cp_liq_eq_num == 1:
             # DIPPR-100: polynomial in absolute temperature T.

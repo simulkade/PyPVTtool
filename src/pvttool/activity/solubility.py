@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Callable, Mapping
+import warnings
 
 import numpy as np
 from scipy.optimize import brentq, minimize_scalar, root
@@ -69,6 +70,8 @@ def solid_fugacity_ratio(T, Tm, dH_fus, dCp=0.0) -> np.ndarray:
         for rigid organic molecules: ``56.5 * Tm``.
     dCp : array_like, optional
         Heat capacity of the liquid less that of the solid [J/(mol K)], taken as constant.
+        A very large constant ``dCp`` (e.g. ``dCp > dH_fus / Tm``) can yield an unphysical
+        positive ``ln(f_S / f_L)`` below ``Tm``; a ``RuntimeWarning`` is emitted in that case.
 
     Returns
     -------
@@ -87,7 +90,15 @@ def solid_fugacity_ratio(T, Tm, dH_fus, dCp=0.0) -> np.ndarray:
         raise ValueError("solid_fugacity_ratio: dH_fus must not be negative")
     r = Tm / T
     ln_f = -dH_fus / (R * Tm) * (r - 1.0) + dCp / R * (r - 1.0 - np.log(r))
-    return np.where(T >= Tm, 0.0, ln_f)
+    out = np.where(T >= Tm, 0.0, ln_f)
+    if np.any((T < Tm) & (out > 0.0)):
+        warnings.warn(
+            "solid_fugacity_ratio: constant-dCp extrapolation gave ln(f_S/f_L) > 0 below Tm "
+            "(dCp is too large for this temperature; e.g. dCp > dH_fus / Tm)",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+    return out
 
 
 def _ln_a(ln_gamma, x1, x2=None):

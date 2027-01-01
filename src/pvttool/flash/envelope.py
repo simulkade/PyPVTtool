@@ -9,6 +9,7 @@ from scipy.optimize import brentq
 
 from pvttool.classes.mixture import Mixture
 from pvttool.classes.thermo_model import ThermoModel
+from pvttool.eos.gamma_phi import gamma_phi
 from pvttool.flash import _curve
 from pvttool.flash._fluid import Fluid
 
@@ -88,8 +89,12 @@ def phase_envelope(
     Raises
     ------
     ValueError
-        If the mixture has a single component, or no dew point is found at ``p_start``.
+        If ``thermo.eos`` is :func:`~pvttool.gamma_phi`, the mixture has a single component, or no dew point
+        is found at ``p_start``.
     """
+    if thermo.eos is gamma_phi:
+        raise ValueError("phase_envelope does not apply to gamma_phi (no critical point); "
+                         "use an equation of state such as preos or psrkeos")
     fluid = Fluid(mixture, thermo)
     if fluid.n < 2:
         raise ValueError("the phase envelope of a single component is its vapour-pressure curve: "
