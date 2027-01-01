@@ -60,6 +60,7 @@ from pvttool.eos.pure import (
     vaporization_enthalpy,
     boiling_temperature,
 )
+from pvttool.volume import saturated_liquid_volume
 
 from pvttool.flash.vle import vle_flash, vle_flash_negative
 from pvttool.flash.lle import lle_flash
@@ -92,6 +93,7 @@ __all__ = [
     "partition_coefficient", "air_water_partition",
     # Pure-component cubic saturation (vectorised)
     "saturation_pressure", "vaporization_enthalpy", "boiling_temperature",
+    "saturated_liquid_volume",
     # Flash
     "vle_flash", "vle_flash_negative", "lle_flash",
     "bubble_pressure", "bubble_temperature",
