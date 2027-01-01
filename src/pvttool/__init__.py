@@ -101,6 +101,7 @@ from pvttool.properties import PhaseProperties, phase_properties, volume_shift
 
 from pvttool.flash.vle import vle_flash, vle_flash_negative
 from pvttool.flash.lle import lle_flash
+from pvttool.flash.vlle import VLLEResult, vlle_flash
 from pvttool.flash.saturation import (
     bubble_pressure,
     bubble_temperature,
@@ -143,7 +144,7 @@ __all__ = [
     # Total properties
     "phase_properties", "PhaseProperties", "volume_shift",
     # Flash
-    "vle_flash", "vle_flash_negative", "lle_flash",
+    "vle_flash", "vle_flash_negative", "lle_flash", "vlle_flash", "VLLEResult",
     "bubble_pressure", "bubble_temperature",
     "dew_pressure", "dew_temperature",
     "phase_envelope", "PhaseEnvelope",

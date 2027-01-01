@@ -169,6 +169,7 @@ All BIP attributes: `eos_cons`, `eos_tdep`, `nrtl_cons`, `nrtl_tdep`, `nrtl_tdep
 | `vle_flash(mix, thermo, opts)` | VLE flash, vapor fraction ∈ [0, 1]; a single phase gives 0 (liquid) or 1 (vapor). Warns if it does not converge |
 | `vle_flash_negative(mix, thermo, opts)` | VLE flash, vapor fraction also outside [0, 1]; NaN and a warning if there are no two phases |
 | `lle_flash(mix, thermo, opts)` | LLE flash (two liquid phases), started from the phases the stability test finds |
+| `vlle_flash(mix, thermo, opts)` | Three-phase VLLE flash handling `"L"`, `"V"`, `"VL"`, `"LL"`, and `"VLL"`; returns a `VLLEResult` |
 | `bubble_pressure(mix, thermo, opts)` | Bubble-point pressure at fixed T; returns `(P_bub, y, flag)` |
 | `bubble_temperature(mix, thermo, opts)` | Bubble-point temperature at fixed P; returns `(T_bub, y, flag)` |
 | `dew_pressure(mix, thermo, opts)` | Dew-point pressure at fixed T; returns `(P_dew, x, flag)` |

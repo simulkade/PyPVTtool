@@ -30,6 +30,7 @@ src/pvttool/
 │   ├── _fluid.py        ln phi and its derivatives, for all routines below
 │   ├── stability.py     Michelsen's tangent-plane test, VLE and LLE
 │   ├── _split.py        the two-phase split behind vle.py and lle.py
+│   ├── vlle.py          three-phase VLLE flash (sequential Michelsen + log-space RR3)
 │   ├── _rachford_rice.py
 │   ├── _curve.py        the saturation equations and their continuation
 │   ├── saturation.py    bubble and dew points
@@ -69,9 +70,10 @@ scripts/                 write the data files; not needed at run time
 |---|---|
 | Stability | Tangent-plane distance from the feed's lowest-Gibbs root; starts from Wilson's K, 1/K and each near-pure corner (LLE: corners only) |
 | Two-phase flash | Successive substitution with Rachford–Rice solved at each step; accelerated and Newton steps are taken only if they do not raise the Gibbs energy |
+| Three-phase VLLE flash | Sequential Michelsen stability testing (`refs` against existing phases), log-space active-set damped Newton Rachford–Rice (`_solve_rr3`), DEM acceleration and scaled modified-Newton Gibbs minimization |
 | Bubble and dew points | Newton's method from Wilson's K; if it fails, the saturation curve is followed to the given T or P |
 | Phase envelope | Continuation in ln K, ln T, ln P through the critical point (Michelsen 1980) |
-| Pure-component saturation | Newton's method on ln P between the spinodals, bisection outside them |
+| Pure-component saturation | Universal 2-piece degree-16 Chebyshev superancillary initializer in `theta = b R T / a(T)` with closed-form shifted-`y` (`y = Z - B`) cubic roots, Newton's method on ln P between the spinodals, and bisection outside them |
 | Solubility | A scan of the composition for instability, then SLE in ln x or LLE in the two phases' logits; a split must pass the tangent-plane test on the scan, else the convex hull gives the gap |
 | UNIFAC's excess enthalpy | The analytic derivative of ln γ: only Ψ depends on temperature |
 

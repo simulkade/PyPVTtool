@@ -4,6 +4,23 @@
 
 ### Added
 
+* **Three-phase VLLE flash (`vlle_flash`, `VLLEResult`)** in `pvttool.flash.vlle` (Phase C item 4):
+  sequential Michelsen (1982) stability testing and Gibbs-monotone multiphase splitting handling
+  all five phase states (`"L"`, `"V"`, `"VL"`, `"LL"`, and `"VLL"`). Uses a log-space active-set
+  damped Newton multiphase Rachford–Rice solver (`_solve_rr3`), scaled modified-Newton Gibbs-energy
+  minimization, dominant-eigenvalue acceleration, tight near-pure corner starts, and canonical liquid
+  phase ordering. Works with any EOS including `gamma_phi`, `psrkeos`, `umrprueos`, `vtpreos`,
+  `cpaeos`, `pcsafteos`, and `gcpcsafteos`. Added an optional backward-compatible `refs` parameter
+  to `stability.run_trial` for testing 2-phase equilibria against a third phase.
+
+* **Fast pure-cubic saturation initializers (`pvttool.eos.pure`)** (Phase C item 4): replaced
+  `np.linalg.eigvals` companion-matrix root finding with a cancellation-free closed-form
+  shifted-variable (`y = Z - B > 0`) Cardano/trigonometric root solver using Vieta deflation (avoiding
+  tiny-`B` discriminant cancellation while preserving overflowed-row isolation), and replaced the
+  Wilson initial guess with a universal 2-piece degree-16 Chebyshev superancillary in
+  `theta = b R T / a(T)` (max error `2.7e-8` for `PR`/`PR78`, `5.3e-8` for `SRK`), keeping `_solve`
+  and `_roots` signatures unchanged and giving a >15× speedup on large pure-component batches.
+
 * **PC(P)-SAFT and homosegmented GC-PC-SAFT equation of state (`pcsafteos`, `gcpcsafteos`,
   `pcsaft_model`, `PCSAFTParameters`, `PCSAFT_SCHEMES`, `pcsaft_parameters`,
   `pcsaft_monomer_fraction`, `gc_pcsaft_groups`, `gc_pcsaft_parameters`, `gc_pcsaft_kij`,

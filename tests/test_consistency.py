@@ -114,7 +114,10 @@ def test_switches(case):
 
 def test_flashes_skip_the_residual_properties():
     """The iterations need only fugacity coefficients."""
-    from pvttool import bubble_pressure, eos_vapor_pressure, stability_lle_test, stability_test, vle_flash
+    from pvttool import (
+        bubble_pressure, eos_vapor_pressure, stability_lle_test, stability_test, vle_flash,
+        vlle_flash,
+    )
 
     seen = []
 
@@ -123,7 +126,7 @@ def test_flashes_skip_the_residual_properties():
         return preos(mixture, thermo)
 
     mix, th = _mixture(kij=0.2), ThermoModel(eos=spy)
-    for f in (vle_flash, bubble_pressure, stability_test, stability_lle_test):
+    for f in (vle_flash, vlle_flash, bubble_pressure, stability_test, stability_lle_test):
         f(mix, th)
     eos_vapor_pressure(mix.components[0], 350.0, th)
     assert seen and set(seen) == {0}
