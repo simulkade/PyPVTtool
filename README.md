@@ -13,20 +13,29 @@ The project uses [`uv`](https://github.com/astral-sh/uv) for dependency manageme
 ```bash
 # With uv
 uv sync                      # create .venv and install dependencies
-uv pip install -e ".[dev]"   # editable install with test extras
+uv pip install -e ".[dev,groups]"   # editable install with what the tests need
 
 # Or with pip
-pip install -e ".[dev]"
+pip install -e ".[dev,groups]"
 ```
 
-Requirements: Python ≥ 3.12, NumPy ≥ 1.26, SciPy ≥ 1.12, Matplotlib ≥ 3.10.
+Requirements: Python ≥ 3.12, NumPy ≥ 1.26, SciPy ≥ 1.12. Optional extras:
+
+| Extra | Adds | For |
+|---|---|---|
+| `groups` | ugropy | UNIFAC groups from a SMILES string (`pvttool.groups`) |
+| `examples` | matplotlib | the plot of `examples/02_phase_envelope.py` |
+| `dev` | pytest | the tests, which need `groups` as well |
+| `data` | chemicals, thermo | the scripts that write the data files |
+
+[CHANGELOG.md](CHANGELOG.md) lists the results that changed between versions, and
+[ARCHITECTURE.md](ARCHITECTURE.md) describes how the code is organised.
 
 ---
 
 ## Getting Started
 
 ```python
-import numpy as np
 from pvttool import (
     add_components, add_mixture, add_thermo,
     stability_test, vle_flash, FlashOptions,
@@ -36,8 +45,7 @@ from pvttool import (
 comps = add_components(["Methane", "Ethane", "n-Decane"])
 
 # 2. Create a mixture at T = 300 K, P = 5 MPa
-mix = add_mixture(comps, T=300.0, p=5e6)
-mix.mole_fraction = np.array([0.6, 0.2, 0.2])
+mix = add_mixture(comps, T=300.0, p=5e6, mole_fraction=[0.6, 0.2, 0.2])
 
 # 3. Configure the thermodynamic model (defaults: PR EOS, vdW mixing rule)
 thermo = add_thermo()
@@ -59,18 +67,22 @@ All classes are importable directly from `pvttool`.
 
 | Class | Purpose | Constructor |
 |---|---|---|
-| `Component` | Pure-component thermodynamic properties | `Component(...)` or `Component.from_database("Methane")` |
+| `Component` | Pure-component thermodynamic properties | `Component.from_database("Methane")`, or `Component.from_critical(name, Tc, Pc, acentric_factor)` for a compound that is not in the database |
 | `BIP` | Binary interaction parameter matrices | `BIP(n)` — initialises all matrices to zero for `n` components |
-| `Mixture` | Multicomponent mixture at T, P | `Mixture(components, temperature, pressure)` |
+| `Mixture` | Multicomponent mixture at T, P | `Mixture(components, temperature, pressure, mole_fraction=None, bip=None)` |
 | `ThermoModel` | EOS + mixing rule + activity model selection | `ThermoModel()` — then override attributes |
 | `FlashOptions` | Convergence settings for flash/stability | `FlashOptions()` — then override attributes |
+
+`Mixture` raises a `ValueError` if the composition or the `BIP` does not fit the components, or if the
+mole fractions are negative or do not sum to 1 (`normalize` scales them). By default a mixture is
+equimolar. Values assigned to `mix.mole_fraction` later are not checked.
 
 ### `ThermoModel` attributes
 
 | Attribute | Default | Options |
 |---|---|---|
-| `eos` | `preos` | `preos`, `srkeos`, `pr78eos` |
-| `activity_model` | `nrtl` | `nrtl`, `wilson`, `uniquac` |
+| `eos` | `preos` | `preos`, `srkeos`, `pr78eos`, `psrkeos` |
+| `activity_model` | `nrtl` | `nrtl`, `wilson`, `uniquac`, `unifac`, `unifac_dortmund`, `unifac_psrk`, `unifac_model(variant)` |
 | `mixing_rule` | `1` | 1 = van der Waals, 2 = Huron–Vidal, 3 = MHV1, 4 = MHV2 |
 | `phase` | `1` | 1 = liquid Z-root, 2 = vapor Z-root |
 | `fugacity_switch` | `1` | 1 = compute fugacity, 0 = skip |
@@ -90,19 +102,28 @@ All classes are importable directly from `pvttool`.
 
 ## Setting Binary Interaction Parameters
 
-`add_mixture` (and the `Mixture` constructor) creates a fully-initialised `BIP` object with all matrices set to zero. Set non-zero parameters by assigning individual attributes:
+A `BIP(n)` has all its matrices set to zero. Set those the model needs, and give it to one or more mixtures (or change `mix.bip`, which every mixture has). The numbers here only show the form:
 
 ```python
-mix = add_mixture(comps, T, p)
+import numpy as np
+from pvttool import BIP, add_components, add_mixture
 
-# EOS kij parameters
-mix.bip.eos_cons = np.array([[0.0, -0.05], [-0.05, 0.0]])
+bip = BIP(2)
+
+# EOS kij parameters (kij = eos_cons + eos_tdep*T)
+bip.eos_cons = np.array([[0.0, -0.07], [-0.07, 0.0]])
 
 # NRTL parameters  (A + B*T + C*T² + D/T + E*ln(T))
-mix.bip.nrtl_cons = np.array([[0.0, A12], [A21, 0.0]])   # [J/mol]
-mix.bip.nrtl_tdep = np.array([[0.0, B12], [B21, 0.0]])
-mix.bip.nrtl_alfa = np.array([[0.0, 0.3], [0.3, 0.0]])   # non-randomness
+bip.nrtl_cons = np.array([[0.0, -1000.0], [3500.0, 0.0]])   # A [J/mol]
+bip.nrtl_tdep = np.array([[0.0, 0.5], [-0.5, 0.0]])         # B [J/(mol·K)]
+bip.nrtl_alfa = np.array([[0.0, 0.3], [0.3, 0.0]])          # non-randomness
+
+comps = add_components(["Methanol", "Water"])
+mix = add_mixture(comps, T=322.91, p=26131.0, mole_fraction=[0.35, 0.65], bip=bip)
 ```
+
+Wilson's parameters are the dimensionless Λ_ij = `wilson_cons + wilson_tdep*T`, not energies. Λ_ii is
+taken as 1; an ideal mixture has Λ_ij = 1, so the zeros of a new `BIP` do not describe a real one.
 
 All BIP attributes: `eos_cons`, `eos_tdep`, `nrtl_cons`, `nrtl_tdep`, `nrtl_tdep2`, `nrtl_tdepm1`, `nrtl_tdeplog`, `nrtl_alfa`, `wilson_cons`, `wilson_tdep`, `uniquac_cons`, `uniquac_tdep`, `uniquac_r`, `uniquac_q`.
 
@@ -147,14 +168,29 @@ is a dict of residual properties.
 | `pr78eos` | Peng–Robinson with 1978 alpha correction (better for ω > 0.491) |
 | `psrkeos` | PSRK: SRK + Mathias–Copeman alpha + MHV1 (q1 = −0.64663) + UNIFAC (PSRK table) |
 
-`psrkeos` takes the Mathias–Copeman constants from `Component.mathias_copeman`
-(`mathias_copeman(cas)` looks up ChemSep's PSRK table, 350 components); without
-them it is SRK. Two helpers work with any of the equations of state:
+`psrkeos` takes the Mathias–Copeman constants from `Component.mathias_copeman`, which is filled in
+for database components (`mathias_copeman(cas)` looks up ChemSep's PSRK table, 350 components);
+without them it uses SRK's alpha function. Two helpers work with any of the equations of state:
 
 | Function | Description |
 |---|---|
 | `eos_vapor_pressure(component, T, thermo=None)` | A pure component's vapour pressure (PSRK by default) |
 | `fugacity_coefficient_infinite_dilution(solute, solvent, x_solvent, T, P)` | A solute's fugacity coefficient at infinite dilution in a liquid |
+
+**Many pure components at once** (`pvttool.eos.pure`): these take arrays of critical constants, and
+`eos="PR"`, `"PR78"` or `"SRK"`. A component that has no solution gets NaN.
+
+| Function | Description |
+|---|---|
+| `saturation_pressure(Tc, Pc, omega, T, eos="PR")` | Vapour pressure [Pa] |
+| `vaporization_enthalpy(Tc, Pc, omega, T, eos="PR")` | Enthalpy of vaporisation [J/mol] |
+| `boiling_temperature(Tc, Pc, omega, P=101325, eos="PR")` | Boiling temperature [K] |
+
+```python
+from pvttool import saturation_pressure
+
+saturation_pressure([562.05, 647.1], [4.895e6, 22.064e6], [0.2103, 0.3443], 350.0)  # benzene, water
+```
 
 **Residual properties** (keys of the `props` dict):
 
@@ -185,7 +221,13 @@ completed by machine learning, Hayer et al. 2025), `"Dortmund"` (modified UNIFAC
 2016 public matrix), `"Dortmund 2.0"` and `"PSRK"`. The tables are those the
 `thermo` package ships, written to `src/pvttool/data/unifac/` by
 `scripts/convert_unifac.py`. `unifac_gammas(T, x, groups, variant)` and
-`gamma_infinite(T, solute, solvent, x_solvent, variant)` take the groups directly.
+`gamma_infinite(T, solute, solvent, x_solvent, variant)` take the groups directly;
+`gamma_infinite_many` does many solutes in several compositions of one solvent in one call.
+
+Wherever a function takes a `variant`, it also takes a `UnifacParameters`, such as the result of
+`extend_parameters(base, subgroups, main_groups, interactions)`: a table with more `Subgroup`s, main
+groups or interactions. A mixture that a table cannot describe raises `UnknownSubgroup` or
+`MissingInteraction`, both of them `UnifacError` (a `ValueError`).
 
 `pvttool.groups.unifac_groups(smiles, variant)` finds a molecule's subgroups with
 ugropy (optional: `pip install 'pvttool[groups]'`).
@@ -195,6 +237,29 @@ from pvttool import gamma_infinite
 from pvttool.groups import unifac_groups
 
 gamma_infinite(298.15, unifac_groups("c1ccccc1"), [unifac_groups("O")])  # 2413
+```
+
+### Solubility
+
+`binary_solubility(T, solute, solvent, variant="UNIFAC", ln_f=0.0)` gives the solubility of a solute
+in a solvent from a UNIFAC table. For a solid, `ln_f` < 0 is ln of its solid/liquid fugacity ratio at T,
+approximately −ΔH_fus/(R T) · (1 − T/T_m); for a liquid it is 0. The result is a `BinarySolubility`:
+
+| Field | Description |
+|---|---|
+| `x1` | The solute's mole fraction in the solvent-rich phase (NaN if miscible) |
+| `x1_rich` | Its mole fraction in the solute-rich liquid (`lle` only) |
+| `state` | `"sle"` (a solid dissolves), `"lle"` (two liquids), `"miscible"`, or `"fail"` |
+
+```python
+from pvttool import binary_solubility
+
+water, octanol = {16: 1}, {1: 1, 2: 7, 14: 1}            # UNIFAC subgroups
+binary_solubility(298.15, octanol, water, "UNIFAC 2.0")  # state "lle"
+
+naphthalene = {9: 8, 10: 2}
+ln_f = -19010 / (8.314 * 298.15) * (1 - 298.15 / 353.4)
+binary_solubility(298.15, naphthalene, octanol, ln_f=ln_f)  # state "sle"
 ```
 
 ### Mixing rules
@@ -211,9 +276,11 @@ gamma_infinite(298.15, unifac_groups("c1ccccc1"), [unifac_groups("O")])  # 2413
 | Function | Description |
 |---|---|
 | `add_components(names)` | Load a list of `Component` objects from the database |
-| `add_mixture(comp, T, p)` | Create a `Mixture` (equimolar, zero BIP) |
+| `add_mixture(comp, T, p, mole_fraction=None, bip=None)` | Create a `Mixture` (default: equimolar, zero BIP) |
 | `add_thermo()` | Create a `ThermoModel` with defaults |
 | `zero_bip(comp)` | Create a zero `BIP` |
+| `normalize(v)` | Scale a vector to sum to 1 |
+| `wilson_correlation(mix)` | Wilson's estimate of the K-values |
 
 ---
 
@@ -309,7 +376,7 @@ Run the test suite from the project root:
 uv run pytest            # or: pytest
 ```
 
-The suite covers the classes, the equations of state and activity models, residual properties, VLE and LLE flashes, stability tests, bubble and dew points, and phase envelopes.
+The suite covers the classes, the equations of state and activity models, residual properties, VLE and LLE flashes, stability tests, bubble and dew points, phase envelopes, solubility and every row of the database. It also runs the examples and the Python code in this file.
 
 ---
 

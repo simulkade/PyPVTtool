@@ -1,0 +1,186 @@
+# Changelog
+
+## 0.2.0 (not yet released)
+
+Corrections to the models, the phase-equilibrium routines and the component database. **Many results
+change**; they are listed below, compared with commit `9138e6b`, the last state of 0.1.0.
+
+Changed by less than 1e-4, through the gas constant and the critical constants: the fugacity coefficients of `preos`,
+`pr78eos` and `srkeos` (with a symmetric kij), and binary NRTL, Wilson and UNIQUAC. Not changed: UNIFAC with
+given groups, and `binary_solubility` where its answer was right (to 1e-11).
+
+### What you may have to change
+
+* **Python 3.12** or newer is required.
+* **A formula shared by several components raises `ValueError`.** There are 75 of them; `C8H16` used to
+  give 1-octene without a word. Use the component's name or its CAS number
+  (`Component.from_database("111-66-0")`); the message lists the candidates.
+* **`Pentanal` and `Atomic Bromine` are no longer in the database.** Use `1-Pentanal` (110-62-3). Atomic bromine
+  is a radical; `Bromine` is still there.
+* **Unknown formation and combustion data are NaN**, not 0. `dh_vap` above Tc is NaN, not a complex number.
+* **Bubble and dew points that do not exist are NaN with `flag = False`.** They used to be returned as
+  converged, with equal compositions in both phases. `vle_flash_negative` gives NaN and a warning if there
+  are no two phases, and the flashes warn if they do not converge.
+* **`binary_solubility` raises `ValueError` for `ln_f > 0`** or not finite. Above its melting point the solute
+  is a liquid: `ln_f = 0`.
+* **`UnifacParameters.subgroup_by_name("CHO")` raises `UnifacError`**: it is the name of two subgroups.
+* **matplotlib is not installed any more.** Install `pvttool[examples]` for the plot of example 02.
+
+### Results that changed
+
+**Activity models**
+* `nrtl`, `wilson` and `uniquac` with three or more components: ln γ was wrong, by 0.3 to 2.5 in the cases tested. Binary
+  results change only by the gas constant (8.314 → 8.31446261815324).
+
+**Equations of state**
+* `Cv_R` had the wrong sign, which also made `Cp_R` wrong, in all four equations. Liquid propane at 250 K and
+  1 MPa: `Cp_R` was 7.50, now 36.12 J/(mol K).
+* `HR`, `SR`, `Cp_R` and `Cv_R` of mixtures now include the temperature dependence of kij and of the activity
+  model. `HR` was off by about 2 % with a kij, and by 11 to 17 % with mixing rules 2 to 4.
+* An asymmetric `kij` acts by its symmetric part, also in the fugacity coefficients.
+* R and the critical constants Ω are exact. ln φ moves by up to about 7e-5.
+* `psrkeos` uses the Mathias–Copeman constants of database components, which had to be set by hand before. This
+  applies to 264 of the 506 components. Vapour pressures at 0.6 Tc change by 2.5 % (median). See *Known
+  problems*.
+* `saturation_pressure`, `boiling_temperature` and `eos_vapor_pressure` converge up to Tr = 0.9999; some of
+  these values were NaN or an error.
+
+**Stability and flashes**
+* `stability_test` called many stable single phases unstable, for example water or benzene/toluene at 298 K and
+  1 atm.
+* `vle_flash` could stop before it converged. In rare cases the result was far off (45 %).
+* `lle_flash` and `stability_lle_test` now find the split of metastable feeds too. Phase 2 of `lle_flash` is always
+  the one richer in volatile components.
+
+**Bubble and dew points**
+* Near and above the critical temperature, trivial solutions were returned as converged. Bubble pressure of
+  30 % methane in propane at 300 K: was 63.4 bar, now 57.1 bar; at 340 K: was 130.8 bar, now 68.0 bar; at 400 K:
+  was 250.9 bar, now NaN.
+* The floors of 100 Pa and 50 K are gone. 1-Octanol at 298.15 K: was 100 Pa (not converged), now 36.15 Pa.
+* Where there are two dew pressures (retrograde condensation), `dew_pressure` gives the lower one.
+
+**UNIFAC groups and solubility**
+* `unifac_groups(smiles, "UNIFAC-LLE")`: secondary ethers were read as aldehydes; aldehydes and THF-type rings were
+  rejected.
+* `binary_solubility` gives a value for very insoluble solids (it gave `"fail"` or an `IndexError`), for narrow gaps
+  near the consolute point, and for water in waxes.
+
+**Mixtures**
+* `dataclasses.replace(mixture, ...)` keeps the composition and the BIP. It went back to equimolar and zero.
+
+### Database components that changed
+
+Every component with a change of more than 1 %, and its size. The correlations are compared at 0.5, 0.6, 0.7 and
+0.8 Tc; the largest change is given. The enthalpy of vaporisation of 55 builtin components (ethylamine to
+bromine) was that of another component.
+
+#### Builtin components
+
+* **Vapour pressure** (7): Methyl ethyl ether +71 %; 1-Nonanal +2 %; Bromine +2 %; Isopropylamine -2 %;
+  Hydrogen sulfide +1 %; Hydrogen chloride +1 %; Formaldehyde +1 %.
+* **Enthalpy of vaporisation** (57): 2-Chloropropane +31064 %; 1-Chloropropane +3261 %; 1,1-Dichloropropane
+  +1840 %; 1,2-Dichloropropane +431 %; Bromoethane +362 %; Vinyl chloride +256 %; Helium-4 -100 %; Hydrogen
+  -97 %; Formamide +97 %; Neon -96 %; Air -81 %; Fluorine -81 %; Argon -79 %; Fluorobenzene +64 %; Acetamide
+  +62 %; sec-Butyl mercaptan +59 %; Chlorine -59 %; N-Methylacetamide +59 %; N,N-Dimethylaniline +50 %;
+  Pyridine +49 %; Isopropylamine -47 %; Fluoroethane -45 %; Tetrachloromethane +43 %; Bromine -41 %;
+  Bromobenzene +41 %; Ethylamine -39 %; Isobutyl mercaptan +39 %; Methyl mercaptan +39 %;
+  N,N-Dimethylformamide +39 %; Chloroethane -36 %; Chloromethane -36 %; Fluoromethane -36 %; Benzonitrile
+  +35 %; Thiophene -30 %; Furan -29 %; Bromomethane -27 %; Chlorobenzene +27 %; n-Butyronitrile +27 %; Ethyl
+  mercaptan +27 %; Ethylene oxide -24 %; Propionitrile +23 %; Triethylamine +23 %; Diisopropylamine -23 %;
+  Diethylamine +22 %; Diethyl sulfide +21 %; Acetaldehyde +19 %; Aniline -17 %; Methyl ethyl sulfide +12 %;
+  n-Butyl mercaptan +12 %; Trichloromethane -10 %; Dimethyl sulfide +9 %; di-n-Propylamine +9 %;
+  N-Methylaniline -8 %; n-Propylamine -4 %; n-Propyl mercaptan +3 %; Acetonitrile -3 %; Propylbenzene +3 %;
+  Ethylene (was 0).
+* **Liquid heat capacity** (16): Nitric oxide +244 %; Neon +133 %; Carbon dioxide +88 %; Cyanogen -67 %;
+  Helium-4 +17 %; Fluorine +8 %; Nitrogen +6 %; Ethylene +6 %; Fluorobenzene +3 %; Chlorobenzene +3 %;
+  2-Methyl-2-propanol +3 %; Water -3 %; Dimethylamine +2 %; 2-Methylpropane -1 %; Oxygen -1 %;
+  Tetrachloromethane -1 %; 1-Propanol (was meaningless).
+* **Ideal-gas heat capacity** (3): 1-Propanol (was meaningless); Neon and Argon (were errors, now 20.79 J/(mol
+  K)).
+* **Formation, entropy and combustion data** (1): 1-Propanol.
+
+#### Imported components (`data_source` = `chemicals`)
+
+* **Tc** (13): Diphenylamine -12 %; Isobutyraldehyde -6 %; Succinic Acid -5 %; Dibromomethane +5 %; Methyl
+  Methacrylate +4 %; 1,2-Dichlorobenzene -4 %; Dimethyl Sulfoxide +3 %; Methacrylic Acid +3 %;
+  Cyclohexanethiol -3 %; Paraldehyde +3 %; Aziridine +2 %; Tetrachloroethylene +1 %; Dimethyl Disulfide -1 %.
+* **Pc** (9): Diphenylamine -61 %; Methyl Methacrylate +24 %; Dimethyl Sulfoxide +23 %; Butyl Ether -20 %;
+  Isobutyraldehyde -19 %; Aziridine -11 %; Butyl Methyl Sulfide -11 %; Dibromomethane +10 %; Methacrylic Acid
+  +2 %.
+* **Vc** (9): Aziridine +15 %; Paraldehyde -11 %; Dimethyl Sulfoxide +7 %; Dibromomethane +6 %; Methacrylic
+  Acid +4 %; Diphenylamine +4 %; Isobutyraldehyde -3 %; Butyl Methyl Sulfide -3 %; Succinic Acid +3 %.
+* **Acentric factor** (16): 3,3-Dimethyl-1-Butene +95 %; Diphenylamine +74 %; Methyl Methacrylate -45 %;
+  Isopropylcyclohexane +40 %; Aziridine -36 %; Ethylenediamine -34 %; Tert-Butylbenzene +34 %; Dibromomethane
+  -31 %; Methacrylic Acid -29 %; Phenyl Isocyanate +28 %; 2-Furaldehyde -21 %;
+  1,3,5-Trichloro-2,4,6-Trifluorobenzene -19 %; Hexanoic Acid +18 %; Valeric Acid +18 %; 3-Octanone -17 %;
+  Decanoic Acid -11 %.
+* **Vapour pressure** (77): Diphenylamine +514 %; Ethanolamine +400 %; 2-Octanol +243 %; 2-Ethylhexanol
+  +235 %; Isobutyraldehyde +123 %; Chlorocyclohexane -83 %; Carbon Suboxide +57 %; 1,3-Propanediol +46 %;
+  O-Toluidine +45 %; Paraldehyde -40 %; Vinylidene Chloride +37 %; 3,3-Dimethyl-1-Butene -30 %;
+  Phenylhydrazine -29 %; Tert-Butylbenzene -27 %; Isopropylcyclohexane -25 %; Propionic Anhydride +24 %;
+  Isobutylcyclohexane -23 %; Pentylcyclopentane -22 %; Bromoform -22 %; Propylcyclohexane -21 %;
+  Tert-Butylcyclohexane -21 %; 1-Chlorobutane -17 %; Trans-Piperylene -16 %; 1,2,3,4-Tetramethylbenzene +15 %;
+  1,1,2,2-Tetrachloroethane -15 %; Nitrobenzene +15 %; 1,1,1-Trichloroethane +14 %; Tetrachloroethylene -14 %;
+  Trichloroacetic Acid -14 %; Perfluoro(Methylcyclohexane) +14 %; Pentylbenzene -13 %; 4-Nitrotoluene -12 %;
+  2-Nitrotoluene +12 %; 1-Chloropentane +10 %; 3-Nitrotoluene +10 %; 2,3-Dimethyl-2-Butene -10 %;
+  Dodecafluorocyclohexane +9 %; 1-Phenylhexane -9 %; 4-Ethyltoluene -9 %; 3-Methyl-1-Butene +9 %;
+  3-Ethyltoluene +8 %; Butylcyclohexane -8 %; 1-Ethylnaphthalene +7 %; Hexamethylbenzene +7 %;
+  Trans-1,2-Dichloroethylene -6 %; Carbonyl Sulfide -5 %; Hexadecafluoroheptane +5 %; Isodurene +5 %; Propyl
+  Propionate +5 %; Tetrachlorosilane -4 %; Cis-2-Pentene -4 %; 1,4-Pentadiene -4 %; 4-Methylpyridine -4 %;
+  2-Methylnaphthalene +4 %; 2-Methyl-2-Butanol +4 %; Propylene Oxide +4 %; Hexylcyclohexane +3 %; Acetyl
+  Chloride +3 %; 1,5-Hexadiene +3 %; Tetrafluoroethene +3 %; Isobutylbenzene +3 %; 4-Heptanone -3 %;
+  2-Ethyltoluene -3 %; 2,2,5-Trimethylhexane -3 %; 2-Furaldehyde +2 %; 1,2-Pentadiene +2 %;
+  Cis-1,2-Dichloroethene +2 %; Trichlorofluoromethane -2 %; 3-Chlorotoluene +2 %; 2-Ethylnaphthalene +2 %;
+  Piperidine +2 %; Pentachloroethane -2 %; Perfluorohexane +1 %; Trichloroethylene +1 %;
+  1,1,2-Trichlorotrifluoroethane -1 %; M-Toluidine -1 %; Benzaldehyde -1 %.
+* **Enthalpy of vaporisation** (49): Diphenylamine -23 %; 3,3-Dimethyl-1-Butene +16 %; Isobutyraldehyde -13 %;
+  Isopropylcyclohexane +11 %; Tert-Butylbenzene +10 %; Methyl Methacrylate +10 %;
+  1,3,5-Trichloro-2,4,6-Trifluorobenzene -9 %; Dibromomethane +8 %; Paraldehyde +8 %; Succinic Acid -7 %;
+  Butylcyclohexane +7 %; Bromoform +6 %; Dimethyl Sulfoxide +6 %; 1,2-Dichlorobenzene -5 %; Ethylenediamine
+  -5 %; Pentylcyclopentane +5 %; Tetrachloroethylene +4 %; Cyclohexanethiol -4 %; Propylcyclohexane +4 %;
+  Vinylidene Chloride -4 %; Cyclopentane, Propyl- -3 %; Aziridine +3 %; 1,4-Dichlorobenzene +3 %;
+  3-Nitrotoluene +3 %; Methacrylic Acid +3 %; Phenylhydrazine +3 %; 1,2,3,4-Tetramethylbenzene -3 %;
+  4-Nitrotoluene +3 %; Carbon Suboxide -3 %; Carbonyl Sulfide +3 %; Nitrobenzene +3 %; 1,1,1-Trichloroethane
+  -2 %; Trans-Piperylene +2 %; 1,1,2,2-Tetrachloroethane -2 %; 1,1-Dimethylallene -2 %; Pentylbenzene +2 %;
+  1,2-Pentadiene -2 %; 2-Propanethiol +2 %; 1-Chlorobutane +2 %; Benzyl Mercaptan +1 %; Benzyl Alcohol +1 %;
+  Hexanoic Acid +1 %; 1-Phenylhexane +1 %; Trichloroacetic Acid +1 %; 1-Chloropentane -1 %; 2-Pentanethiol
+  +1 %; Propionic Anhydride -1 %; Dimethyl Terephthalate +1 %; Acrylonitrile -1 %.
+* **Liquid heat capacity** (5): 3,3-Dimethyl-1-Butene +10 %; Diphenylamine +8 %;
+  1,3,5-Trichloro-2,4,6-Trifluorobenzene -5 %; Isopropylcyclohexane +5 %; Isobutyraldehyde +2 %.
+
+Critical compressibility factors are now Pc Vc / (R Tc) and change by more than 1 % for 33 imported components.
+
+### Added
+
+* `Mixture` and `add_mixture` take `mole_fraction` and `bip`, and check them.
+* `phase_envelope`: the whole saturation curve of a mixture, with its critical point, cricondenbar and
+  cricondentherm.
+* Components are found by CAS number too, and have `cas` and `mathias_copeman` filled in.
+* `ThermoModel.residual_switch = 0` skips the residual properties. The flashes use it, and `vle_flash` is about 2.6
+  times faster.
+* `binary_solubility`, `BinarySolubility`, `extend_parameters`, `UnifacParameters`, `Subgroup`, `UnifacError`,
+  `UnknownSubgroup` and `MissingInteraction` can be imported from `pvttool`.
+* `unifac_model` takes a table made by `extend_parameters`; this raised `TypeError`.
+* `normalize` takes lists.
+* An MIT licence, continuous integration, `ARCHITECTURE.md` and this file.
+
+### Fixed
+
+* Changing a component's coefficients changed the database for the rest of the session.
+* The documentation of `BIP` gave Wilson's parameters in J/mol. They are the dimensionless Λ_ij, as before.
+
+### Known problems
+
+* **Some Mathias–Copeman constants in the PSRK table are poor.** At 0.6 Tc, PSRK is closer to the database's vapour
+  pressure with them than without for most components (median deviation 1.2 %, against 2.2 %), but 20 deviate by more than 20 %.
+  The worst are acrylic acid (+193 %), nitroethane (−80 %), acetic anhydride (−78 %), methyl methacrylate (−61 %)
+  and vinyl acetate (−53 %). Set `component.mathias_copeman = None` to use SRK's alpha function.
+* `vle_flash` does not test its phases for a further split, so next to a liquid-liquid region its result can be
+  metastable.
+* Chlorocyclohexane has no good vapour pressure: 1.36 atm at its normal boiling point.
+
+## 0.1.0
+
+The port of the MATLAB toolbox PVTtool, and up to commit `9138e6b`: 508 components, UNIFAC with six tables, groups from SMILES,
+PSRK, `pvttool.eos.pure` and `binary_solubility`. `bug_from_qsproves.md` records the corrections made in
+that time, among them Peng–Robinson's κ constant (0.37646 → 0.37464).
