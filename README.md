@@ -221,7 +221,7 @@ Runnable scripts live in the `examples/` folder:
 | File | System | Calculation |
 |---|---|---|
 | `01_vle_flash_methanol_water.py` | Methanol + Water at 322.91 K | VLE flash vs. experimental data |
-| `02_phase_envelope.py` | Methane + Propane binary | Phase envelope (bubble/dew curve) |
+| `02_phase_envelope.py` | Methane + Propane binary | Bubble and dew curves (not yet a full envelope: see its docstring) |
 | `03_stability_and_flash.py` | Multicomponent | Stability test followed by conditional VLE flash |
 | `04_residual_properties.py` | — | Residual enthalpy/entropy/heat capacity |
 | `05_multicomponent_natural_gas.py` | Natural gas | Multi-component VLE |

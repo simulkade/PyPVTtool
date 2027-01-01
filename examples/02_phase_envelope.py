@@ -4,11 +4,18 @@ Demonstrates:
     - Tracing the bubble-point and dew-point pressure curves as a function
       of temperature for a binary hydrocarbon mixture
     - Using bubble_pressure and dew_pressure with a temperature loop
-    - How the two curves meet at the cricondentherm (maximum temperature)
-      and cricondenbar (maximum pressure)
 
-The output is a table of (T, P_bub, P_dew) values that describe the
-two-phase envelope.  If matplotlib is installed a P-T plot is also produced.
+The output is a table of (T, P_bub, P_dew) values.  If matplotlib is installed
+a P-T plot is also produced.
+
+KNOWN LIMITATION: this does not trace the full envelope.  The two curves should
+meet at the critical point, near 346 K and 66 bar.  Instead, every bubble point
+from 300 K up, and every dew point from 350 K up, is the trivial solution (both
+phases have the feed's composition), reported as converged; the "cricondenbar"
+of 167 bar is one of these (the true one is about 68 bar, near 339 K).  Trust
+the bubble curve to 290 K and the dew curve to 340 K.  A full envelope needs
+better bubble, dew and flash calculations, and a tracing method that passes the
+critical point.
 """
 
 import numpy as np
