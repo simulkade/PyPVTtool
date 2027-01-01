@@ -4,6 +4,22 @@
 
 ### Added
 
+* **PC(P)-SAFT and homosegmented GC-PC-SAFT equation of state (`pcsafteos`, `gcpcsafteos`,
+  `pcsaft_model`, `PCSAFTParameters`, `PCSAFT_SCHEMES`, `pcsaft_parameters`,
+  `pcsaft_monomer_fraction`, `gc_pcsaft_groups`, `gc_pcsaft_parameters`, `gc_pcsaft_kij`,
+  `gc_pcsaft_bip`, `gc_pcsaft_component`, `Component.from_pcsaft`)** in `pvttool.eos.pcsaft`
+  (Phase C item 3): pure-Python NumPy/SciPy implementation of BMCSL hard-sphere (with removable
+  singularity series for low density), hard-chain, dispersion (with symmetric `k_ij(T)`),
+  Wertheim association (reusing the Michelsen 2006 solver from `cpa.py`), dipolar (Gross &
+  Vrabec 2006), quadrupolar (Gross 2005), and dipole–quadrupole (`DQ35`/`DQ44`, Vrabec & Gross
+  2008) contributions with exact forward-mode/hyper-dual derivatives (including infinite-dilution
+  limits). Ships 105 published pure-component parameter sets in `data/pcsaft.json` (auto-loaded
+  onto `Component.pcsaft`), plus 22 homosegmented Sauer, Stavrou & Gross (2014) groups with
+  lazy-RDKit SMARTS fragmentation and 134 Rehner et al. (2023) binary group `k_ij` pairs in
+  `data/gc_pcsaft.json`. Built-in `eos_vapor_pressure`, `Fluid`, and `saturation` hooks estimate
+  EOS critical constants and pure vapor pressures so critical-constant-free GC-PC-SAFT
+  components work across all flash and phase-envelope routines.
+
 * **Simplified CPA equation of state (`cpaeos`, `cpa_model`, `CPAParameters`, `CPA_SCHEMES`,
   `cpa_parameters`, `cpa_monomer_fraction`)** in `pvttool.eos.cpa` (Phase C item 2):
   SRK physical term combined with Wertheim's association term using the simplified radial

@@ -14,6 +14,7 @@ import numpy as np
 
 if TYPE_CHECKING:
     from pvttool.eos.cpa import CPAParameters
+    from pvttool.eos.pcsaft import PCSAFTParameters
 
 
 # ---------------------------------------------------------------------------
@@ -292,6 +293,8 @@ class Component:
     volume_translation: Optional[float] = None
     # Simplified CPA (sCPA) parameters, for cpaeos; set from the CAS number where published
     cpa: Optional["CPAParameters"] = None
+    # PC(P)-SAFT parameters, for pcsafteos; set from the CAS number where published
+    pcsaft: Optional["PCSAFTParameters"] = None
     smiles: str = ""
     # Normal melting temperature [K] and enthalpy of fusion at Tm [J/mol]; NaN if unknown
     Tm: float = math.nan
@@ -393,6 +396,7 @@ class Component:
         dH_fus: float = math.nan,
         smiles: str = "",
         cpa: Any = None,
+        pcsaft: Any = None,
     ) -> "Component":
         """A component known by its critical constants only (for a cubic
         equation of state); its temperature-dependent correlations are
@@ -423,6 +427,8 @@ class Component:
             SMILES string.
         cpa : CPAParameters, optional
             Pure-component sCPA parameters for :func:`~pvttool.cpaeos`.
+        pcsaft : PCSAFTParameters, optional
+            Pure-component PC(P)-SAFT parameters for :func:`~pvttool.pcsafteos`.
         """
         from pvttool._constants import R
 
@@ -437,7 +443,35 @@ class Component:
                    cp_ig_coefs=nan5, cp_ig_T_range=[math.nan, math.nan], dhf_ig=math.nan,
                    dgf_ig=math.nan, ds_ig=math.nan, dh_comb=math.nan, cas=cas,
                    unifac_groups=dict(unifac_groups or {}), mathias_copeman=mathias_copeman,
-                   cpa=cpa, smiles=smiles, Tm=Tm, dH_fus=dH_fus)
+                   cpa=cpa, pcsaft=pcsaft, smiles=smiles, Tm=Tm, dH_fus=dH_fus)
+
+    @classmethod
+    def from_pcsaft(
+        cls,
+        name: str,
+        pcsaft: "PCSAFTParameters",
+        *,
+        MW: float = math.nan,
+        formula: str = "",
+        cas: str = "",
+        smiles: str = "",
+        Tm: float = math.nan,
+        dH_fus: float = math.nan,
+    ) -> "Component":
+        """Create a component defined by PC(P)-SAFT parameters without critical constants."""
+        return cls.from_critical(
+            name,
+            math.nan,
+            math.nan,
+            math.nan,
+            MW=MW,
+            formula=formula,
+            cas=cas,
+            smiles=smiles,
+            Tm=Tm,
+            dH_fus=dH_fus,
+            pcsaft=pcsaft,
+        )
 
     @classmethod
     def from_smiles(
@@ -515,6 +549,7 @@ class Component:
                 comp.twu_pr = None
                 comp.volume_translation = None
                 comp.cpa = None
+                comp.pcsaft = None
             if changed_crit:
                 comp.Zc = (comp.Pc * comp.Vc / (R * comp.Tc)
                            if (math.isfinite(comp.Vc) and comp.Vc > 0.0
@@ -645,6 +680,7 @@ class Component:
         """
         # here, because eos imports this module
         from pvttool.eos.cpa import cpa_parameters
+        from pvttool.eos.pcsaft import pcsaft_parameters
         from pvttool.eos.psrk import POOR_MATHIAS_COPEMAN, mathias_copeman
         from pvttool.eos.vtpr import POOR_TWU_PR, twu_pr
 
@@ -685,6 +721,7 @@ class Component:
             twu_pr=None if tp is None else tp[:3],
             volume_translation=None if tp is None else tp[3],
             cpa=cpa_parameters(cas),
+            pcsaft=pcsaft_parameters(cas),
             Tm=_number(db["Tm"][i]) if "Tm" in db else math.nan,
             dH_fus=_number(db["dH_fus"][i]) if "dH_fus" in db else math.nan,
         )

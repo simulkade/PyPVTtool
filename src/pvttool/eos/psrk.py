@@ -206,6 +206,8 @@ def eos_vapor_pressure(
     """
     if T <= 0:
         raise ValueError(f"{component.name}: T = {T} K is not positive")
+    if thermo is not None and hasattr(thermo.eos, "_pure_vapor_pressure"):
+        return float(thermo.eos._pure_vapor_pressure(component, T, tol=tol, max_iter=max_iter))
     if T >= component.Tc:
         raise ValueError(f"{component.name}: T = {T} K is not below Tc = {component.Tc} K")
     thermo = thermo or ThermoModel(eos=psrkeos)

@@ -11,7 +11,10 @@ import numpy as np
 import pytest
 
 import pvttool
-from pvttool import Component, add_components, cpa_parameters, eos_vapor_pressure, mathias_copeman, twu_pr
+from pvttool import (
+    Component, add_components, cpa_parameters, eos_vapor_pressure, mathias_copeman,
+    pcsaft_parameters, twu_pr,
+)
 from pvttool._constants import R
 from pvttool.eos.psrk import POOR_MATHIAS_COPEMAN
 from pvttool.eos.vtpr import POOR_TWU_PR
@@ -89,6 +92,12 @@ def test_twu_pr_constants_are_set():
 def test_cpa_parameters_are_set():
     assert Component.from_database("Water").cpa == cpa_parameters("7732-18-5")
     assert Component.from_database("Methane").cpa is None
+
+
+def test_pcsaft_parameters_are_set():
+    assert Component.from_database("Water").pcsaft == pcsaft_parameters("7732-18-5")
+    assert Component.from_database("Methane").pcsaft == pcsaft_parameters("74-82-8")
+    assert Component.from_database("Air").pcsaft is None
 
 
 @pytest.mark.slow

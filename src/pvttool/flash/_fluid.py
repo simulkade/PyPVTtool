@@ -43,6 +43,16 @@ class Fluid:
         self.Tc = np.array([c.Tc for c in comps], dtype=float)
         self.Pc = np.array([c.Pc for c in comps], dtype=float)
         self.wilson = 5.37 * (1.0 + np.array([c.acentric_factor for c in comps], dtype=float))
+        self._eos = thermo.eos
+        self._estimated_crit = np.zeros(self.n, dtype=bool)
+        if hasattr(thermo.eos, "_estimate_critical"):
+            for i, c in enumerate(comps):
+                if not (np.isfinite(self.Tc[i]) and np.isfinite(self.Pc[i]) and np.isfinite(self.wilson[i])):
+                    tc_e, pc_e, w_e = thermo.eos._estimate_critical(c)
+                    self.Tc[i] = tc_e
+                    self.Pc[i] = pc_e
+                    self.wilson[i] = 5.37 * (1.0 + w_e)
+                    self._estimated_crit[i] = True
 
     def full(self, values: np.ndarray) -> np.ndarray:
         """``values`` with zeros for the components that are absent."""
@@ -53,7 +63,15 @@ class Fluid:
     def ln_k_wilson(self, T: float | None = None, P: float | None = None) -> np.ndarray:
         """Wilson's ``ln K``."""
         T, P = T or self.T, P or self.P
-        return np.log(self.Pc / P) + self.wilson * (1.0 - self.Tc / T)
+        ln_K = np.log(self.Pc / P) + self.wilson * (1.0 - self.Tc / T)
+        if np.any(self._estimated_crit) and hasattr(self._eos, "_pure_vapor_pressure"):
+            for i in np.flatnonzero(self._estimated_crit):
+                try:
+                    psat = self._eos._pure_vapor_pressure(self.components[i], T)
+                    ln_K[i] = np.log(psat / P)
+                except ValueError:
+                    pass
+        return ln_K
 
     def _call(self, n, phase, T, P):
         m = self.mixture

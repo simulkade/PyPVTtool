@@ -37,6 +37,20 @@ from pvttool.eos.cpa import (
     cpa_parameters,
     cpaeos,
 )
+from pvttool.eos.pcsaft import (
+    PCSAFT_SCHEMES,
+    PCSAFTParameters,
+    gc_pcsaft_bip,
+    gc_pcsaft_component,
+    gc_pcsaft_groups,
+    gc_pcsaft_kij,
+    gc_pcsaft_parameters,
+    gcpcsafteos,
+    pcsaft_model,
+    pcsaft_monomer_fraction,
+    pcsaft_parameters,
+    pcsafteos,
+)
 
 from pvttool.activity.nrtl import nrtl
 from pvttool.activity.wilson import wilson
@@ -107,6 +121,10 @@ __all__ = [
     "vtpreos", "vtpr_model", "twu_pr", "ppr78eos", "ppr78_kij", "gamma_phi",
     "CPA_SCHEMES", "CPAParameters", "cpa_parameters", "cpa_model", "cpaeos",
     "cpa_monomer_fraction",
+    "PCSAFT_SCHEMES", "PCSAFTParameters", "pcsaft_parameters", "pcsaft_model",
+    "pcsafteos", "gcpcsafteos", "pcsaft_monomer_fraction",
+    "gc_pcsaft_groups", "gc_pcsaft_parameters", "gc_pcsaft_kij", "gc_pcsaft_bip",
+    "gc_pcsaft_component",
     "eos_vapor_pressure", "fugacity_coefficient_infinite_dilution", "mathias_copeman",
     # Activity models
     "nrtl", "wilson", "uniquac",

@@ -12,8 +12,8 @@ import numpy as np
 import pytest
 
 from pvttool import (
-    ThermoModel, add_components, add_mixture, cpaeos, nrtl, pr78eos, preos, psrkeos, srkeos,
-    umrprueos, unifac, vtpreos,
+    ThermoModel, add_components, add_mixture, cpaeos, nrtl, pcsafteos, pr78eos, preos, psrkeos,
+    srkeos, umrprueos, unifac, vtpreos,
 )
 from pvttool._constants import R
 
@@ -49,6 +49,7 @@ CASES["PSRK"] = (ThermoModel(eos=psrkeos), (0.0, 0.0))
 CASES["UMR-PRU"] = (ThermoModel(eos=umrprueos), (0.0, 0.0))
 CASES["VTPR"] = (ThermoModel(eos=vtpreos), (0.0, 0.0))
 CASES["CPA"] = (ThermoModel(eos=cpaeos), (0.0, 0.0))
+CASES["PC-SAFT"] = (ThermoModel(eos=pcsafteos), (0.0, 0.0))
 
 
 def _state(thermo, mix, t=T, p=P):

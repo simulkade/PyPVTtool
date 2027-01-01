@@ -100,7 +100,7 @@ equimolar. Values assigned to `mix.mole_fraction` later are not checked.
 
 | Attribute | Default | Options |
 |---|---|---|
-| `eos` | `preos` | `preos`, `srkeos`, `pr78eos`, `psrkeos`, `umrprueos`, `umr_pru_model(variant)`, `vtpreos`, `vtpr_model(variant)`, `ppr78eos`, `cpaeos`, `cpa_model(...)`, `gamma_phi` |
+| `eos` | `preos` | `preos`, `srkeos`, `pr78eos`, `psrkeos`, `umrprueos`, `umr_pru_model(variant)`, `vtpreos`, `vtpr_model(variant)`, `ppr78eos`, `cpaeos`, `cpa_model(...)`, `pcsafteos`, `gcpcsafteos`, `pcsaft_model(...)`, `gamma_phi` |
 | `activity_model` | `nrtl` | `nrtl`, `wilson`, `uniquac`, `unifac`, `unifac_dortmund`, `unifac_nist`, `unifac_psrk`, `unifac_fv`, `unifac_model(variant)`, `unifac_fv_model(variant)` |
 | `mixing_rule` | `1` | 1 = van der Waals, 2 = Huron–Vidal, 3 = MHV1, 4 = MHV2, 5 = Wong–Sandler, 6 = UMR, 7 = VTPR |
 | `phase` | `1` | 1 = liquid Z-root, 2 = vapor Z-root |
@@ -201,6 +201,7 @@ is a dict of residual properties.
 | `umrprueos` | UMR-PRU: PR78 + quadratic covolume + Universal Mixing Rule + SG/UNIFAC residual (`umr_pru_model(variant)` for other tables) |
 | `ppr78eos` | E-PPR78: `pr78eos` with kij(T) predicted from groups; `ppr78_kij(comps, T)` gives the kij |
 | `cpaeos` | sCPA: SRK + Wertheim hydrogen-bonding association (`cpa_model(combining_rule=..., cross_assoc=...)`) |
+| `pcsafteos`, `gcpcsafteos` | PC(P)-SAFT and homosegmented GC-PC-SAFT (Sauer et al. 2014; Rehner et al. 2023; `pcsaft_model(...)`) |
 | `gamma_phi` | Not an equation of state, but used as one: `thermo.activity_model` for the liquid, an ideal gas for the vapor |
 
 `gamma_phi` is for low pressure, and for components below their critical temperatures (else a `ValueError`). Its ideal
