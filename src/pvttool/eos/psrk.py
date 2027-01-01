@@ -40,6 +40,30 @@ Q1_PSRK = -0.64663
 _PSRK = dataclasses.replace(SRK, mhv1=(Q1_PSRK, 0.0))
 _DATA = Path(__file__).parent.parent / "data" / "psrk_mathias_copeman.json"
 
+#: Components of the database that do not get the table's constants automatically. With them, PSRK's vapour
+#: pressure at 0.6 Tc (or where the database's correlation starts, if higher) is more than 20 % off the
+#: database's, and further off than with Soave's alpha function. tests/test_database.py recomputes the list.
+POOR_MATHIAS_COPEMAN = frozenset({
+    "79-10-7",  # acrylic acid, +193 %
+    "79-24-3",  # nitroethane, -80 %
+    "108-24-7",  # acetic anhydride, -78 %
+    "80-62-6",  # methyl methacrylate, -61 %
+    "108-05-4",  # vinyl acetate, -53 %
+    "79-41-4",  # methacrylic acid, -40 %
+    "107-92-6",  # n-butyric acid, +37 %
+    "107-15-3",  # ethylenediamine, -34 %
+    "1678-92-8",  # propylcyclohexane, +30 %
+    "98-06-6",  # tert-butylbenzene, +28 %
+    "3877-15-4",  # methyl propyl sulfide, -27 %
+    "123-38-6",  # propanal, -24 %
+    "68-12-2",  # N,N-dimethylformamide, -24 %
+    "111-71-7",  # heptanal, -23 %
+    "590-19-2",  # 1,2-butadiene, -22 %
+    "98-01-1",  # 2-furaldehyde, -22 %
+    "66-25-1",  # hexanal, -21 %
+    "123-19-3",  # 4-heptanone, -21 %
+})
+
 
 @functools.lru_cache(maxsize=1)
 def _mc_table() -> dict:
@@ -49,7 +73,10 @@ def _mc_table() -> dict:
 
 def mathias_copeman(cas: str) -> tuple[float, float, float] | None:
     """The PSRK Mathias-Copeman constants ``(c1, c2, c3)`` of the component
-    with CAS number ``cas`` (ChemSep's table), or None."""
+    with CAS number ``cas`` (ChemSep's table), or None.
+
+    This is the table as it is. The constants in :data:`POOR_MATHIAS_COPEMAN`
+    are in it too, but a component of the database does not get them."""
     v = _mc_table().get(cas)
     return None if v is None else tuple(float(c) for c in v)
 

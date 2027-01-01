@@ -170,7 +170,8 @@ is a dict of residual properties.
 
 `psrkeos` takes the Mathias–Copeman constants from `Component.mathias_copeman`, which is filled in
 for database components (`mathias_copeman(cas)` looks up ChemSep's PSRK table, 350 components);
-without them it uses SRK's alpha function. Two helpers work with any of the equations of state:
+without them it uses SRK's alpha function. The table's constants are poor for 18 components (such as
+acrylic acid and nitroethane); these are left out, and use SRK's. Two helpers work with any of the equations of state:
 
 | Function | Description |
 |---|---|
@@ -310,7 +311,7 @@ Pure-component data lives in `src/pvttool/data/puredata.json` (506 compounds) an
 is loaded lazily by `Component.from_database`, which takes a name, a CAS number or a
 formula, in this order. A formula that several compounds share (`C8H16`) raises a
 `ValueError` that lists them. The CAS number and the Mathias–Copeman constants for PSRK
-are filled in; formation and combustion data that are not known are NaN. Each record
+(unless they are poor) are filled in; formation and combustion data that are not known are NaN. Each record
 carries critical properties plus the coefficients for four temperature-dependent
 correlations:
 

@@ -1,5 +1,6 @@
 """The component database: looking components up, and every row's data against each other."""
 
+import dataclasses
 import json
 import math
 import runpy
@@ -10,8 +11,9 @@ import numpy as np
 import pytest
 
 import pvttool
-from pvttool import Component, add_components, mathias_copeman
+from pvttool import Component, add_components, eos_vapor_pressure, mathias_copeman
 from pvttool._constants import R
+from pvttool.eos.psrk import POOR_MATHIAS_COPEMAN
 
 ROOT = Path(pvttool.__file__).parent
 DB = json.loads((ROOT / "data" / "puredata.json").read_text())
@@ -73,6 +75,24 @@ def test_every_component_but_air_has_its_own_cas_number(database):
 def test_mathias_copeman_constants_are_set():
     assert Component.from_database("Benzene").mathias_copeman == mathias_copeman("71-43-2")
     assert Component.from_database("Air").mathias_copeman is None
+
+
+def test_poor_mathias_copeman_constants_are_not_set(database):
+    """Poor: more than 20 % off the database's vapour pressure, and worse than Soave's alpha function."""
+    poor = set()
+    for c in database:
+        constants = mathias_copeman(c.cas)
+        if constants is None:
+            assert c.mathias_copeman is None
+            continue
+        T = max(0.6 * c.Tc, c.psat_T_range[0])
+        error, error_soave = (
+            abs(eos_vapor_pressure(dataclasses.replace(c, mathias_copeman=mc), T) / c.vapor_pressure(T) - 1.0)
+            for mc in (constants, None))
+        if error > max(0.2, error_soave):
+            poor.add(c.cas)
+        assert c.mathias_copeman == (None if c.cas in poor else constants), c.name
+    assert poor == POOR_MATHIAS_COPEMAN
 
 
 def test_missing_data_is_nan():

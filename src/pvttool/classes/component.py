@@ -206,7 +206,7 @@ class Component:
     # UNIFAC subgroups by variant: {"UNIFAC": {subgroup number: count}, ...}
     unifac_groups: dict = field(default_factory=dict)
     # Mathias-Copeman constants (c1, c2, c3) of the SRK alpha function, for PSRK;
-    # set from the CAS number for a component of the database
+    # set from the CAS number for a component of the database, unless they are poor
     mathias_copeman: Optional[tuple] = None
 
     def vapor_pressure(self, T: float) -> float:
@@ -380,7 +380,8 @@ class Component:
 
         Lists are copied, so that changing a component leaves the cached database intact.
         """
-        from pvttool.eos.psrk import mathias_copeman  # here, because eos imports this module
+        # here, because eos imports this module
+        from pvttool.eos.psrk import POOR_MATHIAS_COPEMAN, mathias_copeman
 
         cas = db["cas"][i]
         return cls(
@@ -407,5 +408,5 @@ class Component:
             ds_ig=_number(db["ds_ideal_gas"][i]),
             dh_comb=_number(db["dh_combustion"][i]),
             cas=cas,
-            mathias_copeman=mathias_copeman(cas),
+            mathias_copeman=None if cas in POOR_MATHIAS_COPEMAN else mathias_copeman(cas),
         )

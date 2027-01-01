@@ -40,8 +40,8 @@ given groups, and `binary_solubility` where its answer was right (to 1e-11).
 * An asymmetric `kij` acts by its symmetric part, also in the fugacity coefficients.
 * R and the critical constants Ω are exact. ln φ moves by up to about 7e-5.
 * `psrkeos` uses the Mathias–Copeman constants of database components, which had to be set by hand before. This
-  applies to 264 of the 506 components. Vapour pressures at 0.6 Tc change by 2.5 % (median). See *Known
-  problems*.
+  applies to 246 of the 506 components. Vapour pressures at 0.6 Tc change by 2.2 % (median). The table's constants
+  for 18 more components are poor and are not used; see *Known problems*.
 * `saturation_pressure`, `boiling_temperature` and `eos_vapor_pressure` converge up to Tr = 0.9999; some of
   these values were NaN or an error.
 
@@ -155,7 +155,7 @@ Critical compressibility factors are now Pc Vc / (R Tc) and change by more than 
 * `Mixture` and `add_mixture` take `mole_fraction` and `bip`, and check them.
 * `phase_envelope`: the whole saturation curve of a mixture, with its critical point, cricondenbar and
   cricondentherm.
-* Components are found by CAS number too, and have `cas` and `mathias_copeman` filled in.
+* Components are found by CAS number too, and have `cas` and `mathias_copeman` filled in (the latter unless it is poor).
 * `ThermoModel.residual_switch = 0` skips the residual properties. The flashes use it, and `vle_flash` is about 2.6
   times faster.
 * `binary_solubility`, `BinarySolubility`, `extend_parameters`, `UnifacParameters`, `Subgroup`, `UnifacError`,
@@ -171,10 +171,12 @@ Critical compressibility factors are now Pc Vc / (R Tc) and change by more than 
 
 ### Known problems
 
-* **Some Mathias–Copeman constants in the PSRK table are poor.** At 0.6 Tc, PSRK is closer to the database's vapour
-  pressure with them than without for most components (median deviation 1.2 %, against 2.2 %), but 20 deviate by more than 20 %.
-  The worst are acrylic acid (+193 %), nitroethane (−80 %), acetic anhydride (−78 %), methyl methacrylate (−61 %)
-  and vinyl acetate (−53 %). Set `component.mathias_copeman = None` to use SRK's alpha function.
+* **Some Mathias–Copeman constants in the PSRK table are poor.** For 18 components they give a vapour pressure at
+  0.6 Tc that is more than 20 % off the database's, and worse than SRK's alpha function does: acrylic acid (+193 %),
+  nitroethane (−80 %), acetic anhydride (−78 %), methyl methacrylate (−61 %), vinyl acetate (−53 %) and 13 others
+  (`pvttool.eos.psrk.POOR_MATHIAS_COPEMAN`). These components use SRK's alpha function, which is within 11 %
+  (methacrylic acid 24 %, acrylic acid 16 %). The function `mathias_copeman(cas)` still returns the table's values.
+  For the 264 components in the table, the median deviation is now 1.1 %, against 2.1 % with SRK's alpha function throughout.
 * `vle_flash` does not test its phases for a further split, so next to a liquid-liquid region its result can be
   metastable.
 * Chlorocyclohexane has no good vapour pressure: 1.36 atm at its normal boiling point.
