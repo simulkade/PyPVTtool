@@ -19,7 +19,7 @@ uv pip install -e ".[dev]"   # editable install with test extras
 pip install -e ".[dev]"
 ```
 
-Requirements: Python ≥ 3.11, NumPy ≥ 1.26, SciPy ≥ 1.12, Matplotlib ≥ 3.10.
+Requirements: Python ≥ 3.12, NumPy ≥ 1.26, SciPy ≥ 1.12, Matplotlib ≥ 3.10.
 
 ---
 

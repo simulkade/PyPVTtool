@@ -83,7 +83,7 @@ pvttool/                         ← repo root (alongside existing MATLAB files)
 [project]
 name = "pvttool"
 version = "0.1.0"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
     "numpy>=1.26",
     "scipy>=1.12",
