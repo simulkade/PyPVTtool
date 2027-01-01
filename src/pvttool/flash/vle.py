@@ -2,20 +2,32 @@
 
 from __future__ import annotations
 
-import copy
+import warnings
 
 import numpy as np
 
 from pvttool.classes.flash_options import FlashOptions
 from pvttool.classes.mixture import Mixture
 from pvttool.classes.thermo_model import ThermoModel
-from pvttool.flash._kvalue import kval_estimate, kvalue
-from pvttool.flash._rachford_rice import mass_bal_func, xy_calc
+from pvttool.flash._fluid import LIQUID, VAPOR, Fluid
+from pvttool.flash._split import Split, split
+from pvttool.flash.stability import feed_potential, vle_trials
+
+_PHASES = (LIQUID, VAPOR)
 
 
-def _normalize(v: np.ndarray) -> np.ndarray:
-    s = v.sum()
-    return v / s if s > 0 else v
+def _starts(fluid: Fluid, options: FlashOptions) -> tuple[list[np.ndarray], bool]:
+    """``ln K`` from each trial phase that makes the feed unstable, the most unstable first, and
+    whether the stability test was conclusive."""
+    vapor, liquid = vle_trials(fluid, options)
+    found = [(t.tpd, t.ln_Y - fluid.ln_z) for t in vapor if t.status == 2]
+    found += [(t.tpd, fluid.ln_z - t.ln_Y) for t in liquid if t.status == 2]
+    found.sort(key=lambda f: f[0])
+    return [ln_K for _, ln_K in found], all(t.status != 3 for t in vapor + liquid)
+
+
+def _result(fluid: Fluid, s: Split) -> tuple[np.ndarray, np.ndarray, float]:
+    return fluid.full(s.y / s.y.sum()), fluid.full(s.x / s.x.sum()), float(s.V)
 
 
 def vle_flash(
@@ -25,9 +37,13 @@ def vle_flash(
 ) -> tuple[np.ndarray, np.ndarray, float]:
     """Isothermal vapor-liquid equilibrium flash at fixed T and P.
 
-    Solves the Rachford-Rice equation by Newton-Raphson successive
-    substitution with GDEM acceleration every 5 iterations.  Vapor
-    fraction is constrained to [0, 1].
+    Solves for equal fugacities in the two phases (to ``options.accuracy`` in ``ln f``), from
+    Wilson's K-values.  If that gives no two phases with a lower Gibbs energy than the feed's, a
+    stability test decides: the feed is a single phase, or the flash starts again from the phase that
+    the test found.
+
+    The vapor is the phase at the largest root of the equation of state.  At pressures at which its
+    composition has no vapor root, both phases can be liquids.
 
     Parameters
     ----------
@@ -45,64 +61,42 @@ def vle_flash(
     liquid_x : np.ndarray, shape (n,)
         Liquid-phase mole fractions.
     vapor_frac : float
-        Molar vapor fraction in [0, 1].
+        Molar vapor fraction in [0, 1].  For a single phase it is 0 (liquid) or 1 (vapor), and both
+        compositions are the feed's.
+
+    Warns
+    -----
+    RuntimeWarning
+        If the feed is unstable and no vapor-liquid split converged (it may be one into two liquids:
+        see :func:`~pvttool.lle_flash`), or if the stability test was inconclusive.
     """
-    if options is None:
-        options = FlashOptions()
+    options = options or FlashOptions()
+    fluid = Fluid(mixture, thermo)
+    d, _, phase = feed_potential(fluid)
+    g_feed = float(fluid.z @ d)
+    ln_K = fluid.ln_k_wilson()
+    tried = [split(fluid, ln_K, _PHASES, options)] if ln_K.max() > 0.0 > ln_K.min() else []
 
-    eps1 = options.accuracy
-    max_itr = options.iteration
-
-    ki = kval_estimate(mixture)
-    composition = mixture.mole_fraction.copy()
-
-    vapor_frac = 0.5
-    error1 = error2 = error3 = 1.0
-    j = 0
-
-    lnK_n2 = np.log(np.maximum(ki, 1e-300))
-    lnK_n1 = lnK_n2.copy()
-
-    while (error1 > eps1) or (error2 > eps1) or (error3 > eps1):
-        j += 1
-        if j > max_itr:
-            break
-
-        f, dfdv = mass_bal_func(composition, ki, vapor_frac)
-        if abs(dfdv) > 0:
-            vapor_frac = float(np.clip(vapor_frac - f / dfdv, 0.0, 1.0))
-
-        liquid_x, vapor_y = xy_calc(composition, vapor_frac, ki)
-
-        error1 = abs(liquid_x.sum() - 1.0)
-        error2 = abs(vapor_y.sum() - 1.0)
-        error3 = f if abs(dfdv) < eps1 else abs(f / dfdv)
-
-        liquid_x = _normalize(liquid_x)
-        vapor_y = _normalize(vapor_y)
-
-        ki = kvalue(mixture, thermo, liquid_x, vapor_y)
-
-        # GDEM acceleration every 5 steps (after warm-up)
-        lnK_curr = np.log(np.maximum(ki, 1e-300))
-        if j % 5 == 0 and j >= 10:
-            dg1 = lnK_curr - lnK_n1
-            dg2 = lnK_n1 - lnK_n2
-            dg2_sq = np.dot(dg2, dg2)
-            if dg2_sq > 1e-20:
-                lam = np.dot(dg1, dg2) / dg2_sq
-                if 0.01 < lam < 0.99:
-                    lnK_acc = lnK_curr + lam / (1.0 - lam) * dg1
-                    ki = np.exp(lnK_acc)
-                    lnK_curr = lnK_acc
-        lnK_n2 = lnK_n1.copy()
-        lnK_n1 = lnK_curr.copy()
-
-    if vapor_frac == 0.0 or vapor_frac == 1.0:
-        vapor_y = composition.copy()
-        liquid_x = composition.copy()
-
-    return _normalize(vapor_y), _normalize(liquid_x), vapor_frac
+    conclusive = True
+    if not (tried and tried[0].inside and tried[0].gibbs < g_feed + 1e-10):
+        starts, conclusive = _starts(fluid, options)
+        for ln_K in starts:
+            tried.append(split(fluid, ln_K, _PHASES, options))
+            if tried[-1].inside and tried[-1].gibbs < g_feed + 1e-10:
+                break
+        else:
+            if starts:
+                warnings.warn(
+                    f"vle_flash: the feed is unstable at T={fluid.T:.6g} K, P={fluid.P:.6g} Pa, but "
+                    "no vapor-liquid split converged; it may split into two liquids (lle_flash)",
+                    RuntimeWarning, stacklevel=2)
+            elif not conclusive:
+                warnings.warn(
+                    f"vle_flash: single phase assumed at T={fluid.T:.6g} K, P={fluid.P:.6g} Pa after "
+                    "an inconclusive stability test", RuntimeWarning, stacklevel=2)
+            z = fluid.full(fluid.z)
+            return z, z.copy(), 0.0 if phase == LIQUID else 1.0
+    return _result(fluid, tried[-1])
 
 
 def vle_flash_negative(
@@ -110,11 +104,10 @@ def vle_flash_negative(
     thermo: ThermoModel,
     options: FlashOptions | None = None,
 ) -> tuple[np.ndarray, np.ndarray, float]:
-    """VLE flash allowing vapor fraction outside [0, 1] (negative saturation).
+    """VLE flash allowing vapor fraction outside [0, 1] (negative flash).
 
-    Identical algorithm to :func:`vle_flash` except the vapor fraction is
-    not clamped to [0, 1], allowing extrapolation along the saturation curve
-    (useful for bubble/dew point tracing).
+    As :func:`vle_flash`, but the two phases may be in equilibrium with the feed outside the tie line
+    between them: a vapor fraction below 0 is a subcooled liquid, one above 1 a superheated vapor.
 
     Parameters
     ----------
@@ -132,56 +125,25 @@ def vle_flash_negative(
     liquid_x : np.ndarray, shape (n,)
         Liquid-phase mole fractions.
     vapor_frac : float
-        Molar vapor fraction (may be outside [0, 1]).
+        Molar vapor fraction (may be outside [0, 1]); NaN, with the feed's composition for both
+        phases, if no two different phases were found.
+
+    Warns
+    -----
+    RuntimeWarning
+        If no two different phases in equilibrium were found.
     """
-    if options is None:
-        options = FlashOptions()
-
-    eps1 = options.accuracy
-    max_itr = options.iteration
-
-    ki = kval_estimate(mixture)
-    composition = mixture.mole_fraction.copy()
-
-    vapor_frac = 0.5
-    error1 = error2 = error3 = 1.0
-    j = 0
-
-    lnK_n2 = np.log(np.maximum(ki, 1e-300))
-    lnK_n1 = lnK_n2.copy()
-
-    while (error1 > eps1) or (error2 > eps1) or (error3 > eps1):
-        j += 1
-        if j > max_itr:
-            break
-
-        f, dfdv = mass_bal_func(composition, ki, vapor_frac)
-        if abs(dfdv) > 0:
-            vapor_frac -= f / dfdv
-
-        liquid_x, vapor_y = xy_calc(composition, vapor_frac, ki)
-
-        error1 = abs(liquid_x.sum() - 1.0)
-        error2 = abs(vapor_y.sum() - 1.0)
-        error3 = f if abs(dfdv) < eps1 else abs(f / dfdv)
-
-        liquid_x = _normalize(liquid_x)
-        vapor_y = _normalize(vapor_y)
-
-        ki = kvalue(mixture, thermo, liquid_x, vapor_y)
-
-        lnK_curr = np.log(np.maximum(ki, 1e-300))
-        if j % 5 == 0 and j >= 10:
-            dg1 = lnK_curr - lnK_n1
-            dg2 = lnK_n1 - lnK_n2
-            dg2_sq = np.dot(dg2, dg2)
-            if dg2_sq > 1e-20:
-                lam = np.dot(dg1, dg2) / dg2_sq
-                if 0.01 < lam < 0.99:
-                    lnK_acc = lnK_curr + lam / (1.0 - lam) * dg1
-                    ki = np.exp(lnK_acc)
-                    lnK_curr = lnK_acc
-        lnK_n2 = lnK_n1.copy()
-        lnK_n1 = lnK_curr.copy()
-
-    return _normalize(vapor_y), _normalize(liquid_x), vapor_frac
+    options = options or FlashOptions()
+    fluid = Fluid(mixture, thermo)
+    s = split(fluid, fluid.ln_k_wilson(), _PHASES, options, negative=True)
+    if s.trivial or not s.converged:
+        for ln_K in _starts(fluid, options)[0]:
+            s = split(fluid, ln_K, _PHASES, options, negative=True)
+            if s.converged and not s.trivial:
+                break
+    if s.trivial or not s.converged:
+        warnings.warn(f"vle_flash_negative: no two phases in equilibrium found at T={fluid.T:.6g} K, "
+                      f"P={fluid.P:.6g} Pa", RuntimeWarning, stacklevel=2)
+        z = fluid.full(fluid.z)
+        return z, z.copy(), float("nan")
+    return _result(fluid, s)

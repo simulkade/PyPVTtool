@@ -60,8 +60,7 @@ for p, y_ref in zip(p_exp, y1_exp):
 # ---------------------------------------------------------------------------
 print()
 print("Standard vle_flash with z(MeOH) = 0.35 at P = 26131 Pa")
-mix_tp = add_mixture(comps, T=T, p=26131)
-mix_tp.mole_fraction = np.array([0.35, 0.65])
+mix_tp = add_mixture(comps, T=T, p=26131, mole_fraction=[0.35, 0.65])
 mix_tp.bip.eos_cons = kij
 
 y, x, V = vle_flash(mix_tp, thermo, opts)

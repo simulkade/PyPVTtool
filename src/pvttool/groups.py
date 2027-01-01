@@ -6,8 +6,9 @@ integer programming on the molecule's graph.  It is an optional dependency
 (``pip install pvttool[groups]``).
 
 UNIFAC 2.0 and Dortmund 2.0 share their parent's groups.  The liquid-liquid
-table (Magnussen et al. 1981) has its own numbering: its subgroups are the
-original's by name.
+table (Magnussen et al. 1981) has its own numbering: the original's subgroups are
+found in it by name, except three whose names differ or are ambiguous
+(:data:`_LLE_BY_NUMBER`).
 """
 
 from __future__ import annotations
@@ -27,6 +28,12 @@ _UGROPY_MODEL = {
 }
 
 
+#: Original UNIFAC subgroups whose name does not identify them in the LLE table: ``CHO`` is
+#: the aldehyde (20) and the secondary ether (26) in both, and the original's ``THF`` (27)
+#: is ``FCH2O`` there.
+_LLE_BY_NUMBER = {20: 21, 26: 29, 27: 30}
+
+
 class NoGroups(UnifacError):
     """A molecule that the variant's subgroups do not cover."""
 
@@ -38,6 +45,24 @@ def _ugropy():
         raise ImportError("UNIFAC groups from SMILES need ugropy: "
                           "pip install 'pvttool[groups]'") from e
     return ugropy
+
+
+@functools.lru_cache(maxsize=None)
+def _lle_numbers() -> dict[int, int]:
+    """``{original subgroup number: UNIFAC-LLE number}``, for the subgroups both have."""
+    original, lle = unifac_parameters("UNIFAC"), unifac_parameters("UNIFAC-LLE")
+    by_name = {g.name.replace(" ", "").upper(): n for n, g in lle.subgroups.items()}
+    out = {}
+    for n, g in original.subgroups.items():
+        m = _LLE_BY_NUMBER.get(n) or by_name.get(g.name.replace(" ", "").upper())
+        if m is None:
+            continue
+        h = lle.subgroups[m]
+        if abs(g.R - h.R) > 1e-3 or abs(g.Q - h.Q) > 1e-3:
+            raise RuntimeError(f"UNIFAC {n} ({g.name}) and UNIFAC-LLE {m} ({h.name}) "
+                               "differ in size")
+        out[n] = m
+    return out
 
 
 @functools.lru_cache(maxsize=4096)
@@ -52,13 +77,13 @@ def _groups(smiles: str, variant: str) -> tuple:
     if not numbers:
         raise NoGroups(f"{variant}: the subgroups do not cover {smiles!r}")
     if variant == "UNIFAC-LLE":
-        p = unifac_parameters(variant)
-        names = dict(result.subgroups)
-        try:
-            numbers = {p.subgroup_by_name(n).number: k for n, k in names.items()}
-        except UnifacError as e:
-            raise NoGroups(f"{variant}: {smiles!r} has a subgroup the LLE table lacks "
-                           f"({e})") from e
+        lle = _lle_numbers()
+        lacking = [unifac_parameters("UNIFAC").subgroups[int(k)].name
+                   for k in numbers if int(k) not in lle]
+        if lacking:
+            raise NoGroups(f"{variant}: {smiles!r} has subgroups the LLE table lacks "
+                           f"({', '.join(lacking)})")
+        numbers = {lle[int(k)]: n for k, n in numbers.items()}
     return tuple(sorted((int(k), int(v)) for k, v in numbers.items()))
 
 

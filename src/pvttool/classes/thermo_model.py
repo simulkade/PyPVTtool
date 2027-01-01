@@ -24,6 +24,9 @@ class ThermoModel:
         Which Z-root to use: 1 = liquid (smallest), 2 = vapor (largest).
     fugacity_switch : int
         1 = compute fugacity coefficients, 0 = skip (faster, returns zeros).
+    residual_switch : int
+        1 = compute the residual properties, 0 = skip (faster, returns NaN).
+        The flash, saturation and stability routines skip them.
     """
 
     eos: Callable = field(default=None)
@@ -31,6 +34,7 @@ class ThermoModel:
     mixing_rule: int = 1
     phase: int = 1
     fugacity_switch: int = 1
+    residual_switch: int = 1
 
     def __post_init__(self):
         # Defer import to avoid circular dependencies at module load time.

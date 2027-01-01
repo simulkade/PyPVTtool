@@ -142,3 +142,80 @@ def test_splitting_a_subgroup_within_its_main_group_changes_nothing():
     ref = gamma_infinite(298.15, {1: 1, 2: 1, 14: 1}, [{16: 1}], variant="UNIFAC 2.0")
     split = gamma_infinite(298.15, {1: 1, 1001: 1, 1002: 1, 14: 1}, [{16: 1}], variant=ext)
     assert split == pytest.approx(ref, rel=1e-12)
+
+
+@pytest.mark.parametrize("variant", list(UNIFAC_VARIANTS))
+def test_many_compositions_at_once_equal_one_at_a_time(variant):
+    from pvttool.activity.unifac import _ln_gamma, _setup
+
+    s = _setup(_GROUPS[variant], variant)
+    x = np.random.default_rng(1).dirichlet(np.ones(3), size=(4, 5))
+    x[0, 0] = [0.0, 1.0, 0.0]
+    many = _ln_gamma(s, 313.15, x)
+    assert many.shape == x.shape
+    one = np.array([[_ln_gamma(s, 313.15, xij) for xij in row] for row in x])
+    np.testing.assert_allclose(many, one, rtol=0, atol=1e-13)
+
+
+def test_activity_model_takes_an_extended_table():
+    """The components' groups are looked up under the table's own name."""
+    from pvttool.activity.unifac import Subgroup, extend_parameters
+
+    ext = extend_parameters("UNIFAC", subgroups=[Subgroup(1001, "X", 1, 0.3, 0.2)], variant="mine")
+    groups = [{1: 1, 2: 1, 1001: 1, 14: 1}, {16: 1}]
+    comps = [Component.from_critical(n, 514.0, 6.137e6, 0.646, unifac_groups={"mine": g})
+             for n, g in zip("ab", groups)]
+    model = unifac_model(ext)
+    assert model.variant == "mine" and model.__name__ == "unifac_mine"
+    g_ert, g = model(313.15, np.array([0.4, 0.6]), comps)
+    ref_g, ref = unifac_gammas(313.15, [0.4, 0.6], groups, ext)
+    np.testing.assert_allclose(g, ref, rtol=1e-14)
+    assert g_ert == pytest.approx(ref_g, rel=1e-14)
+    other = [Component.from_critical("a", 514.0, 6.137e6, 0.646, unifac_groups={"UNIFAC": groups[1]})]
+    with pytest.raises(ValueError, match="mine"):
+        model(313.15, np.array([1.0]), other)
+
+
+@pytest.mark.parametrize("variant", list(UNIFAC_VARIANTS))
+def test_an_ambiguous_subgroup_name_is_an_error(variant):
+    """CHO is the aldehyde and the secondary ether in every table."""
+    from pvttool.activity.unifac import UnifacError
+
+    p = unifac_parameters(variant)
+    with pytest.raises(UnifacError, match="CHO"):
+        p.subgroup_by_name("cho")
+    assert p.subgroup_by_name("ch3").number == 1
+    with pytest.raises(UnknownSubgroup):
+        p.subgroup_by_name("nothing")
+
+
+@pytest.mark.parametrize("smiles, expected", [
+    ("CCC=O", {1: 1, 2: 1, 21: 1}),             # propanal: the aldehyde CHO
+    ("CC(C)OC(C)C", {1: 4, 3: 1, 29: 1}),       # diisopropyl ether: the ether CHO
+    ("C1CCOC1", {2: 3, 30: 1}),                 # THF: FCH2O in the LLE table
+    ("C=C(C)C", {1: 2, 8: 1}),                  # CH2=C and CH=C are swapped
+    ("CC=C(C)C", {1: 3, 7: 1}),
+])
+def test_lle_groups_from_smiles(smiles, expected):
+    pytest.importorskip("ugropy")
+    from pvttool.groups import unifac_groups
+
+    assert unifac_groups(smiles, "UNIFAC-LLE") == expected
+
+
+def test_lle_numbers_keep_each_subgroups_size():
+    """Every LLE subgroup the original table has is mapped once, with the same R and Q."""
+    from pvttool.groups import NoGroups, _lle_numbers, unifac_groups
+
+    original, lle = unifac_parameters("UNIFAC"), unifac_parameters("UNIFAC-LLE")
+    numbers = _lle_numbers()
+    assert len(set(numbers.values())) == len(numbers) == 51
+    for n, m in numbers.items():
+        a, b = original.subgroups[n], lle.subgroups[m]
+        assert (a.R, a.Q) == pytest.approx((b.R, b.Q), abs=1e-3)
+    # those left are not in the original table at all
+    assert {lle.subgroups[m].name for m in set(lle.subgroups) - set(numbers.values())} == {
+        "P1", "P2", "(HOCH2CH2)2O", "CCl2=CHCl", "HCONHCH3", "(CH2)4SO2"}
+    pytest.importorskip("ugropy")
+    with pytest.raises(NoGroups, match="CH3NH2"):
+        unifac_groups("CN", "UNIFAC-LLE")

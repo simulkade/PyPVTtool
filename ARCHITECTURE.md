@@ -1,0 +1,71 @@
+# Architecture
+
+PyPVTtool began as a port of the MATLAB/Octave toolbox PVTtool. Names follow it in snake_case
+(`vleflash` → `vle_flash`, `fromDatabase` → `from_database`). The original plan of the port is in the
+git history (`PLAN.md`, before version 0.2.0).
+
+## Layout
+
+```
+src/pvttool/
+├── __init__.py          the public names; everything in __all__ is the public API
+├── classes/             Component, BIP, Mixture, ThermoModel, FlashOptions
+├── eos/
+│   ├── _cubic.py        the one generic cubic: roots, fugacities, residual properties
+│   ├── pr, pr78, srk    only their constants and alpha functions
+│   ├── psrk.py          PSRK, and helpers that work with any equation of state
+│   └── pure.py          saturation of many pure components at once (arrays, no Component)
+├── mixing_rules.py      a and b of a mixture, and the partial molar alpha
+├── activity/            nrtl, wilson, uniquac; unifac (six tables); solubility
+├── groups.py            UNIFAC groups from SMILES (needs ugropy)
+├── flash/
+│   ├── _fluid.py        ln phi and its derivatives, for all routines below
+│   ├── stability.py     Michelsen's tangent-plane test, VLE and LLE
+│   ├── _split.py        the two-phase split behind vle.py and lle.py
+│   ├── _rachford_rice.py
+│   ├── _curve.py        the saturation equations and their continuation
+│   ├── saturation.py    bubble and dew points
+│   └── envelope.py      phase_envelope
+├── tools.py, auxiliary.py   short helpers
+├── _constants.py        R and the cubics' critical constants
+└── data/                puredata.json, the UNIFAC tables, Mathias-Copeman constants
+scripts/                 write the data files; not needed at run time
+```
+
+## Conventions
+
+* **Units** are SI with moles: K, Pa, J/mol, m³/mol, kg/mol.
+* **An equation of state** is a function `eos(mixture, thermo) -> (z_liq, z_vap, phi, HR, props)`, and
+  **an activity model** is `model(T, x, components, bip) -> (g_ert, gamma)`. `ThermoModel` holds one of
+  each, so a user's own function works wherever a built-in one does.
+* **One implementation per formula.** A new cubic is a `Cubic` (Ω values, u, w, mixing constants) and
+  an alpha function; its fugacities and residual properties come from `_cubic.py`.
+* **Residual properties** take da/dT and d²a/dT² by central differences of the whole mixing rule, so
+  they hold for kij(T) and for any activity model. The flashes skip them (`residual_switch = 0`).
+* **Failure is never a plausible number.** A function that reports a flag gives NaN with it, one
+  that cannot warns, and invalid input raises `ValueError` (`KeyError` for an unknown name).
+* **A mole fraction of zero is valid** in every model. This is how infinite dilution is computed.
+* `Mixture` copies its composition but not its `BIP`, which several mixtures can share.
+
+## Solution methods
+
+| Problem | Method |
+|---|---|
+| Stability | Tangent-plane distance from the feed's lowest-Gibbs root; starts from Wilson's K, 1/K and each near-pure corner (LLE: corners only) |
+| Two-phase flash | Successive substitution with Rachford–Rice solved at each step; accelerated and Newton steps are taken only if they do not raise the Gibbs energy |
+| Bubble and dew points | Newton's method from Wilson's K; if it fails, the saturation curve is followed to the given T or P |
+| Phase envelope | Continuation in ln K, ln T, ln P through the critical point (Michelsen 1980) |
+| Pure-component saturation | Newton's method on ln P between the spinodals, bisection outside them |
+| Solubility | A scan of the composition for instability, then SLE in ln x or LLE in the two phases' logits |
+
+## Data
+
+`puredata.json` stores one list per column. `scripts/repair_puredata.py` corrects the builtin rows and
+`scripts/add_chemicals.py` adds the others; run them in this order. Both can be run again. Sources are in
+the columns `data_source`, `critical_source` and `thermal_source`. Change the scripts, not the JSON.
+
+## Tests
+
+Tests check identities (Gibbs–Duhem, equal fugacities, `HR` from d(G/RT)/dT, Clapeyron) where there is
+one. `tests/data/baseline.json` holds the values that qsproves and PyUSEtoxGraph depend on; regenerate it with
+`tests/make_baseline.py` only for an intended change, and say so in `CHANGELOG.md`.

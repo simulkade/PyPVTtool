@@ -1,9 +1,30 @@
 from .nrtl import nrtl
 from .wilson import wilson
 from .uniquac import uniquac
-from .solubility import binary_solubility
-from .unifac import unifac, unifac_dortmund, unifac_psrk, unifac_model, unifac_gammas, gamma_infinite, gamma_infinite_many
+from .solubility import BinarySolubility, binary_solubility
+from .unifac import (
+    UNIFAC_VARIANTS,
+    MissingInteraction,
+    Subgroup,
+    UnifacError,
+    UnifacParameters,
+    UnknownSubgroup,
+    extend_parameters,
+    gamma_infinite,
+    gamma_infinite_many,
+    unifac,
+    unifac_dortmund,
+    unifac_gammas,
+    unifac_model,
+    unifac_parameters,
+    unifac_psrk,
+)
 
-__all__ = ["nrtl", "wilson", "uniquac", "unifac", "unifac_dortmund", "unifac_psrk",
-           "unifac_model", "unifac_gammas", "gamma_infinite", "gamma_infinite_many",
-           "binary_solubility"]
+__all__ = [
+    "nrtl", "wilson", "uniquac",
+    "UNIFAC_VARIANTS", "unifac", "unifac_dortmund", "unifac_psrk", "unifac_model",
+    "unifac_gammas", "unifac_parameters", "gamma_infinite", "gamma_infinite_many",
+    "extend_parameters", "UnifacParameters", "Subgroup",
+    "UnifacError", "UnknownSubgroup", "MissingInteraction",
+    "binary_solubility", "BinarySolubility",
+]

@@ -4,6 +4,7 @@ gamma_inf (pvttool.activity.unifac.gamma_infinite_many)."""
 import numpy as np
 import pytest
 
+from pvttool._constants import R
 from pvttool import ThermoModel, add_components, preos, srkeos
 from pvttool.activity.unifac import gamma_infinite, gamma_infinite_many
 from pvttool.eos.psrk import eos_vapor_pressure
@@ -24,8 +25,7 @@ def test_against_the_thermo_model_route(eos, model):
     p = saturation_pressure([c.Tc for c in comps], [c.Pc for c in comps],
                             [c.acentric_factor for c in comps], T, eos)
     ref = [eos_vapor_pressure(c, t, ThermoModel(eos=model)) for c, t in zip(comps, T)]
-    # The ThermoModel route rounds Omega_a, Omega_b to 5-6 digits.
-    np.testing.assert_allclose(p, ref, rtol=1e-4)
+    np.testing.assert_allclose(p, ref, rtol=1e-9)
 
 
 def test_low_reduced_temperature():
@@ -57,7 +57,7 @@ def test_enthalpy_is_clapeyron():
     # dZ from the slope alone is not available here: check against benzene's
     # measured value instead, and Clapeyron to the ideal-gas order.
     assert 30e3 < dh[0] < 34e3          # benzene, about 31.7 kJ/mol at 330 K
-    np.testing.assert_allclose(dh, 8.314462618 * T**2 * dlnp, rtol=0.05)
+    np.testing.assert_allclose(dh, R * T**2 * dlnp, rtol=0.05)
 
 
 def test_boiling_temperature_inverts_the_pressure():

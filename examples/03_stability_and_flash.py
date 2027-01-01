@@ -34,8 +34,7 @@ flash_opts = FlashOptions(accuracy=1e-7, iteration=150)
 # 1. Single-point stability test at 300 K, 5 MPa
 # ---------------------------------------------------------------------------
 T, P = 300.0, 5e6
-mix = add_mixture(comps, T=T, p=P)
-mix.mole_fraction = z.copy()
+mix = add_mixture(comps, T=T, p=P, mole_fraction=z)
 
 flags, SL, SV, result = stability_test(mix, thermo, opts)
 
@@ -76,7 +75,6 @@ print("-" * 40)
 
 pressures = [0.5e6, 1e6, 2e6, 5e6, 10e6, 20e6, 30e6]
 for p_val in pressures:
-    mix_s = add_mixture(comps, T=300.0, p=p_val)
-    mix_s.mole_fraction = z.copy()
+    mix_s = add_mixture(comps, T=300.0, p=p_val, mole_fraction=z)
     flags_s, _, _, res = stability_test(mix_s, thermo, opts)
     print(f"{p_val/1e6:>10.1f}  {res['overall']:>14}  {str(flags_s):>10}")

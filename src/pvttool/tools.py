@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import numpy as np
+
 from pvttool.classes.bip import BIP
 from pvttool.classes.component import Component
-from pvttool.classes.flash_options import FlashOptions
 from pvttool.classes.mixture import Mixture
 from pvttool.classes.thermo_model import ThermoModel
 
@@ -15,7 +16,8 @@ def add_components(names: list[str]) -> list[Component]:
     Parameters
     ----------
     names : list[str]
-        Component names or chemical formulae (case-insensitive).
+        Component names, CAS numbers or chemical formulae; see
+        :meth:`Component.from_database`.
 
     Returns
     -------
@@ -34,8 +36,10 @@ def add_mixture(
     components: list[Component],
     T: float,
     p: float,
+    mole_fraction: np.ndarray | None = None,
+    bip: BIP | None = None,
 ) -> Mixture:
-    """Create a Mixture object with equimolar composition and zero BIP.
+    """Create a :class:`Mixture`.
 
     Parameters
     ----------
@@ -45,13 +49,21 @@ def add_mixture(
         Temperature [K].
     p : float
         Pressure [Pa].
+    mole_fraction : array_like, shape (n,), optional
+        Mole fractions, which sum to 1 (default: equimolar).
+    bip : BIP, optional
+        Binary interaction parameters (default: all zero).
 
     Returns
     -------
     Mixture
-        New mixture with equimolar ``mole_fraction`` and all-zero BIP.
+
+    Raises
+    ------
+    ValueError
+        If ``mole_fraction`` or ``bip`` does not fit the components; see :class:`Mixture`.
     """
-    return Mixture(components=components, temperature=T, pressure=p)
+    return Mixture(components, T, p, mole_fraction, bip)
 
 
 def add_thermo() -> ThermoModel:

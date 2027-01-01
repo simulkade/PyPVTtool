@@ -83,6 +83,40 @@ def _load_database() -> dict:
         return json.load(f)
 
 
+@functools.lru_cache(maxsize=1)
+def _database_index() -> tuple[dict, dict, dict]:
+    """Rows by lower-case name, by CAS number, and by lower-case formula (a list of rows)."""
+    db = _load_database()
+    names = {s.strip().lower(): i for i, s in enumerate(db["component_name"])}
+    cas = {s: i for i, s in enumerate(db["cas"]) if s}
+    formulas: dict[str, list[int]] = {}
+    for i, s in enumerate(db["component_formula"]):
+        formulas.setdefault(s.strip().lower(), []).append(i)
+    return names, cas, formulas
+
+
+def _find(name: str) -> int:
+    """The database row of a name, a CAS number or an unambiguous formula."""
+    names, cas, formulas = _database_index()
+    key = name.strip().lower()
+    for table in (names, cas):
+        if key in table:
+            return table[key]
+    rows = formulas.get(key, [])
+    if not rows:
+        raise KeyError(f"Component '{name}' not found in database.")
+    if len(rows) > 1:
+        db_names = _load_database()["component_name"]
+        raise ValueError(f"The formula '{name}' is shared by {len(rows)} components; give a name or "
+                         f"a CAS number instead: {', '.join(db_names[i] for i in rows)}.")
+    return rows[0]
+
+
+def _number(x: float | None) -> float:
+    """A missing value (null in the database) as NaN."""
+    return math.nan if x is None else x
+
+
 # ---------------------------------------------------------------------------
 # Component dataclass
 # ---------------------------------------------------------------------------
@@ -116,19 +150,19 @@ class Component:
     dh_vap_coefs : list[float]
         Watson-type dHvap correlation coefficients (4 values).
     dh_vap_T_range : list[float]
-        Valid Tr range for dHvap.
+        Valid temperature range [T_min, T_max] [K] for dHvap.
     cp_liq_eq_num : int
         Which liquid Cp equation to use (1 or 2).
     cp_liq_coefs : list[float]
         Liquid heat-capacity correlation coefficients (5 values).
     cp_liq_T_range : list[float]
-        Valid Tr range for liquid Cp.
+        Valid temperature range [T_min, T_max] [K] for liquid Cp.
     cp_ig_eq_num : int
         Which ideal-gas Cp equation to use (1, 2, or 3).
     cp_ig_coefs : list[float]
         Ideal-gas heat-capacity correlation coefficients (5 values).
     cp_ig_T_range : list[float]
-        Valid T range [K] for ideal-gas Cp.
+        Valid temperature range [T_min, T_max] [K] for ideal-gas Cp.
     dhf_ig : float
         Standard ideal-gas enthalpy of formation [J/mol].
     dgf_ig : float
@@ -137,6 +171,8 @@ class Component:
         Standard ideal-gas entropy [J/(mol*K)].
     dh_comb : float
         Standard enthalpy of combustion [J/mol].
+
+    The last four are NaN where the database has no value.
     """
 
     name: str
@@ -169,7 +205,8 @@ class Component:
     cas: str = ""
     # UNIFAC subgroups by variant: {"UNIFAC": {subgroup number: count}, ...}
     unifac_groups: dict = field(default_factory=dict)
-    # Mathias-Copeman constants (c1, c2, c3) of the SRK alpha function, for PSRK
+    # Mathias-Copeman constants (c1, c2, c3) of the SRK alpha function, for PSRK;
+    # set from the CAS number for a component of the database, unless they are poor
     mathias_copeman: Optional[tuple] = None
 
     def vapor_pressure(self, T: float) -> float:
@@ -198,9 +235,11 @@ class Component:
         Returns
         -------
         float
-            Enthalpy of vaporization [J/mol].
+            Enthalpy of vaporization [J/mol]; 0 at Tc and NaN above it.
         """
         Tr = T / self.Tc
+        if Tr > 1.0:
+            return math.nan
         return _dh_vap(Tr, self.dh_vap_coefs)
 
     def cp_liq(self, T: float) -> float:
@@ -293,7 +332,8 @@ class Component:
         Parameters
         ----------
         name : str
-            Component name or chemical formula (case-insensitive).
+            Component name, CAS number or chemical formula (case-insensitive),
+            tried in this order.
 
         Returns
         -------
@@ -304,11 +344,11 @@ class Component:
         ------
         KeyError
             If the component is not found in the database.
+        ValueError
+            If `name` is a formula that several components share (such as
+            ``C8H16``); the message lists them.
         """
-        comps = cls.from_database_array([name])
-        if not comps:
-            raise KeyError(f"Component '{name}' not found in database.")
-        return comps[0]
+        return cls._from_db_index(_load_database(), _find(name))
 
     @classmethod
     def from_database_array(cls, names: list[str]) -> list["Component"]:
@@ -317,7 +357,8 @@ class Component:
         Parameters
         ----------
         names : list[str]
-            Component names or chemical formulae (case-insensitive).
+            Component names, CAS numbers or chemical formulae; see
+            :meth:`from_database`.
 
         Returns
         -------
@@ -328,26 +369,21 @@ class Component:
         ------
         KeyError
             If any name is not found.
+        ValueError
+            If any name is a formula that several components share.
         """
-        db = _load_database()
-        db_names = [s.strip().lower() for s in db["component_name"]]
-        db_formulas = [s.strip().lower() for s in db["component_formula"]]
-        components = []
-        for name in names:
-            key = name.strip().lower()
-            idx = None
-            if key in db_formulas:
-                idx = db_formulas.index(key)
-            elif key in db_names:
-                idx = db_names.index(key)
-            if idx is None:
-                raise KeyError(f"Component '{name}' not found in database.")
-            components.append(cls._from_db_index(db, idx))
-        return components
+        return [cls.from_database(name) for name in names]
 
     @classmethod
     def _from_db_index(cls, db: dict, i: int) -> "Component":
-        """Construct a Component from database dict at row index i."""
+        """Construct a Component from database dict at row index i.
+
+        Lists are copied, so that changing a component leaves the cached database intact.
+        """
+        # here, because eos imports this module
+        from pvttool.eos.psrk import POOR_MATHIAS_COPEMAN, mathias_copeman
+
+        cas = db["cas"][i]
         return cls(
             name=db["component_name"][i],
             formula=db["component_formula"][i],
@@ -357,18 +393,20 @@ class Component:
             Vc=db["Vc"][i],
             Zc=db["Zc"][i],
             acentric_factor=db["acentric_factor"][i],
-            psat_coefs=db["vapor_pressure_coefs"][i],
-            psat_T_range=db["vapor_pressure_T_range"][i],
-            dh_vap_coefs=db["dh_vaporization_coefs"][i],
-            dh_vap_T_range=db["dh_vaporization_T_range"][i],
+            psat_coefs=list(db["vapor_pressure_coefs"][i]),
+            psat_T_range=list(db["vapor_pressure_T_range"][i]),
+            dh_vap_coefs=list(db["dh_vaporization_coefs"][i]),
+            dh_vap_T_range=list(db["dh_vaporization_T_range"][i]),
             cp_liq_eq_num=db["liquid_heat_capacity_equation_num"][i],
-            cp_liq_coefs=db["liquid_heat_capacity_coef"][i],
-            cp_liq_T_range=db["liquid_heat_capacity_T_range"][i],
+            cp_liq_coefs=list(db["liquid_heat_capacity_coef"][i]),
+            cp_liq_T_range=list(db["liquid_heat_capacity_T_range"][i]),
             cp_ig_eq_num=db["ideal_gas_heat_capacity_equation_num"][i],
-            cp_ig_coefs=db["ideal_gas_heat_capacity_coefs"][i],
-            cp_ig_T_range=db["ideal_gas_heat_capacity_T_range"][i],
-            dhf_ig=db["dh_formation_ig"][i],
-            dgf_ig=db["dg_formation_ig"][i],
-            ds_ig=db["ds_ideal_gas"][i],
-            dh_comb=db["dh_combustion"][i],
+            cp_ig_coefs=list(db["ideal_gas_heat_capacity_coefs"][i]),
+            cp_ig_T_range=list(db["ideal_gas_heat_capacity_T_range"][i]),
+            dhf_ig=_number(db["dh_formation_ig"][i]),
+            dgf_ig=_number(db["dg_formation_ig"][i]),
+            ds_ig=_number(db["ds_ideal_gas"][i]),
+            dh_comb=_number(db["dh_combustion"][i]),
+            cas=cas,
+            mathias_copeman=None if cas in POOR_MATHIAS_COPEMAN else mathias_copeman(cas),
         )

@@ -1,9 +1,21 @@
 """Tests for dataclass constructors and database loading."""
 
+import dataclasses
+
 import numpy as np
 import pytest
 
-from pvttool import BIP, Component, FlashOptions, Mixture, ThermoModel, add_components, preos
+from pvttool import (
+    BIP,
+    Component,
+    FlashOptions,
+    Mixture,
+    ThermoModel,
+    add_components,
+    add_mixture,
+    normalize,
+    preos,
+)
 
 
 def test_component_from_database_by_formula():
@@ -86,3 +98,45 @@ def test_flash_options_defaults():
     assert opts.trivial_solution_max_error == pytest.approx(1e-5)
     assert opts.convergence_max_error == pytest.approx(1e-10)
     assert opts.max_iteration == 50
+
+
+def test_mixture_takes_a_composition_and_bip():
+    comps = add_components(["Methane", "Propane"])
+    bip = BIP(2)
+    bip.eos_cons[0, 1] = bip.eos_cons[1, 0] = 0.01
+    z = np.array([0.3, 0.7])
+    for mix in (Mixture(comps, 300.0, 1e6, z, bip),
+                add_mixture(comps, 300.0, 1e6, mole_fraction=[0.3, 0.7], bip=bip)):
+        assert mix.mole_fraction == pytest.approx([0.3, 0.7])
+        assert mix.bip is bip
+        mix.mole_fraction[0] = 0.5              # a copy: the caller's array stays
+    assert z[0] == 0.3
+    assert add_mixture(comps, 300.0, 1e6, [1, 0]).mole_fraction.dtype == float
+
+
+@pytest.mark.parametrize("z, message", [
+    ([0.5, 0.3, 0.2], "2 components"), ([1.0], "2 components"), ([[0.5, 0.5]], "2 components"),
+    ([1.2, -0.2], "negative"), ([np.nan, 1.0], "finite"), ([30.0, 70.0], "normalize"),
+    ([0.0, 0.0], "normalize")])
+def test_mixture_rejects_a_wrong_composition(z, message):
+    with pytest.raises(ValueError, match=message):
+        add_mixture(add_components(["Methane", "Propane"]), 300.0, 1e6, mole_fraction=z)
+
+
+def test_mixture_rejects_a_bip_of_another_size():
+    with pytest.raises(ValueError, match="3 components"):
+        add_mixture(add_components(["Methane", "Propane"]), 300.0, 1e6, bip=BIP(3))
+
+
+def test_replace_keeps_the_composition_and_bip():
+    """It used to go back to equimolar and zero BIPs without a word."""
+    bip = BIP(2)
+    mix = add_mixture(add_components(["Methane", "Propane"]), 300.0, 1e6, [0.3, 0.7], bip)
+    hot = dataclasses.replace(mix, temperature=350.0)
+    assert hot.mole_fraction == pytest.approx([0.3, 0.7])
+    assert hot.bip is bip
+
+
+def test_normalize():
+    assert normalize([1, 3]) == pytest.approx([0.25, 0.75])
+    assert normalize(np.array([2.0, 2.0])) == pytest.approx([0.5, 0.5])

@@ -27,8 +27,8 @@ from pvttool import (
     dew_pressure,
     stability_test,
     vle_flash,
+    wilson_correlation,
 )
-from pvttool.flash._kvalue import kval_estimate
 
 # ---------------------------------------------------------------------------
 # Mixture definition
@@ -49,8 +49,7 @@ print("Composition (mol%): " + "  ".join(f"{n}: {zi*100:.0f}" for n, zi in zip(n
 # 1. Reservoir conditions: 380 K, 15 MPa
 # ---------------------------------------------------------------------------
 T_res, P_res = 380.0, 15e6
-mix = add_mixture(comps, T=T_res, p=P_res)
-mix.mole_fraction = z.copy()
+mix = add_mixture(comps, T=T_res, p=P_res, mole_fraction=z)
 
 print(f"\n--- Reservoir conditions: T = {T_res} K, P = {P_res/1e6:.0f} MPa ---")
 
@@ -73,8 +72,7 @@ else:
 # 2. Separator conditions: 310 K, 3 MPa
 # ---------------------------------------------------------------------------
 T_sep, P_sep = 310.0, 3e6
-mix_sep = add_mixture(comps, T=T_sep, p=P_sep)
-mix_sep.mole_fraction = z.copy()
+mix_sep = add_mixture(comps, T=T_sep, p=P_sep, mole_fraction=z)
 
 print(f"\n--- Separator conditions: T = {T_sep} K, P = {P_sep/1e6:.0f} MPa ---")
 
@@ -89,8 +87,7 @@ if result_sep["overall"] == "unstable":
 # 3. Phase envelope: bubble and dew pressure at 310 K
 # ---------------------------------------------------------------------------
 T_scan = 310.0
-mix_scan = add_mixture(comps, T=T_scan, p=3e6)
-mix_scan.mole_fraction = z.copy()
+mix_scan = add_mixture(comps, T=T_scan, p=3e6, mole_fraction=z)
 
 P_bub, y_bub, ok_bub = bubble_pressure(mix_scan, thermo, opts)
 P_dew, x_dew, ok_dew = dew_pressure(mix_scan, thermo, opts)
@@ -98,25 +95,23 @@ P_dew, x_dew, ok_dew = dew_pressure(mix_scan, thermo, opts)
 print(f"\n--- Saturation pressures at T = {T_scan} K ---")
 if ok_bub:
     print(f"  Bubble-point pressure : {P_bub/1e6:.4f} MPa")
-    # For methane-rich mixtures the bubble point is near the critical region;
-    # the incipient vapor composition converges toward the feed composition.
     print(f"  Incipient vapor       : " + "  ".join(f"{yi:.4f}" for yi in y_bub))
 else:
-    print("  Bubble-point: did not converge")
+    # The critical temperature of this mixture is 309.3 K (see phase_envelope)
+    print("  Bubble-point: none (the temperature is above the critical one)")
 if ok_dew:
     print(f"  Dew-point pressure    : {P_dew/1e6:.4f} MPa")
     print(f"  Incipient liquid      : " + "  ".join(f"{xi:.4f}" for xi in x_dew))
 else:
-    print("  Dew-point: did not converge")
+    print("  Dew-point: none")
 
 # ---------------------------------------------------------------------------
 # 4. Wilson vs EOS K-values at separator conditions
 # ---------------------------------------------------------------------------
 print(f"\n--- K-value comparison at {T_sep} K, {P_sep/1e6:.0f} MPa ---")
 mix_k = add_mixture(comps, T=T_sep, p=P_sep)
-mix_k.mole_fraction = z.copy()
 
-K_wilson = kval_estimate(mix_k)
+K_wilson = wilson_correlation(mix_k)
 
 if result_sep["overall"] == "unstable":
     K_eos = y_s / np.where(x_s > 1e-10, x_s, 1e-10)

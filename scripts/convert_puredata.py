@@ -1,4 +1,6 @@
-"""One-shot script: convert PureData/puredata.mat to src/pvttool/data/puredata.json."""
+"""One-shot script: convert PureData/puredata.mat to src/pvttool/data/puredata.json.
+
+The .mat file is no longer available and has errors; see repair_puredata.py."""
 
 import json
 import pathlib

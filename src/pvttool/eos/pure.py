@@ -5,8 +5,8 @@ The functions here take arrays of critical constants and an acentric factor
 (one entry per component) and solve every component at once:
 
 * :func:`saturation_pressure`: the pressure at which the liquid and vapour
-  fugacity coefficients are equal, by successive substitution
-  ``P <- P phi_L / phi_V`` (the same scheme as
+  fugacity coefficients are equal, by Newton's method on ``ln P``, where the
+  slope of ``ln(phi_L / phi_V)`` is ``Z_L - Z_V`` (the same scheme as
   :func:`pvttool.eos.psrk.eos_vapor_pressure`, which solves one database
   component through a :class:`~pvttool.ThermoModel`);
 * :func:`vaporization_enthalpy`: the enthalpy of vaporisation at saturation,
@@ -31,22 +31,19 @@ SRK      1    0    0.480 + 1.574 w - 0.176 w^2 (Soave 1972)
 At low reduced temperature (Tr ~ 0.3-0.5) the liquid root is of order B
 (1e-10 and smaller); it is polished by Newton's method on the cubic so that
 ``ln(Z - B)`` keeps its precision.  A component at or above its critical
-temperature, or one that does not converge, gets NaN.
+temperature or at ``T <= 0``, or one that does not converge, gets NaN.
 """
 
 from __future__ import annotations
 
 import numpy as np
 
-R = 8.314462618  # J/(mol K)
+from pvttool._constants import R
+from pvttool.eos._cubic import PR, SRK, attraction, coefficients, ln_phi_pure, polish
+
 P_ATM = 101325.0  # Pa
 
-#: (Omega_a, Omega_b, u, w) of each cubic.
-_PARAMS = {
-    "PR": (0.45723553, 0.07779607, 2.0, -1.0),
-    "PR78": (0.45723553, 0.07779607, 2.0, -1.0),
-    "SRK": (0.42748023, 0.08664035, 1.0, 0.0),
-}
+_PARAMS = {"PR": PR, "PR78": PR, "SRK": SRK}
 
 EOS_NAMES = tuple(_PARAMS)
 
@@ -71,14 +68,14 @@ def _arrays(Tc, Pc, omega, T):
 
 def _ab(eos, Tc, Pc, omega, T):
     """a(T), b, and T da/dT per component."""
-    oa, ob, _, _ = _PARAMS[eos]
+    cubic = _PARAMS[eos]
     kappa = _kappa(eos, omega)
     sq = np.sqrt(T / Tc)
     m = 1.0 + kappa * (1.0 - sq)
-    ac = oa * R**2 * Tc**2 / Pc
+    ac = cubic.omega_a * R**2 * Tc**2 / Pc
     a = ac * m**2
     T_dadT = -ac * kappa * m * sq          # T da/dT = -ac kappa m sqrt(Tr)
-    b = ob * R * Tc / Pc
+    b = cubic.omega_b * R * Tc / Pc
     return a, b, T_dadT
 
 
@@ -88,9 +85,7 @@ def _roots(A, B, u, w):
     Returns (z_liquid, z_vapour, n_real) with z_liquid the smallest real root
     above B and z_vapour the largest."""
     with np.errstate(over="ignore", invalid="ignore"):
-        c2 = -(1.0 + B - u * B)
-        c1 = A + w * B**2 - u * B - u * B**2
-        c0 = -(A * B + w * B**2 + w * B**3)
+        c2, c1, c0 = coefficients(A, B, u, w)
     n = A.size
     comp = np.zeros((n, 3, 3))
     comp[:, 0, :] = np.stack([-c2, -c1, -c0], axis=1)
@@ -110,34 +105,18 @@ def _roots(A, B, u, w):
     zl = np.where(n_real > 0, zl, np.nan)
     zv = np.where(n_real > 0, zv, np.nan)
 
-    def polish(zz):
-        for _ in range(4):
-            f = ((zz + c2) * zz + c1) * zz + c0
-            df = (3.0 * zz + 2.0 * c2) * zz + c1
-            step = np.where(df != 0, f / df, 0.0)
-            zz = zz - step
-        return zz
-
-    zl = polish(zl)
-    return zl, zv, n_real
-
-
-def _ln_phi(Z, A, B, u, w):
-    d = np.sqrt(u * u - 4.0 * w)
-    return (Z - 1.0 - np.log(Z - B)
-            - A / (B * d) * np.log((2.0 * Z + B * (u + d)) / (2.0 * Z + B * (u - d))))
+    return polish(zl, c2, c1, c0), zv, n_real
 
 
 def _h_residual(Z, A, B, a, T_dadT, b, T, u, w):
     """Residual enthalpy over RT."""
-    d = np.sqrt(u * u - 4.0 * w)
-    return (Z - 1.0 + (T_dadT - a) / (b * R * T * d)
-            * np.log((2.0 * Z + B * (u + d)) / (2.0 * Z + B * (u - d))))
+    return Z - 1.0 + (T_dadT - a) / (b * R * T) * attraction(Z, B, u, w)
 
 
 def _solve(eos, Tc, Pc, omega, T, tol, max_iter):
     """P_sat, Z_L, Z_V, a, b, T da/dT per component (flat arrays)."""
-    _, _, u, w = _PARAMS[eos]
+    u, w = _PARAMS[eos].u, _PARAMS[eos].w
+    T = np.where(T > 0, T, np.nan)
     a, b, T_dadT = _ab(eos, Tc, Pc, omega, T)
     Tr = T / Tc
     ok = np.isfinite(Tc + Pc + omega + T) & (Tc > 0) & (Pc > 0) & (Tr < 1.0)
@@ -145,6 +124,10 @@ def _solve(eos, Tc, Pc, omega, T, tol, max_iter):
     with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
         P = np.where(ok, Pc * 10.0 ** (7.0 / 3.0 * (1.0 + omega) * (1.0 - 1.0 / Tr)), np.nan)
     done = ~ok
+    # Below Tc a single root is the liquid's if its volume is below the critical volume, and P is
+    # then above the two-phase region; otherwise it is the vapour's and P is below the region.
+    v_c = (1.0 + (1.0 - u) * _PARAMS[eos].omega_b) / (3.0 * _PARAMS[eos].omega_b)      # over b
+    low, high = np.zeros(Tc.shape), np.full(Tc.shape, np.inf)
     out_p = np.full(Tc.shape, np.nan)
     out_zl = np.full(Tc.shape, np.nan)
     out_zv = np.full(Tc.shape, np.nan)
@@ -159,11 +142,15 @@ def _solve(eos, Tc, Pc, omega, T, tol, max_iter):
         with np.errstate(divide="ignore", invalid="ignore"):
             zl, zv, n_real = _roots(A, B, u, w)
             two = (n_real >= 2) & (zv - zl > 1e-9)
-            ratio = np.exp(_ln_phi(zl, A, B, u, w) - _ln_phi(zv, A, B, u, w))
-        # One root: move toward the two-phase region (a liquid-like root means
-        # P is above the vapour spinodal, a vapour-like one that it is too low).
-        single = ~two
-        p_new = np.where(single, p * np.where(zl > 0.3, 2.0, 0.5), p * ratio)
+            ratio = np.exp(ln_phi_pure(zl, A, B, u, w) - ln_phi_pure(zv, A, B, u, w))
+            p_new = p * ratio ** (1.0 / (zv - zl))
+        # One root: double or halve P until the two-phase region is bracketed, then bisect.
+        liquid, vapour = ~two & (zl < v_c * B), ~two & (zl >= v_c * B)
+        high[idx[liquid]], low[idx[vapour]] = p[liquid], p[vapour]
+        lo, hi = low[idx], high[idx]
+        with np.errstate(invalid="ignore"):
+            middle = np.where(lo == 0, 0.5 * hi, np.where(np.isinf(hi), 2.0 * lo, np.sqrt(lo * hi)))
+        p_new = np.where(two, p_new, np.where(liquid | vapour, middle, np.nan))
         p_new = np.where(np.isfinite(p_new), p_new, np.nan)
         P[idx] = p_new
         conv = two & np.isfinite(ratio) & (np.abs(ratio - 1.0) < tol)
@@ -199,8 +186,8 @@ def saturation_pressure(Tc, Pc, omega, T, eos: str = "PR", *, tol: float = 1e-10
     Returns
     -------
     np.ndarray
-        The saturation pressure, NaN where ``T >= Tc`` or the iteration did not
-        converge.
+        The saturation pressure, NaN where ``T >= Tc`` or ``T <= 0``, or where the
+        iteration did not converge.
     """
     Tc, Pc, omega, T, shape = _arrays(Tc, Pc, omega, T)
     p, *_ = _solve(eos, Tc, Pc, omega, T, tol, max_iter)
@@ -217,7 +204,7 @@ def vaporization_enthalpy(Tc, Pc, omega, T, eos: str = "PR", *, tol: float = 1e-
     (p_sat, dh_vap) : tuple of np.ndarray
     """
     Tc, Pc, omega, T, shape = _arrays(Tc, Pc, omega, T)
-    _, _, u, w = _PARAMS[eos]
+    u, w = _PARAMS[eos].u, _PARAMS[eos].w
     p, zl, zv, a, b, T_dadT = _solve(eos, Tc, Pc, omega, T, tol, max_iter)
     with np.errstate(invalid="ignore", divide="ignore"):
         A = a * p / (R * T) ** 2
@@ -247,7 +234,7 @@ def boiling_temperature(Tc, Pc, omega, P=P_ATM, eos: str = "PR", *, tol: float =
         idx = np.flatnonzero(act)
         p, zl, zv, a, b, T_dadT = _solve(eos, Tc[idx], Pc[idx],
                                          omega[idx], T[idx], 1e-11, 500)
-        _, _, u, w = _PARAMS[eos]
+        u, w = _PARAMS[eos].u, _PARAMS[eos].w
         with np.errstate(invalid="ignore", divide="ignore"):
             A = a * p / (R * T[idx]) ** 2
             B = b * p / (R * T[idx])

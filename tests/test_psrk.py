@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from pvttool._constants import R
 from pvttool import ThermoModel, add_components, add_mixture, srkeos
 from pvttool.activity.unifac import gamma_infinite, unifac
 from pvttool.eos.psrk import (
@@ -94,6 +95,6 @@ def test_psrk_pure_residual_enthalpy_matches_finite_difference(benzene):
         return float(np.log(psrkeos(m, th)[2][0]))
 
     h = 1e-3
-    fd = -8.314 * 350.0**2 * (ln_phi(350.0 + h) - ln_phi(350.0 - h)) / (2 * h)
+    fd = -R * 350.0**2 * (ln_phi(350.0 + h) - ln_phi(350.0 - h)) / (2 * h)
     assert HR == pytest.approx(fd, rel=1e-5)
     assert props["GR"] == pytest.approx(HR - 350.0 * props["SR"])
