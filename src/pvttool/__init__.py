@@ -29,7 +29,12 @@ from pvttool.eos.psrk import (
 from pvttool.activity.nrtl import nrtl
 from pvttool.activity.wilson import wilson
 from pvttool.activity.uniquac import uniquac
-from pvttool.activity.solubility import BinarySolubility, binary_solubility
+from pvttool.activity.partition import air_water_partition, partition_coefficient
+from pvttool.activity.solubility import (
+    BinarySolubility,
+    binary_solubility,
+    solid_fugacity_ratio,
+)
 from pvttool.activity.unifac import (
     UNIFAC_VARIANTS,
     MissingInteraction,
@@ -46,12 +51,16 @@ from pvttool.activity.unifac import (
     unifac_parameters,
     gamma_infinite,
     gamma_infinite_many,
+    unifac_excess_enthalpy,
+    excess_enthalpy_infinite,
+    excess_enthalpy_infinite_many,
 )
 from pvttool.eos.pure import (
     saturation_pressure,
     vaporization_enthalpy,
     boiling_temperature,
 )
+from pvttool.volume import saturated_liquid_volume
 
 from pvttool.flash.vle import vle_flash, vle_flash_negative
 from pvttool.flash.lle import lle_flash
@@ -77,11 +86,14 @@ __all__ = [
     "nrtl", "wilson", "uniquac",
     "UNIFAC_VARIANTS", "unifac", "unifac_dortmund", "unifac_psrk", "unifac_model",
     "unifac_gammas", "unifac_parameters", "gamma_infinite", "gamma_infinite_many",
+    "unifac_excess_enthalpy", "excess_enthalpy_infinite", "excess_enthalpy_infinite_many",
     "extend_parameters", "UnifacParameters", "Subgroup",
     "UnifacError", "UnknownSubgroup", "MissingInteraction",
-    "binary_solubility", "BinarySolubility",
+    "binary_solubility", "BinarySolubility", "solid_fugacity_ratio",
+    "partition_coefficient", "air_water_partition",
     # Pure-component cubic saturation (vectorised)
     "saturation_pressure", "vaporization_enthalpy", "boiling_temperature",
+    "saturated_liquid_volume",
     # Flash
     "vle_flash", "vle_flash_negative", "lle_flash",
     "bubble_pressure", "bubble_temperature",

@@ -193,6 +193,19 @@ from pvttool import saturation_pressure
 saturation_pressure([562.05, 647.1], [4.895e6, 22.064e6], [0.2103, 0.3443], 350.0)  # benzene, water
 ```
 
+**Liquid volume:** `saturated_liquid_volume(Tc, omega, T, v_ref, T_ref=None)` gives the molar volume of
+the saturated liquid [m³/mol] by Yamada and Gunn's equation, from the critical volume or, better, from one known
+volume at `T_ref`. From the critical volume, half of 290 components are within 2.6 % of the measured volume at
+298 K and nine in ten within 9 %.
+
+```python
+from pvttool import Component, saturated_liquid_volume
+
+c = Component.from_database("Benzene")
+saturated_liquid_volume(c.Tc, c.acentric_factor, 320.0, c.Vc)               # from the critical volume
+saturated_liquid_volume(c.Tc, c.acentric_factor, 320.0, 89.4e-6, 298.15)    # from the volume at 298.15 K
+```
+
 **Residual properties** (keys of the `props` dict):
 
 | Key | Units | Description |
@@ -240,11 +253,24 @@ from pvttool.groups import unifac_groups
 gamma_infinite(298.15, unifac_groups("c1ccccc1"), [unifac_groups("O")])  # 2413
 ```
 
+**Excess enthalpies** come from the exact temperature derivative of UNIFAC's ln γ [J/mol]:
+
+| Function | Description |
+|---|---|
+| `unifac_excess_enthalpy(T, x, groups, variant)` | Enthalpy of mixing and the partial molar excess enthalpies; returns `(h, h_partial)` |
+| `excess_enthalpy_infinite(T, solute, solvent, x_solvent, variant)` | A liquid solute's enthalpy of solution at infinite dilution |
+| `excess_enthalpy_infinite_many(T, solutes, solvent, x_solvent, variant)` | The same for many solutes and compositions, as `gamma_infinite_many` |
+
+The enthalpy of transfer between two solvents is the difference of the two values. Use `"Dortmund"` or
+`"Dortmund 2.0"`, whose interactions depend on temperature: the other tables can give the wrong sign, and
+in water Dortmund's values can be well off too (ethanol: −3.7 kJ/mol, measured about −10).
+
 ### Solubility
 
-`binary_solubility(T, solute, solvent, variant="UNIFAC", ln_f=0.0)` gives the solubility of a solute
-in a solvent from a UNIFAC table. For a solid, `ln_f` < 0 is ln of its solid/liquid fugacity ratio at T,
-approximately −ΔH_fus/(R T) · (1 − T/T_m); for a liquid it is 0. The result is a `BinarySolubility`:
+`binary_solubility(T, solute, solvent, variant="UNIFAC", ln_f=0.0, bip=None)` gives the solubility of a solute
+in a solvent, from a UNIFAC table and subgroups, or from any activity model and components. For a solid,
+`ln_f` < 0 is ln of its solid/liquid fugacity ratio at T, which `solid_fugacity_ratio(T, Tm, dH_fus, dCp=0)`
+gives; for a liquid it is 0. The result is a `BinarySolubility`:
 
 | Field | Description |
 |---|---|
@@ -253,14 +279,53 @@ approximately −ΔH_fus/(R T) · (1 − T/T_m); for a liquid it is 0. The resul
 | `state` | `"sle"` (a solid dissolves), `"lle"` (two liquids), `"miscible"`, or `"fail"` |
 
 ```python
-from pvttool import binary_solubility
+from pvttool import binary_solubility, solid_fugacity_ratio
 
 water, octanol = {16: 1}, {1: 1, 2: 7, 14: 1}            # UNIFAC subgroups
 binary_solubility(298.15, octanol, water, "UNIFAC 2.0")  # state "lle"
 
 naphthalene = {9: 8, 10: 2}
-ln_f = -19010 / (8.314 * 298.15) * (1 - 298.15 / 353.4)
+ln_f = solid_fugacity_ratio(298.15, 353.4, 19010.0)         # ln(f_S/f_L) = -1.20
 binary_solubility(298.15, naphthalene, octanol, ln_f=ln_f)  # state "sle"
+```
+
+With an activity model, the solute is component 1 of the `BIP` and the solvent component 2. The numbers
+here only show the form:
+
+```python
+import numpy as np
+from pvttool import BIP, add_components, binary_solubility, nrtl
+
+bip = BIP(2)
+bip.nrtl_cons = np.array([[0.0, 1200.0], [8700.0, 0.0]])    # J/mol
+bip.nrtl_alfa = np.array([[0.0, 0.2], [0.2, 0.0]])
+butanol, water = add_components(["1-Butanol", "Water"])
+binary_solubility(298.15, butanol, water, nrtl, bip=bip)    # state "lle"
+```
+
+If a model predicts three liquids (NRTL with a large α can), the result is the gap nearest to the pure
+solvent.
+
+### Partition coefficients
+
+| Function | Description |
+|---|---|
+| `partition_coefficient(gamma_a, v_a, gamma_b, v_b)` | c_a/c_b of a solute between two liquids, = γ∞_b v_b / (γ∞_a v_a) |
+| `air_water_partition(T, gamma_water, v_water, p_liquid)` | c_air/c_water, = γ∞ v p_L / (R T); `p_liquid` is the vapour pressure of the (subcooled) liquid solute |
+
+They take activity coefficients at infinite dilution from any model, and the liquids' molar volumes. The
+composition and volume of wet octanol are yours to choose: there are no defaults.
+
+```python
+from pvttool import air_water_partition, gamma_infinite_many, partition_coefficient
+
+water, octanol, benzene = {16: 1}, {1: 1, 2: 7, 14: 1}, {9: 6}
+v_w, v_o = 18.07e-6, 120e-6                                 # m³/mol; wet octanol per mole of mixture
+gamma, _ = gamma_infinite_many(298.15, [benzene], [water, octanol], [[1, 0], [0.27, 0.73]], "UNIFAC 2.0")
+g_w, g_o = gamma[0]
+K_ow = partition_coefficient(g_o, v_o, g_w, v_w)
+K_aw = air_water_partition(298.15, g_w, v_w, 12690.0)
+K_oa = 1 / air_water_partition(298.15, g_o, v_o, 12690.0)   # K_ow = K_oa K_aw
 ```
 
 ### Mixing rules

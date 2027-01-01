@@ -16,7 +16,8 @@ src/pvttool/
 │   ├── psrk.py          PSRK, and helpers that work with any equation of state
 │   └── pure.py          saturation of many pure components at once (arrays, no Component)
 ├── mixing_rules.py      a and b of a mixture, and the partial molar alpha
-├── activity/            nrtl, wilson, uniquac; unifac (six tables); solubility
+├── activity/            nrtl, wilson, uniquac; unifac (six tables); solubility; partition
+├── volume.py            saturated liquid volume
 ├── groups.py            UNIFAC groups from SMILES (needs ugropy)
 ├── flash/
 │   ├── _fluid.py        ln phi and its derivatives, for all routines below
@@ -56,7 +57,8 @@ scripts/                 write the data files; not needed at run time
 | Bubble and dew points | Newton's method from Wilson's K; if it fails, the saturation curve is followed to the given T or P |
 | Phase envelope | Continuation in ln K, ln T, ln P through the critical point (Michelsen 1980) |
 | Pure-component saturation | Newton's method on ln P between the spinodals, bisection outside them |
-| Solubility | A scan of the composition for instability, then SLE in ln x or LLE in the two phases' logits |
+| Solubility | A scan of the composition for instability, then SLE in ln x or LLE in the two phases' logits; a split must pass the tangent-plane test on the scan, else the convex hull gives the gap |
+| UNIFAC's excess enthalpy | The analytic derivative of ln γ: only Ψ depends on temperature |
 
 ## Data
 

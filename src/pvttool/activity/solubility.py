@@ -11,20 +11,23 @@ liquid as each component's reference state:
 * a liquid that does not split is **miscible**: no solubility exists.
 
 A solid whose activity would reach the binodal before reaching F oils out first: its
-solubility is the LLE's solvent-rich composition.
+solubility is the LLE's solvent-rich composition.  A model that predicts three liquids (NRTL with
+a large alpha can) has two gaps; the one nearest to the pure solvent is taken.
 
-The functions take a UNIFAC table (a variant name or a ``UnifacParameters``) and the two
-components' subgroups, as :func:`pvttool.activity.unifac.unifac_gammas` does.
+The activity coefficients come from a UNIFAC table and the two components' subgroups, or from
+any activity model and two components.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Mapping
+from typing import Callable, Mapping
 
 import numpy as np
 from scipy.optimize import brentq, minimize_scalar, root
 from scipy.special import expit
+
+from pvttool._constants import R
 
 from .unifac import _ln_gamma, _setup
 
@@ -49,16 +52,54 @@ class BinarySolubility:
     state: str
 
 
-def _ln_a(s, T, x1, x2=None):
+def solid_fugacity_ratio(T, Tm, dH_fus, dCp=0.0) -> np.ndarray:
+    """ln of the solid/liquid fugacity ratio of a pure component, ``ln(f_S / f_L)`` [-]: the
+    ``ln_f`` of :func:`binary_solubility`.  It is the logarithm, not the ratio itself.
+
+    ``-(dH_fus/R) (1/T - 1/Tm) + (dCp/R) (Tm/T - 1 - ln(Tm/T))`` below the melting point, and 0
+    at and above it, where the component is a liquid.  The effect of pressure and solid-solid
+    transitions are left out.
+
+    Parameters
+    ----------
+    T, Tm : array_like
+        Temperature and melting temperature [K].  All arguments are broadcast together.
+    dH_fus : array_like
+        Enthalpy of fusion at ``Tm`` [J/mol].  If it is not known, Walden's rule estimates it
+        for rigid organic molecules: ``56.5 * Tm``.
+    dCp : array_like, optional
+        Heat capacity of the liquid less that of the solid [J/(mol K)], taken as constant.
+
+    Returns
+    -------
+    np.ndarray
+        NaN where ``Tm``, or below the melting point another value, is NaN.
+
+    Raises
+    ------
+    ValueError
+        If a temperature is not positive or ``dH_fus`` is negative.
+    """
+    T, Tm, dH_fus, dCp = (np.asarray(v, dtype=float) for v in (T, Tm, dH_fus, dCp))
+    if np.any(T <= 0) or np.any(Tm <= 0):
+        raise ValueError("solid_fugacity_ratio: temperatures must be positive [K]")
+    if np.any(dH_fus < 0):
+        raise ValueError("solid_fugacity_ratio: dH_fus must not be negative")
+    r = Tm / T
+    ln_f = -dH_fus / (R * Tm) * (r - 1.0) + dCp / R * (r - 1.0 - np.log(r))
+    return np.where(T >= Tm, 0.0, ln_f)
+
+
+def _ln_a(ln_gamma, x1, x2=None):
     """ln of both components' activities at ``x1``, a number or an array.  Give ``x2`` where
-    1 − x1 would lose it to rounding."""
+    1 − x1 would lose it to rounding.  ``ln_gamma`` takes compositions, shape (..., 2)."""
     x1 = np.asarray(x1, dtype=float)
     ln_x2 = np.log1p(-x1) if x2 is None else np.log(x2)
-    ln_g = _ln_gamma(s, T, np.stack([x1, 1.0 - x1 if x2 is None else x2], axis=-1))
+    ln_g = ln_gamma(np.stack([x1, 1.0 - x1 if x2 is None else x2], axis=-1))
     return np.log(x1) + ln_g[..., 0], ln_x2 + ln_g[..., 1]
 
 
-def _lle_bracketed(s, T, i0, i1):
+def _lle_bracketed(ln_gamma, i0, i1):
     """The two liquid phases by bracketing, for a narrow gap near the consolute point, where
     Newton's method falls into the trivial solution; None if there is no bracket.
 
@@ -66,7 +107,7 @@ def _lle_bracketed(s, T, i0, i1):
     ln a1 between its two extremes there is one composition on each branch, and by
     Gibbs-Duhem the difference of ln a2 between them is monotone in L."""
     last = len(_GRID) - 1
-    a1 = lambda x: float(_ln_a(s, T, x)[0])  # noqa: E731
+    a1 = lambda x: float(_ln_a(ln_gamma, x)[0])  # noqa: E731
     spinodal = [minimize_scalar(lambda x: sign * a1(x), method="bounded",
                                 bounds=(_GRID[max(i - 1, 0)], _GRID[min(i + 1, last)]),
                                 options={"xatol": 1e-12}).x
@@ -87,7 +128,7 @@ def _lle_bracketed(s, T, i0, i1):
 
     def gap(level):
         lean, rich = phases(level)
-        return float(_ln_a(s, T, lean)[1] - _ln_a(s, T, rich)[1])
+        return float(_ln_a(ln_gamma, lean)[1] - _ln_a(ln_gamma, rich)[1])
 
     if gap(low) * gap(high) >= 0:
         return None
@@ -95,27 +136,39 @@ def _lle_bracketed(s, T, i0, i1):
     return (float(lean), float(rich)) if rich - lean > 1e-6 else None
 
 
-def _lle(s, T, ln_a1, ln_a2, unstable):
-    """The two liquid phases, from the grid's unstable region; None if not found.
+def _solve_split(ln_gamma, xl, yr):
+    """The two liquid phases by Newton's method from the lean phase's x1 and the rich phase's
+    x2; None if it does not converge to two phases.
 
     The rich phase is carried by its x2, which can be far below the spacing of numbers
     near 1 (water saturated with a wax)."""
-    i0, i1 = unstable[0], unstable[-1]
-
     def residual(v):                              # v: each phase's ln(x1/x2)
-        a1l, a2l = _ln_a(s, T, expit(v[0]), expit(-v[0]))
-        a1r, a2r = _ln_a(s, T, expit(v[1]), expit(-v[1]))
+        a1l, a2l = _ln_a(ln_gamma, expit(v[0]), expit(-v[0]))
+        a1r, a2r = _ln_a(ln_gamma, expit(v[1]), expit(-v[1]))
         return [a1l - a1r, a2l - a2r]
+
+    sol = root(residual, [np.log(xl) - np.log1p(-xl), np.log1p(-yr) - np.log(yr)],
+               method="hybr", tol=1e-13)
+    if not sol.success or np.max(np.abs(sol.fun)) > 1e-8:
+        return None
+    lean, rich = expit(sol.x)
+    return (float(lean), float(rich)) if rich - lean > 1e-6 else None
+
+
+def _lle(ln_gamma, ln_a1, ln_a2, unstable):
+    """The two liquid phases around all of the grid's unstable compositions; None if not
+    found."""
+    i0, i1 = unstable[0], unstable[-1]
 
     # successive substitution from the dilute ends, the usual start for a strongly
     # immiscible pair; then the grid's spinodal points as a second start
     xl = np.clip(np.exp(ln_a1[-1] - (ln_a1[0] - np.log(_GRID[0]))), 1e-300, 0.5)
     yr = np.clip(np.exp(ln_a2[0] - (ln_a2[-1] - np.log1p(-_GRID[-1]))), 1e-300, 0.5)
     for _ in range(200):
-        a1r, a2r = _ln_a(s, T, 1.0 - yr, yr)
-        g1l = _ln_a(s, T, xl)[0] - np.log(xl)
+        a1r, a2r = _ln_a(ln_gamma, 1.0 - yr, yr)
+        g1l = _ln_a(ln_gamma, xl)[0] - np.log(xl)
         xl_new = float(np.clip(np.exp(a1r - g1l), 1e-300, 1 - 1e-15))
-        a2l = _ln_a(s, T, xl_new)[1]
+        a2l = _ln_a(ln_gamma, xl_new)[1]
         yr_new = float(np.clip(np.exp(a2l - (a2r - np.log(yr))), 1e-300, 1 - 1e-15))
         done = abs(np.log(xl_new / xl)) < 1e-12 and abs(np.log(yr_new / yr)) < 1e-12
         xl, yr = xl_new, yr_new
@@ -124,53 +177,87 @@ def _lle(s, T, ln_a1, ln_a2, unstable):
     starts = [(xl, yr), (_GRID[max(i0 - 1, 0)] / 2.0,
                          (1.0 - _GRID[min(i1 + 1, len(_GRID) - 1)]) / 2.0)]
     for xl, yr in starts:
-        if xl + yr >= 1:
-            continue
-        sol = root(residual, [np.log(xl) - np.log1p(-xl), np.log1p(-yr) - np.log(yr)],
-                   method="hybr", tol=1e-13)
-        if not sol.success or np.max(np.abs(sol.fun)) > 1e-8:
-            continue
-        x_lean, x_rich = expit(sol.x)
-        if x_lean < _GRID[i0] and x_rich > _GRID[i1] and x_rich - x_lean > 1e-6:
-            return float(x_lean), float(x_rich)
-    return _lle_bracketed(s, T, i0, i1)
+        split = _solve_split(ln_gamma, xl, yr) if xl + yr < 1 else None
+        if split and split[0] < _GRID[i0] and split[1] > _GRID[i1]:
+            return split
+    return _lle_bracketed(ln_gamma, i0, i1)
 
 
-def _sle(s, T, ln_f, x_max):
+def _is_global(ln_gamma, ln_a1, ln_a2, split):
+    """Whether no composition of the grid lies below the two phases' common tangent."""
+    l1, l2 = _ln_a(ln_gamma, split[0])
+    return np.min(_GRID * (ln_a1 - l1) + (1.0 - _GRID) * (ln_a2 - l2)) > -1e-7
+
+
+def _first_gap(ln_gamma, ln_a1, ln_a2, unstable):
+    """The gap nearest to the pure solvent where there are several (three liquids), from the
+    lower convex hull of the Gibbs energy of mixing; None if not found."""
+    g = _GRID * ln_a1 + (1.0 - _GRID) * ln_a2
+    hull = []
+    for k in range(len(_GRID)):
+        while len(hull) > 1:
+            i, j = hull[-2:]
+            if (g[j] - g[i]) * (_GRID[k] - _GRID[i]) < (g[k] - g[i]) * (_GRID[j] - _GRID[i]):
+                break
+            hull.pop()
+        hull.append(k)
+    for i, j in zip(hull, hull[1:]):
+        inside = unstable[(unstable >= i) & (unstable < j)]
+        if j - i > 1 and len(inside):
+            return (_solve_split(ln_gamma, _GRID[i], 1.0 - _GRID[j])
+                    or _lle_bracketed(ln_gamma, inside[0], inside[-1]))
+    return None
+
+
+def _sle(ln_gamma, ln_f, x_max):
     """The composition below ``x_max`` at which the solute's activity is exp(ln_f).
 
     Solved in v = ln x1, where ln a1 = v + ln gamma1 is nearly linear at the dilute end,
     so that it holds for any solubility, however small."""
     def f(v):
         x = np.exp(v)
-        return float(v + _ln_gamma(s, T, np.array([x, 1.0 - x]))[0] - ln_f)
+        return float(v + ln_gamma(np.array([x, 1.0 - x]))[0] - ln_f)
 
     hi = float(np.log(x_max))
     if f(hi) <= 0:                       # F = 1 to rounding, in a miscible solvent
         return x_max
     step = 1.0
-    lo = min(hi, ln_f - float(_ln_gamma(s, T, np.array([0.0, 1.0]))[0])) - step
+    lo = min(hi, ln_f - float(ln_gamma(np.array([0.0, 1.0]))[0])) - step
     while f(lo) > 0:                     # ends: ln gamma1 is bounded
         step *= 2.0
         lo -= step
     return float(np.exp(brentq(f, lo, hi, xtol=1e-14)))
 
 
-def binary_solubility(T: float, solute: Mapping[int, int], solvent: Mapping[int, int],
-                      variant="UNIFAC", ln_f: float = 0.0) -> BinarySolubility:
+def _of_model(model: Callable, T: float, components: list, bip):
+    """ln gamma of an activity model, which takes one composition at a time, for many."""
+    def ln_gamma(x):
+        gamma = [model(T, row, components, bip)[1] for row in x.reshape(-1, 2)]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return np.log(np.reshape(gamma, x.shape))
+    return ln_gamma
+
+
+def binary_solubility(T: float, solute, solvent, variant="UNIFAC", ln_f: float = 0.0,
+                      bip=None) -> BinarySolubility:
     """The solute's solubility in the solvent (mole fraction in the solvent-rich phase).
 
     Parameters
     ----------
     T : float
         Temperature [K].
-    solute, solvent : mapping
-        Subgroups ``{number: count}`` in the table's numbering.
-    variant : str or UnifacParameters
-        The UNIFAC table.
+    solute, solvent : mapping or Component
+        Subgroups ``{number: count}`` in the UNIFAC table's numbering; for an activity model,
+        the components it takes.
+    variant : str, UnifacParameters or callable
+        The UNIFAC table, or an activity model ``(T, x, components, bip) -> (g_ert, gamma)``
+        such as :func:`~pvttool.nrtl`, :func:`~pvttool.uniquac` or a function of your own.
     ln_f : float
         ln of the solute's solid/liquid fugacity ratio at T: 0 for a liquid, < 0 for a
-        solid.
+        solid (:func:`solid_fugacity_ratio`).
+    bip : BIP, optional
+        An activity model's parameters, with the solute as component 1 (index 0) and the
+        solvent as component 2.  Not used with a UNIFAC table.
 
     Raises
     ------
@@ -183,19 +270,28 @@ def binary_solubility(T: float, solute: Mapping[int, int], solvent: Mapping[int,
     if not (np.isfinite(ln_f) and ln_f <= 0):
         raise ValueError(f"binary_solubility: ln_f = {ln_f} must be finite and <= 0 "
                          "(0 for a liquid solute)")
-    s = _setup([solute, solvent], variant)
     T = float(T)
-    ln_a1, ln_a2 = _ln_a(s, T, _GRID)
+    if callable(variant):
+        ln_gamma = _of_model(variant, T, [solute, solvent], bip)
+    else:
+        s = _setup([solute, solvent], variant)
+        ln_gamma = lambda x: _ln_gamma(s, T, x)  # noqa: E731
+    ln_a1, ln_a2 = _ln_a(ln_gamma, _GRID)
     if not (np.all(np.isfinite(ln_a1)) and np.all(np.isfinite(ln_a2))):
         return BinarySolubility(np.nan, np.nan, "fail")
     unstable = np.flatnonzero(np.diff(ln_a1) < 0)
-    lle = _lle(s, T, ln_a1, ln_a2, unstable) if len(unstable) else None
-    if len(unstable) and lle is None:
-        return BinarySolubility(np.nan, np.nan, "fail")
+    lle = None
+    if len(unstable):
+        for method in (_lle, _first_gap):
+            lle = method(ln_gamma, ln_a1, ln_a2, unstable)
+            if lle and _is_global(ln_gamma, ln_a1, ln_a2, lle):
+                break
+        else:
+            return BinarySolubility(np.nan, np.nan, "fail")
     if ln_f < 0:
-        if lle and _ln_a(s, T, lle[0])[0] < ln_f:  # the solute oils out before it crystallises
+        if lle and _ln_a(ln_gamma, lle[0])[0] < ln_f:  # the solute oils out before it crystallises
             return BinarySolubility(lle[0], lle[1], "lle")
-        x1 = _sle(s, T, ln_f, lle[0] if lle else 1.0 - 1e-15)
+        x1 = _sle(ln_gamma, ln_f, lle[0] if lle else 1.0 - 1e-15)
         return BinarySolubility(x1, np.nan, "sle")
     if lle is None:
         return BinarySolubility(np.nan, np.nan, "miscible")
