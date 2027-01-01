@@ -1,11 +1,14 @@
-"""Groups from a SMILES string."""
+"""Groups and properties from a SMILES string."""
 
+import numpy as np
 import pytest
 
-from pvttool import gamma_infinite
+from pvttool import (Component, ThermoModel, add_components, add_mixture, bubble_pressure, gamma_infinite, gamma_phi,
+                     unifac)
+from pvttool.classes.component import _identifiers
 
 pytest.importorskip("ugropy")
-from pvttool.groups import unifac_groups  # noqa: E402
+from pvttool.groups import NoGroups, estimate_component, unifac_groups  # noqa: E402
 
 
 @pytest.mark.parametrize("smiles, groups", [     # the published assignments (DDBST)
@@ -24,3 +27,58 @@ def test_of_equally_small_decompositions_the_published_one_is_taken(smiles, grou
 def test_butanone_in_water():
     """Measured: about 25 to 30.  With CH2CO, which came first before, it is 55."""
     assert gamma_infinite(298.15, unifac_groups("CCC(=O)C"), [{16: 1}]) == pytest.approx(32.0, rel=0.01)
+
+
+def test_unifac_groups_gives_the_groups_of_the_database():
+    """The database has DDBST's published assignments.  Three Dortmund ones of ring ethers differ in all of it:
+    ethylene oxide, paraldehyde and 1,4-dioxane."""
+    records = [(c, r) for c, r in _identifiers().items() if c not in ("75-21-8", "123-63-7", "123-91-1")][::12]
+    compared = 0
+    for cas, r in records:
+        for variant in ("UNIFAC", "Dortmund"):
+            stored = Component.from_database(cas).unifac_groups.get(variant)
+            if stored:
+                compared += 1
+                assert unifac_groups(r["smiles"], variant) == stored, (r["smiles"], variant)
+    assert compared > 50
+
+
+@pytest.mark.parametrize("name, Tb", [("n-Heptane", 371.6), ("Toluene", 383.8), ("2-Butanone", 352.7),
+                                      ("Ethyl acetate", 350.2)])
+def test_estimates_against_the_database(name, Tb):
+    c = Component.from_database(name)
+    e = estimate_component(c.smiles, Tb=Tb)
+    assert e.formula == c.formula or len(e.formula) == len(c.formula)
+    for key, rel in (("MW", 1e-3), ("Tc", 0.02), ("Pc", 0.05), ("Vc", 0.05), ("Zc", 0.06)):
+        assert getattr(e, key) == pytest.approx(getattr(c, key), rel=rel), key
+    assert e.acentric_factor == pytest.approx(c.acentric_factor, abs=0.03)
+    assert e.vapor_pressure(Tb) == pytest.approx(101325.0, rel=1e-9)
+    assert e.vapor_pressure(298.15) == pytest.approx(c.vapor_pressure(298.15), rel=0.1)
+    assert e.dh_vap(Tb) == pytest.approx(c.dh_vap(Tb), rel=0.06)
+    assert e.cp_ig(400.0) == pytest.approx(c.cp_ig(400.0), rel=0.03)
+    assert e.dhf_ig == pytest.approx(c.dhf_ig, abs=1e4)
+    assert e.unifac_groups["UNIFAC"] == c.unifac_groups["UNIFAC"]
+    assert np.isnan(e.cp_liq(300.0))
+
+
+def test_the_boiling_point_is_estimated_if_not_given():
+    e = estimate_component("CCCCCCC", "heptane")
+    assert e.name == "heptane"
+    assert e.vapor_pressure(371.6) == pytest.approx(101325.0, rel=0.5)
+
+
+def test_an_estimated_component_in_a_mixture():
+    water = add_components(["Water"])[0]
+    ether = estimate_component("CCCOCCO", Tb=424.5)         # 2-propoxyethanol, not in the database
+    mix = add_mixture([ether, water], 350.0, 1e5, [0.2, 0.8])
+    P, y, ok = bubble_pressure(mix, ThermoModel(eos=gamma_phi, activity_model=unifac))
+    assert ok and water.vapor_pressure(350.0) * 0.8 < P < 1e5 and y[0] < 0.2
+
+
+def test_molecules_the_method_does_not_cover():
+    with pytest.raises(NoGroups, match="do not cover"):
+        estimate_component("C")
+    with pytest.raises(NoGroups, match="cannot fragment"):
+        estimate_component("not a smiles")
+    with pytest.raises(NoGroups, match="plausible"):
+        estimate_component("C" * 90)
