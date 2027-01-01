@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.3.0 (not released)
+
+New functions for solubility and partitioning. No result of 0.2.0 changes.
+
+### Added
+
+* `unifac_excess_enthalpy`, `excess_enthalpy_infinite` and `excess_enthalpy_infinite_many`: enthalpies of mixing and
+  of solution from the exact temperature derivative of UNIFAC's ln γ. They replace finite differences of
+  `gamma_infinite`.
+* `binary_solubility` takes any activity model in place of a UNIFAC table, with components and a `BIP` in place of
+  subgroups. A model that predicts three liquids gives the gap nearest to the pure solvent.
+* `solid_fugacity_ratio(T, Tm, dH_fus, dCp=0)`: the `ln_f` of a solid for `binary_solubility`. It returns the
+  logarithm.
+* `partition_coefficient` and `air_water_partition`, from activity coefficients and molar volumes.
+* `saturated_liquid_volume`: Yamada and Gunn's equation, from the critical volume or from one known volume.
+
+### Known problems
+
+* The enthalpies of solution in water are only as good as the table. For ethanol at 298 K, Dortmund gives −3.7 kJ/mol and
+  the tables without temperature-dependent interactions a positive value; measured is about −10 kJ/mol.
+* The critical volume of hydrazine in the database (158 cm³/mol, Zc = 0.43) is doubtful.
+
 ## 0.2.0 (2027-01-01)
 
 Corrections to the models, the phase-equilibrium routines and the component database. **Many results
