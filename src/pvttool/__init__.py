@@ -56,6 +56,7 @@ from pvttool.flash.saturation import (
     dew_pressure,
     dew_temperature,
 )
+from pvttool.flash.envelope import PhaseEnvelope, phase_envelope
 from pvttool.flash.stability import stability_test, stability_lle_test
 
 from pvttool.tools import add_components, add_mixture, add_thermo, zero_bip
@@ -77,6 +78,7 @@ __all__ = [
     "vle_flash", "vle_flash_negative", "lle_flash",
     "bubble_pressure", "bubble_temperature",
     "dew_pressure", "dew_temperature",
+    "phase_envelope", "PhaseEnvelope",
     "stability_test", "stability_lle_test",
     # Tools
     "add_components", "add_mixture", "add_thermo", "zero_bip",

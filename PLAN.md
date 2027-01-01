@@ -51,9 +51,12 @@ pvttool/                         ← repo root (alongside existing MATLAB files)
 │       │   ├── lle.py           ← lle_flash()
 │       │   ├── saturation.py    ← bubble_pressure/temperature, dew_pressure/temperature
 │       │   ├── stability.py     ← stability_test(), stability_lle_test()
-│       │   ├── _kvalue.py       ← kvalue(), kvalue_lle(), kval_estimate()
-│       │   ├── _rachford_rice.py← rachford_rice_nr(), mass_bal_func(), xy_calc()
-│       │   └── _fugacity.py     ← fugacity()
+│       │   ├── envelope.py      ← phase_envelope(), PhaseEnvelope
+│       │   ├── _fluid.py        ← Fluid: ln phi and its derivatives, for the routines above
+│       │   ├── _split.py        ← split(): the two-phase split of the VLE and LLE flashes
+│       │   ├── _curve.py        ← the saturation equations and their continuation
+│       │   ├── _kvalue.py       ← kval_estimate()
+│       │   └── _rachford_rice.py← rachford_rice_nr(), xy_calc()
 │       ├── activity/
 │       │   ├── __init__.py
 │       │   ├── nrtl.py          ← nrtl()
@@ -455,7 +458,7 @@ Tolerances: `atol=1e-5` for mole fractions; `atol=1.0` for pressures/enthalpies.
 5. `eos/pr.py`, `eos/srk.py`, `eos/pr78.py`
 6. `mixing_rules.py`
 7. `activity/nrtl.py`, `activity/wilson.py`, `activity/uniquac.py`
-8. `flash/_kvalue.py`, `flash/_rachford_rice.py`, `flash/_fugacity.py`
+8. `flash/_kvalue.py`, `flash/_rachford_rice.py`, `flash/_fluid.py`
 9. `flash/vle.py`, `flash/lle.py`
 10. `flash/saturation.py`, `flash/stability.py`
 11. `tools.py`, `auxiliary.py`

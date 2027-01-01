@@ -98,16 +98,15 @@ P_dew, x_dew, ok_dew = dew_pressure(mix_scan, thermo, opts)
 print(f"\n--- Saturation pressures at T = {T_scan} K ---")
 if ok_bub:
     print(f"  Bubble-point pressure : {P_bub/1e6:.4f} MPa")
-    # For methane-rich mixtures the bubble point is near the critical region;
-    # the incipient vapor composition converges toward the feed composition.
     print(f"  Incipient vapor       : " + "  ".join(f"{yi:.4f}" for yi in y_bub))
 else:
-    print("  Bubble-point: did not converge")
+    # The critical temperature of this mixture is 309.3 K (see phase_envelope)
+    print("  Bubble-point: none (the temperature is above the critical one)")
 if ok_dew:
     print(f"  Dew-point pressure    : {P_dew/1e6:.4f} MPa")
     print(f"  Incipient liquid      : " + "  ".join(f"{xi:.4f}" for xi in x_dew))
 else:
-    print("  Dew-point: did not converge")
+    print("  Dew-point: none")
 
 # ---------------------------------------------------------------------------
 # 4. Wilson vs EOS K-values at separator conditions

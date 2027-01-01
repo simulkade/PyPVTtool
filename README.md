@@ -80,8 +80,8 @@ All classes are importable directly from `pvttool`.
 
 | Attribute | Default | Description |
 |---|---|---|
-| `accuracy` | `1e-7` | Convergence tolerance for VLE/LLE flash |
-| `iteration` | `100` | Maximum successive-substitution iterations |
+| `accuracy` | `1e-7` | Convergence tolerance for the flashes, bubble and dew points: largest difference in ln f between the phases |
+| `iteration` | `100` | Maximum flash iterations |
 | `trivial_solution_max_error` | `1e-5` | Stability-test trivial-solution threshold |
 | `convergence_max_error` | `1e-10` | Stability-test convergence threshold |
 | `max_iteration` | `50` | Maximum stability-test iterations |
@@ -114,13 +114,16 @@ All BIP attributes: `eos_cons`, `eos_tdep`, `nrtl_cons`, `nrtl_tdep`, `nrtl_tdep
 
 | Function | Description |
 |---|---|
-| `vle_flash(mix, thermo, opts)` | VLE flash, vapor fraction ∈ [0, 1]; GDEM acceleration |
-| `vle_flash_negative(mix, thermo, opts)` | VLE flash, extended vapor fraction (negative saturation) |
-| `lle_flash(mix, thermo, opts)` | LLE flash (two liquid phases) |
+| `vle_flash(mix, thermo, opts)` | VLE flash, vapor fraction ∈ [0, 1]; a single phase gives 0 (liquid) or 1 (vapor). Warns if it does not converge |
+| `vle_flash_negative(mix, thermo, opts)` | VLE flash, vapor fraction also outside [0, 1]; NaN and a warning if there are no two phases |
+| `lle_flash(mix, thermo, opts)` | LLE flash (two liquid phases), started from the phases the stability test finds |
 | `bubble_pressure(mix, thermo, opts)` | Bubble-point pressure at fixed T; returns `(P_bub, y, flag)` |
 | `bubble_temperature(mix, thermo, opts)` | Bubble-point temperature at fixed P; returns `(T_bub, y, flag)` |
 | `dew_pressure(mix, thermo, opts)` | Dew-point pressure at fixed T; returns `(P_dew, x, flag)` |
 | `dew_temperature(mix, thermo, opts)` | Dew-point temperature at fixed P; returns `(T_dew, x, flag)` |
+| `phase_envelope(mix, thermo)` | The whole saturation curve, with the critical point, cricondenbar and cricondentherm; returns a `PhaseEnvelope` |
+
+Where there is no bubble or dew point (above the critical temperature or the cricondentherm, for example), `flag` is `False` and the values are NaN.
 
 ### Stability tests
 
@@ -129,7 +132,7 @@ All BIP attributes: `eos_cons`, `eos_tdep`, `nrtl_cons`, `nrtl_tdep`, `nrtl_tdep
 | `stability_test(mix, thermo)` | Michelsen VLE stability test; returns `(flag, SL, SV, result)` |
 | `stability_lle_test(mix, thermo)` | Michelsen LLE stability test; returns `(flag, SL, SV, result)` |
 
-Per-test `flag` values: `1` = stable (trivial), `2` = unstable (non-trivial), `3` = inconclusive.
+Per-test `flag` values: `1` = stable, `2` = unstable (a trial phase with S > 1), `3` = inconclusive.
 `result["overall"]`: `'stable'` | `'unstable'` | `'inconclusive'`, with a human-readable `result["message"]`.
 
 ### EOS functions
@@ -221,7 +224,7 @@ Runnable scripts live in the `examples/` folder:
 | File | System | Calculation |
 |---|---|---|
 | `01_vle_flash_methanol_water.py` | Methanol + Water at 322.91 K | VLE flash vs. experimental data |
-| `02_phase_envelope.py` | Methane + Propane binary | Bubble and dew curves (not yet a full envelope: see its docstring) |
+| `02_phase_envelope.py` | Methane + Propane binary | Phase envelope through the critical point; bubble and dew pressures |
 | `03_stability_and_flash.py` | Multicomponent | Stability test followed by conditional VLE flash |
 | `04_residual_properties.py` | — | Residual enthalpy/entropy/heat capacity |
 | `05_multicomponent_natural_gas.py` | Natural gas | Multi-component VLE |
@@ -296,7 +299,7 @@ Run the test suite from the project root:
 uv run pytest            # or: pytest
 ```
 
-The suite (50 tests) covers class construction, EOS Z-factors and residual properties, VLE flash vs. experimental data, LLE flash, stability-test stable/unstable cases, and bubble/dew-point calculations.
+The suite covers the classes, the equations of state and activity models, residual properties, VLE and LLE flashes, stability tests, bubble and dew points, and phase envelopes.
 
 ---
 
