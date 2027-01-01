@@ -115,12 +115,26 @@ class UnifacParameters:
     doc: str
 
     def subgroup_by_name(self, name: str) -> Subgroup:
-        """The subgroup called ``name`` (case and spaces ignored)."""
+        """The subgroup called ``name`` (case and spaces ignored).
+
+        Raises
+        ------
+        UnknownSubgroup
+            If no subgroup has the name.
+        UnifacError
+            If several have it: ``CHO`` is both the aldehyde and the secondary ether in
+            every table.  Take those by number, from ``subgroups``.
+        """
         key = name.replace(" ", "").upper()
-        for g in self.subgroups.values():
-            if g.name.replace(" ", "").upper() == key:
-                return g
-        raise UnknownSubgroup(f"{self.variant}: no subgroup {name!r}")
+        found = [g for g in self.subgroups.values() if g.name.replace(" ", "").upper() == key]
+        if not found:
+            raise UnknownSubgroup(f"{self.variant}: no subgroup {name!r}")
+        if len(found) > 1:
+            raise UnifacError(f"{self.variant}: {name!r} is the name of several subgroups: "
+                              + ", ".join(f"{g.number} (main group "
+                                          f"{self.main_groups.get(g.main, g.main)})"
+                                          for g in found))
+        return found[0]
 
 
 def unifac_parameters(variant: "str | UnifacParameters" = "UNIFAC") -> UnifacParameters:

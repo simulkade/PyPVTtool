@@ -174,3 +174,48 @@ def test_activity_model_takes_an_extended_table():
     other = [Component.from_critical("a", 514.0, 6.137e6, 0.646, unifac_groups={"UNIFAC": groups[1]})]
     with pytest.raises(ValueError, match="mine"):
         model(313.15, np.array([1.0]), other)
+
+
+@pytest.mark.parametrize("variant", list(UNIFAC_VARIANTS))
+def test_an_ambiguous_subgroup_name_is_an_error(variant):
+    """CHO is the aldehyde and the secondary ether in every table."""
+    from pvttool.activity.unifac import UnifacError
+
+    p = unifac_parameters(variant)
+    with pytest.raises(UnifacError, match="CHO"):
+        p.subgroup_by_name("cho")
+    assert p.subgroup_by_name("ch3").number == 1
+    with pytest.raises(UnknownSubgroup):
+        p.subgroup_by_name("nothing")
+
+
+@pytest.mark.parametrize("smiles, expected", [
+    ("CCC=O", {1: 1, 2: 1, 21: 1}),             # propanal: the aldehyde CHO
+    ("CC(C)OC(C)C", {1: 4, 3: 1, 29: 1}),       # diisopropyl ether: the ether CHO
+    ("C1CCOC1", {2: 3, 30: 1}),                 # THF: FCH2O in the LLE table
+    ("C=C(C)C", {1: 2, 8: 1}),                  # CH2=C and CH=C are swapped
+    ("CC=C(C)C", {1: 3, 7: 1}),
+])
+def test_lle_groups_from_smiles(smiles, expected):
+    pytest.importorskip("ugropy")
+    from pvttool.groups import unifac_groups
+
+    assert unifac_groups(smiles, "UNIFAC-LLE") == expected
+
+
+def test_lle_numbers_keep_each_subgroups_size():
+    """Every LLE subgroup the original table has is mapped once, with the same R and Q."""
+    from pvttool.groups import NoGroups, _lle_numbers, unifac_groups
+
+    original, lle = unifac_parameters("UNIFAC"), unifac_parameters("UNIFAC-LLE")
+    numbers = _lle_numbers()
+    assert len(set(numbers.values())) == len(numbers) == 51
+    for n, m in numbers.items():
+        a, b = original.subgroups[n], lle.subgroups[m]
+        assert (a.R, a.Q) == pytest.approx((b.R, b.Q), abs=1e-3)
+    # those left are not in the original table at all
+    assert {lle.subgroups[m].name for m in set(lle.subgroups) - set(numbers.values())} == {
+        "P1", "P2", "(HOCH2CH2)2O", "CCl2=CHCl", "HCONHCH3", "(CH2)4SO2"}
+    pytest.importorskip("ugropy")
+    with pytest.raises(NoGroups, match="CH3NH2"):
+        unifac_groups("CN", "UNIFAC-LLE")
