@@ -67,7 +67,7 @@ def polish(Z, c2, c1, c0):
         f = ((Z + c2) * Z + c1) * Z + c0
         df = (3.0 * Z + 2.0 * c2) * Z + c1
         with np.errstate(divide="ignore", invalid="ignore"):
-            Z = Z - np.where(df != 0, f / df, 0.0)
+            Z = Z - np.where(df != 0, np.divide(f, df), 0.0)
     return Z
 
 

@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from pvttool.eos._cubic import polish
 from pvttool import (
     add_components,
     add_mixture,
@@ -103,3 +104,8 @@ def test_binary_mixture_preos():
     assert len(fug) == 2
     assert all(fug > 0)
     assert all(np.isfinite(fug))
+
+
+def test_polish_keeps_a_root_where_the_slope_is_zero():
+    """(Z - 1)^3: used to divide by zero."""
+    assert polish(1.0, -3.0, 3.0, -1.0) == 1.0
