@@ -20,6 +20,9 @@ from pvttool.classes.thermo_model import ThermoModel
 from pvttool.eos._roots import select_z_roots
 from pvttool.mixing_rules import mix_parameters
 
+#: The keys of the residual properties. ``dP_dT`` is at constant volume, ``dP_dv`` at constant temperature.
+PROPERTIES = ("HR", "SR", "GR", "VR", "Cp_R", "Cv_R", "dP_dT", "dP_dv")
+
 #: Temperature step [K] of the central differences of a(T).
 _DT = 0.1
 
@@ -92,12 +95,14 @@ def evaluate(
     thermo: ThermoModel,
     cubic: Cubic,
     alpha: Callable[[float], np.ndarray],
+    kij: Callable[[float], np.ndarray] | None = None,
 ) -> tuple[float, float, np.ndarray, float, dict]:
     """Roots, fugacity coefficients and residual properties at the mixture's state.
 
     ``alpha(T)`` gives each component's ``a(T) / a(Tc)``.  The temperature derivatives of the
     mixture's ``a`` are central differences of the whole mixing rule, so they include ``kij(T)`` and
-    any activity model.  The return value is that of :func:`pvttool.preos`.
+    any activity model.  ``kij(T)``, if given, takes the place of the ``kij`` of the mixture's ``bip``.
+    The return value is that of :func:`pvttool.preos`.
     """
     T, p = mixture.temperature, mixture.pressure
     Tc, Pc, _ = critical_constants(mixture)
@@ -109,7 +114,8 @@ def evaluate(
     def mix(temperature):
         m = copy.copy(mixture)
         m.temperature = temperature
-        return mix_parameters(m, thermo, ac * alpha(temperature), bi, cubic.s1, Q)
+        return mix_parameters(m, thermo, ac * alpha(temperature), bi, cubic.s1, Q,
+                              None if kij is None else kij(temperature))
 
     a, b, alpha_bar = mix(T)
     A, B = a * p / (R * T) ** 2, b * p / (R * T)
@@ -126,7 +132,7 @@ def evaluate(
         fugacity = np.exp(bi / b * (Z - 1.0) - np.log(Z - B) - alpha_bar * I)
 
     if thermo.residual_switch != 1:
-        props = dict.fromkeys(("HR", "SR", "GR", "VR", "Cp_R", "Cv_R"), float("nan"))
+        props = dict.fromkeys(PROPERTIES, float("nan"))
         return z_liq, z_vap, fugacity, props["HR"], props
 
     a1, a2 = mix(T + _DT)[0], mix(T - _DT)[0]
@@ -139,5 +145,5 @@ def evaluate(
     dPdT = R / (v - b) - da / den
     dPdv = -R * T / (v - b) ** 2 + a * (2.0 * v + u * b) / den**2
     props = {"HR": HR, "SR": SR, "GR": HR - T * SR, "VR": R * T * (Z - 1.0) / p,
-             "Cp_R": Cv_R - T * dPdT**2 / dPdv - R, "Cv_R": Cv_R}
+             "Cp_R": Cv_R - T * dPdT**2 / dPdv - R, "Cv_R": Cv_R, "dP_dT": dPdT, "dP_dv": dPdv}
     return z_liq, z_vap, fugacity, HR, props

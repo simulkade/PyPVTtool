@@ -19,6 +19,8 @@ from pvttool.classes.flash_options import FlashOptions
 from pvttool.eos.pr import preos
 from pvttool.eos.srk import srkeos
 from pvttool.eos.pr78 import pr78eos
+from pvttool.eos.ppr78 import ppr78_kij, ppr78eos
+from pvttool.eos.gamma_phi import gamma_phi
 from pvttool.eos.psrk import (
     psrkeos,
     eos_vapor_pressure,
@@ -61,6 +63,7 @@ from pvttool.eos.pure import (
     boiling_temperature,
 )
 from pvttool.volume import saturated_liquid_volume
+from pvttool.properties import PhaseProperties, phase_properties, volume_shift
 
 from pvttool.flash.vle import vle_flash, vle_flash_negative
 from pvttool.flash.lle import lle_flash
@@ -80,7 +83,7 @@ __all__ = [
     # Classes
     "Component", "BIP", "Mixture", "ThermoModel", "FlashOptions",
     # EOS
-    "preos", "srkeos", "pr78eos", "psrkeos",
+    "preos", "srkeos", "pr78eos", "psrkeos", "ppr78eos", "ppr78_kij", "gamma_phi",
     "eos_vapor_pressure", "fugacity_coefficient_infinite_dilution", "mathias_copeman",
     # Activity models
     "nrtl", "wilson", "uniquac",
@@ -94,6 +97,8 @@ __all__ = [
     # Pure-component cubic saturation (vectorised)
     "saturation_pressure", "vaporization_enthalpy", "boiling_temperature",
     "saturated_liquid_volume",
+    # Total properties
+    "phase_properties", "PhaseProperties", "volume_shift",
     # Flash
     "vle_flash", "vle_flash_negative", "lle_flash",
     "bubble_pressure", "bubble_temperature",

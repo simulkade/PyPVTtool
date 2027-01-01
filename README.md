@@ -1,6 +1,6 @@
 # PyPVTtool
 
-A Python toolbox for PVT (Pressure–Volume–Temperature) calculations using cubic equations of state. It supports vapor–liquid equilibrium (VLE), liquid–liquid equilibrium (LLE), phase-stability testing, saturation-point calculations, and residual thermodynamic properties for multicomponent mixtures.
+A Python toolbox for PVT (Pressure–Volume–Temperature) calculations using cubic equations of state. It supports vapor–liquid equilibrium (VLE), liquid–liquid equilibrium (LLE), phase-stability testing, saturation-point calculations, and thermodynamic properties for multicomponent mixtures. Predictive models (UNIFAC, PSRK, E-PPR78) work from the components' names alone.
 
 PyPVTtool is a Python port of the MATLAB/Octave `PVTtool` toolbox, exposing the same functionality through an idiomatic, snake_case NumPy/SciPy API.
 
@@ -23,7 +23,7 @@ Requirements: Python ≥ 3.12, NumPy ≥ 1.26, SciPy ≥ 1.12. Optional extras:
 
 | Extra | Adds | For |
 |---|---|---|
-| `groups` | ugropy | UNIFAC groups from a SMILES string (`pvttool.groups`) |
+| `groups` | ugropy | UNIFAC groups and estimated properties from a SMILES string (`pvttool.groups`) |
 | `examples` | matplotlib | the plot of `examples/02_phase_envelope.py` |
 | `dev` | pytest | the tests, which need `groups` as well |
 | `data` | chemicals, thermo | the scripts that write the data files |
@@ -59,6 +59,25 @@ y, x, V = vle_flash(mix, thermo, FlashOptions())
 print(f"Vapor fraction: {V:.4f}")
 ```
 
+### Which model?
+
+| Mixture | Model | You supply |
+|---|---|---|
+| Hydrocarbons, natural gas, CO2, N2, H2S, H2, water | `ThermoModel(eos=ppr78eos)` | nothing |
+| Gases with polar liquids, any pressure | `ThermoModel(eos=psrkeos)` | nothing |
+| Liquids up to a few bar, and two liquids | `ThermoModel(eos=gamma_phi, activity_model=unifac_dortmund)` | nothing |
+| The same, with fitted parameters | `ThermoModel(eos=gamma_phi, activity_model=nrtl)` | `BIP.from_database(comps, "NRTL")`, or your own |
+| Anything, with your own kij | `preos`, `pr78eos`, `srkeos` | `BIP` |
+
+```python
+from pvttool import (ThermoModel, add_components, add_mixture, bubble_temperature, gamma_phi,
+                     unifac_dortmund)
+
+mix = add_mixture(add_components(["Ethanol", "Water"]), T=350.0, p=101325.0, mole_fraction=[0.9, 0.1])
+T, y, found = bubble_temperature(mix, ThermoModel(eos=gamma_phi, activity_model=unifac_dortmund))
+# 351.3 K, and y = x: the azeotrope
+```
+
 ---
 
 ## Class Reference
@@ -81,7 +100,7 @@ equimolar. Values assigned to `mix.mole_fraction` later are not checked.
 
 | Attribute | Default | Options |
 |---|---|---|
-| `eos` | `preos` | `preos`, `srkeos`, `pr78eos`, `psrkeos` |
+| `eos` | `preos` | `preos`, `srkeos`, `pr78eos`, `psrkeos`, `ppr78eos`, `gamma_phi` |
 | `activity_model` | `nrtl` | `nrtl`, `wilson`, `uniquac`, `unifac`, `unifac_dortmund`, `unifac_psrk`, `unifac_model(variant)` |
 | `mixing_rule` | `1` | 1 = van der Waals, 2 = Huron–Vidal, 3 = MHV1, 4 = MHV2 |
 | `phase` | `1` | 1 = liquid Z-root, 2 = vapor Z-root |
@@ -121,6 +140,18 @@ bip.nrtl_alfa = np.array([[0.0, 0.3], [0.3, 0.0]])          # non-randomness
 comps = add_components(["Methanol", "Water"])
 mix = add_mixture(comps, T=322.91, p=26131.0, mole_fraction=[0.35, 0.65], bip=bip)
 ```
+
+Fitted parameters for many pairs come with the package, from ChemSep: kij of Peng and Robinson's equation for 178
+pairs, NRTL for 321 and UNIQUAC for 255. A missing pair is an error, unless `missing="zero"`.
+
+```python
+from pvttool import BIP, add_components
+
+comps = add_components(["Ethanol", "Water", "Acetone"])
+bip = BIP.from_database(comps, "NRTL")      # or "UNIQUAC", or "PR"
+```
+
+They are fits of vapour-liquid data, at 1 atm for NRTL and UNIQUAC; do not expect good liquid-liquid equilibria from them.
 
 Wilson's parameters are the dimensionless Λ_ij = `wilson_cons + wilson_tdep*T`, not energies. Λ_ii is
 taken as 1; an ideal mixture has Λ_ij = 1, so the zeros of a new `BIP` do not describe a real one.
@@ -167,6 +198,12 @@ is a dict of residual properties.
 | `srkeos` | Soave–Redlich–Kwong (1972) |
 | `pr78eos` | Peng–Robinson with 1978 alpha correction (better for ω > 0.491) |
 | `psrkeos` | PSRK: SRK + Mathias–Copeman alpha + MHV1 (q1 = −0.64663) + UNIFAC (PSRK table) |
+| `ppr78eos` | E-PPR78: `pr78eos` with kij(T) predicted from groups; `ppr78_kij(comps, T)` gives the kij |
+| `gamma_phi` | Not an equation of state, but used as one: `thermo.activity_model` for the liquid, an ideal gas for the vapor |
+
+`gamma_phi` is for low pressure, and for components below their critical temperatures (else a `ValueError`). Its ideal
+gas is wrong for carboxylic acids. `ppr78eos` raises a `ValueError` for a component without groups, or a pair of groups without
+published parameters.
 
 `psrkeos` takes the Mathias–Copeman constants from `Component.mathias_copeman`, which is filled in
 for database components (`mathias_copeman(cas)` looks up ChemSep's PSRK table, 350 components);
@@ -206,6 +243,30 @@ saturated_liquid_volume(c.Tc, c.acentric_factor, 320.0, c.Vc)               # fr
 saturated_liquid_volume(c.Tc, c.acentric_factor, 320.0, 89.4e-6, 298.15)    # from the volume at 298.15 K
 ```
 
+### Properties of a phase
+
+`phase_properties(mix, thermo, phase=None, volume_shift=None, formation=False)` gives a `PhaseProperties` with `Z`,
+`molar_volume`, `molar_mass`, `density`, `H`, `S`, `G`, `U`, `Cp`, `Cv`, `speed_of_sound`, `joule_thomson`,
+`thermal_expansion` and `compressibility`, all in SI units and per mole. `phase` is 1 for the liquid and 2 for the vapor. H and S
+are zero for each component as an ideal gas at 298.15 K and 1 bar, or with `formation=True` its enthalpy of formation and
+standard entropy.
+
+```python
+from pvttool import ThermoModel, add_components, add_mixture, phase_properties, ppr78eos, vle_flash, volume_shift
+
+thermo = ThermoModel(eos=ppr78eos)
+comps = add_components(["Methane", "Propane", "Carbon dioxide"])
+y, x, V = vle_flash(add_mixture(comps, 250.0, 3e6, [0.6, 0.3, 0.1]), thermo)
+shift = volume_shift(comps, thermo)
+liquid = phase_properties(add_mixture(comps, 250.0, 3e6, x), thermo, 1, volume_shift=shift)
+vapor = phase_properties(add_mixture(comps, 250.0, 3e6, y), thermo, 2, volume_shift=shift)
+liquid.density, vapor.density, vapor.H - liquid.H       # kg/m³, kg/m³, J/mol
+```
+
+`volume_shift` corrects the liquid's density (Péneloux) without changing the phase equilibrium. At 298 K the median error of
+287 liquids falls from 4.5 to 2.5 % for `preos` and from 15 to 3.2 % for `srkeos`. Heat capacities of gases are within a few
+percent, but the speed of sound in liquids is 10 to 20 % low for hydrocarbons and useless for water.
+
 **Residual properties** (keys of the `props` dict):
 
 | Key | Units | Description |
@@ -216,6 +277,7 @@ saturated_liquid_volume(c.Tc, c.acentric_factor, 320.0, 89.4e-6, 298.15)    # fr
 | `props["VR"]` | m³/mol | Residual molar volume = RT(Z−1)/P |
 | `props["Cp_R"]` | J/(mol·K) | Residual isobaric heat capacity |
 | `props["Cv_R"]` | J/(mol·K) | Residual isochoric heat capacity |
+| `props["dP_dT"]`, `props["dP_dv"]` | Pa/K, Pa·mol/m³ | Derivatives of the pressure, at constant volume and at constant temperature |
 
 ### Activity models
 
@@ -243,7 +305,8 @@ Wherever a function takes a `variant`, it also takes a `UnifacParameters`, such 
 groups or interactions. A mixture that a table cannot describe raises `UnknownSubgroup` or
 `MissingInteraction`, both of them `UnifacError` (a `ValueError`).
 
-`pvttool.groups.unifac_groups(smiles, variant)` finds a molecule's subgroups with
+Components of the database have their groups (`Component.unifac_groups`) where the tables cover them.
+`pvttool.groups.unifac_groups(smiles, variant)` finds those of any molecule with
 ugropy (optional: `pip install 'pvttool[groups]'`).
 
 ```python
@@ -264,6 +327,19 @@ gamma_infinite(298.15, unifac_groups("c1ccccc1"), [unifac_groups("O")])  # 2413
 The enthalpy of transfer between two solvents is the difference of the two values. Use `"Dortmund"` or
 `"Dortmund 2.0"`, whose interactions depend on temperature: the other tables can give the wrong sign, and
 in water Dortmund's values can be well off too (ethanol: −3.7 kJ/mol, measured about −10).
+
+### Molecules that are not in the database
+
+`pvttool.groups.estimate_component(smiles, name=None, Tb=None)` estimates a `Component` by Joback and Reid's group
+contributions: critical constants, vapour pressure, enthalpy of vaporisation, ideal-gas heat capacity, formation data
+and UNIFAC groups. Give a measured boiling point if you can: the median error of the vapour pressure at 298 K is
+5 % with it and 35 % without. The docstring has the other errors.
+
+```python
+from pvttool.groups import estimate_component
+
+c = estimate_component("CCCOCCO", "2-propoxyethanol", Tb=424.5)
+```
 
 ### Solubility
 
@@ -361,6 +437,7 @@ Runnable scripts live in the `examples/` folder:
 | `03_stability_and_flash.py` | Multicomponent | Stability test followed by conditional VLE flash |
 | `04_residual_properties.py` | — | Residual enthalpy/entropy/heat capacity |
 | `05_multicomponent_natural_gas.py` | Natural gas | Multi-component VLE |
+| `06_from_names_only.py` | Ethanol + water, CO2 + water, natural gas, a new molecule | Predictions without parameters |
 
 Run one with:
 
@@ -373,10 +450,10 @@ uv run python examples/01_vle_flash_methanol_water.py
 ## Component database
 
 Pure-component data lives in `src/pvttool/data/puredata.json` (506 compounds) and
-is loaded lazily by `Component.from_database`, which takes a name, a CAS number or a
-formula, in this order. A formula that several compounds share (`C8H16`) raises a
+is loaded lazily by `Component.from_database`, which takes a name, a CAS number, a
+formula or another common name, in this order. `Component.search("propyl")` lists the names that match. A formula that several compounds share (`C8H16`) raises a
 `ValueError` that lists them. The CAS number and the Mathias–Copeman constants for PSRK
-(unless they are poor) are filled in; formation and combustion data that are not known are NaN. Each record
+(unless they are poor), the SMILES string and the groups are filled in; formation and combustion data that are not known are NaN. Each record
 carries critical properties plus the coefficients for four temperature-dependent
 correlations:
 

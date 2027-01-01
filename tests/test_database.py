@@ -214,3 +214,66 @@ def test_the_repair_script_finds_nothing_left_to_repair(capsys):
     for f in repair["REPAIRS"]:
         f(db)
     assert db.log == [] and db.columns == DB
+
+
+@pytest.mark.parametrize("name, expected", [
+    ("isopropanol", "2-Propanol"), ("butane", "n-Butane"), ("2-butanone", "Methyl ethyl ketone"),
+    ("MTBE", "Methyl tert-butyl ether"), ("propan-2-ol", "2-Propanol"), ("CO2", "Carbon dioxide")])
+def test_lookup_by_other_names(name, expected):
+    assert Component.from_database(name).name == expected
+
+
+def test_other_names_identify_one_component(database):
+    from pvttool.classes.component import _identifiers
+
+    own = {c.name.lower() for c in database}
+    others = [n for r in _identifiers().values() for n in r["names"]]
+    assert len(set(others)) == len(others)
+    assert not own & set(others)
+
+
+def test_an_unknown_name_suggests_similar_ones():
+    with pytest.raises(KeyError, match="Similar: Methane"):
+        Component.from_database("Metane")
+
+
+def test_search():
+    assert "2-Propanol" in Component.search("isopropyl alcohol")
+    assert Component.search("67-63-0") == ["2-Propanol"]
+    assert {"n-Butane", "2-Methylpropane"} <= set(Component.search("C4H10"))
+    assert Component.search("no such thing") == []
+
+
+def test_groups_describe_the_molecule(database):
+    """The masses of the UNIFAC groups' atoms: every group table has water, and alkanes by their formula."""
+    from pvttool import unifac_parameters
+
+    for c in database:
+        for variant, groups in c.unifac_groups.items():
+            if variant != "E-PPR78":
+                assert set(groups) <= set(unifac_parameters(variant).subgroups), (c.name, variant)
+    water = Component.from_database("Water")
+    assert set(water.unifac_groups) == {"UNIFAC", "UNIFAC 2.0", "UNIFAC-LLE", "Dortmund", "Dortmund 2.0", "PSRK",
+                                        "E-PPR78"}
+    octane = Component.from_database("n-Octane").unifac_groups
+    assert octane["UNIFAC"] == octane["Dortmund 2.0"] == {1: 2, 2: 6}
+    assert octane["E-PPR78"] == {"CH3": 2, "CH2": 6}
+
+
+def test_gases_have_psrk_groups():
+    for name in ("Methane", "Carbon dioxide", "Nitrogen", "Hydrogen", "Oxygen", "Hydrogen sulfide", "Nitrous oxide"):
+        assert sum(Component.from_database(name).unifac_groups["PSRK"].values()) == 1
+
+
+def test_psrk_from_names_alone():
+    """CO2 in water at 300 K: 1.0 mol-% needs about 1.7 MPa (Henry's constant 1.67e8 Pa)."""
+    from pvttool import ThermoModel, add_components, add_mixture, bubble_pressure, psrkeos
+
+    mix = add_mixture(add_components(["CO2", "Water"]), 300.0, 1e5, [0.01, 0.99])
+    P, y, ok = bubble_pressure(mix, ThermoModel(eos=psrkeos))
+    assert ok and P == pytest.approx(1.7e6, rel=0.25) and y[0] > 0.99
+
+
+def test_critical_volume_of_hydrazine():
+    c = Component.from_database("Hydrazine")
+    assert c.Vc == pytest.approx(96.1e-6) and c.Zc == pytest.approx(0.261, abs=1e-3)

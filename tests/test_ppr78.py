@@ -1,0 +1,92 @@
+"""E-PPR78: predicted kij."""
+
+import numpy as np
+import pytest
+
+from pvttool import (BIP, Component, ThermoModel, add_components, add_mixture, bubble_pressure, phase_envelope,
+                     ppr78_kij, ppr78eos, pr78eos, vle_flash)
+from pvttool._constants import R
+from pvttool.classes.component import _identifiers
+
+TH = ThermoModel(eos=ppr78eos)
+
+
+def test_kij_against_thermo():
+    table = pytest.importorskip("thermo.group_contribution.ppr78")
+    cas = [k for k, r in _identifiers().items() if "E-PPR78" in r["groups"]]
+    rng, done = np.random.default_rng(0), 0
+    for _ in range(300):
+        a, b = (Component.from_database(c) for c in rng.choice(cas, 2, replace=False))
+        T = rng.uniform(200.0, 600.0)
+        try:
+            k = ppr78_kij([a, b], T)
+        except ValueError:
+            continue
+        done += 1
+        expected = table.PPR78_kij(T, a.unifac_groups["E-PPR78"], b.unifac_groups["E-PPR78"], a.Tc, a.Pc,
+                                   a.acentric_factor, b.Tc, b.Pc, b.acentric_factor, version="extended")
+        assert k[0, 1] == pytest.approx(expected, rel=1e-5, abs=1e-9)
+        assert k[1, 0] == pytest.approx(k[0, 1], rel=1e-10)
+    assert done > 150
+
+
+def test_it_is_pr78_with_the_predicted_kij():
+    c = add_components(["Methane", "Carbon dioxide", "n-Decane"])
+    z, T = [0.5, 0.3, 0.2], 340.0
+    bip = BIP(3)
+    bip.eos_cons = ppr78_kij(c, T)
+    a = ppr78eos(add_mixture(c, T, 5e6, z), TH)
+    b = pr78eos(add_mixture(c, T, 5e6, z, bip), ThermoModel(eos=pr78eos))
+    assert a[2] == pytest.approx(b[2], rel=1e-12)
+    assert abs(a[3] - b[3]) > 1.0          # the enthalpy has the temperature derivative of kij
+
+
+@pytest.mark.parametrize("phase", [1, 2])
+def test_enthalpy_is_the_derivative_of_the_fugacities(phase):
+    c = add_components(["Methane", "Carbon dioxide", "n-Decane", "Water"])
+    z, T, h = np.array([0.5, 0.3, 0.15, 0.05]), 350.0, 0.05
+    th = ThermoModel(eos=ppr78eos, phase=phase)
+
+    def g(t):
+        return z @ np.log(ppr78eos(add_mixture(c, t, 3e6, z), th)[2])
+
+    HR = ppr78eos(add_mixture(c, T, 3e6, z), th)[3]
+    assert HR == pytest.approx(-R * T**2 * (g(T + h) - g(T - h)) / (2 * h), rel=1e-5)
+
+
+def test_predicted_kij_are_near_the_fitted_ones():
+    """Against ChemSep's fits of the DECHEMA series, without hydrogen and helium."""
+    from pvttool.classes.bip import _database
+
+    groups = {k for k, r in _identifiers().items() if "E-PPR78" in r["groups"]} - {"1333-74-0", "7440-59-7"}
+    d = []
+    for key, k in _database()["PR"].items():
+        if set(key.split()) <= groups:
+            try:
+                d.append(k - ppr78_kij(add_components(key.split()), 300.0)[0, 1])
+            except ValueError:
+                pass
+    assert len(d) > 100
+    assert np.median(np.abs(d)) < 0.015
+
+
+def test_flash_and_envelope():
+    gas = add_components(["Methane", "Ethane", "Propane", "Nitrogen", "Carbon dioxide"])
+    mix = add_mixture(gas, 200.0, 3e6, [0.85, 0.06, 0.04, 0.02, 0.03])
+    y, x, V = vle_flash(mix, TH)
+    assert 0 < V < 1 and y[0] > x[0]
+    e = phase_envelope(mix, TH)
+    assert e.complete and e.critical_point is not None
+
+
+def test_missing_groups_and_parameters():
+    with pytest.raises(ValueError, match="'Ethanol' has no groups"):
+        ppr78_kij(add_components(["Ethanol", "Methane"]), 300.0)
+    with pytest.raises(ValueError, match="no interaction parameters for"):      # zeros in thermo
+        ppr78_kij(add_components(["Ethylene", "Acetylene"]), 300.0)
+
+
+def test_a_single_component_needs_no_groups():
+    c = add_components(["Ethanol"])
+    a = bubble_pressure(add_mixture(c, 350.0, 1e5), TH)[0]
+    assert a == pytest.approx(bubble_pressure(add_mixture(c, 350.0, 1e5), ThermoModel(eos=pr78eos))[0], rel=1e-9)

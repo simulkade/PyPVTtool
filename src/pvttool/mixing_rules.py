@@ -49,10 +49,10 @@ def mixing_rule(
     return mix_parameters(mixture, thermo, ai, bi, s1, Q)[:2]
 
 
-def mix_parameters(mixture, thermo, ai, bi, s1, Q) -> tuple[float, float, np.ndarray]:
+def mix_parameters(mixture, thermo, ai, bi, s1, Q, kij=None) -> tuple[float, float, np.ndarray]:
     """``a`` and ``b`` as :func:`mixing_rule` gives them, and each component's partial molar
     ``alpha = a / (b R T)``, the derivative of ``n alpha`` with respect to ``n_i``, from which the
-    fugacity coefficients follow."""
+    fugacity coefficients follow.  ``kij`` replaces that of the mixture's ``bip``."""
     T = mixture.temperature
     x = np.asarray(mixture.mole_fraction, dtype=float)
     bip = mixture.bip
@@ -60,7 +60,8 @@ def mix_parameters(mixture, thermo, ai, bi, s1, Q) -> tuple[float, float, np.nda
     b = float(x @ bi)
 
     if rule == 1:
-        kij = bip.eos_cons + bip.eos_tdep * T
+        if kij is None:
+            kij = bip.eos_cons + bip.eos_tdep * T
         aij = np.sqrt(np.outer(ai, ai)) * (1.0 - 0.5 * (kij + kij.T))
         a = float(x @ aij @ x)
         return a, b, (2.0 * (aij @ x) - a * bi / b) / (b * R * T)

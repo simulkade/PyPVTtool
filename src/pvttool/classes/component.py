@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import functools
 import json
 import math
@@ -84,6 +85,20 @@ def _load_database() -> dict:
 
 
 @functools.lru_cache(maxsize=1)
+def _identifiers() -> dict:
+    """SMILES, other names and groups by CAS number."""
+    with open(Path(__file__).parent.parent / "data" / "identifiers.json", encoding="utf-8") as f:
+        return json.load(f)["components"]
+
+
+@functools.lru_cache(maxsize=1)
+def _synonyms() -> dict[str, int]:
+    """Rows by other names, in lower case."""
+    rows = _database_index()[1]
+    return {name: rows[cas] for cas, r in _identifiers().items() for name in r["names"]}
+
+
+@functools.lru_cache(maxsize=1)
 def _database_index() -> tuple[dict, dict, dict]:
     """Rows by lower-case name, by CAS number, and by lower-case formula (a list of rows)."""
     db = _load_database()
@@ -96,15 +111,22 @@ def _database_index() -> tuple[dict, dict, dict]:
 
 
 def _find(name: str) -> int:
-    """The database row of a name, a CAS number or an unambiguous formula."""
+    """The database row of a name, a CAS number, an unambiguous formula or another name."""
     names, cas, formulas = _database_index()
     key = name.strip().lower()
     for table in (names, cas):
         if key in table:
             return table[key]
     rows = formulas.get(key, [])
+    if not rows and key in _synonyms():
+        return _synonyms()[key]
     if not rows:
-        raise KeyError(f"Component '{name}' not found in database.")
+        close = difflib.get_close_matches(key, [*names, *_synonyms()], n=5, cutoff=0.75)
+        db_names = _load_database()["component_name"]
+        close = list(dict.fromkeys(db_names[names[c] if c in names else _synonyms()[c]] for c in close))
+        raise KeyError(f"Component '{name}' not found in database."
+                       + (f" Similar: {', '.join(close)}." if close else "")
+                       + " See Component.search and pvttool.groups.estimate_component.")
     if len(rows) > 1:
         db_names = _load_database()["component_name"]
         raise ValueError(f"The formula '{name}' is shared by {len(rows)} components; give a name or "
@@ -115,6 +137,35 @@ def _find(name: str) -> int:
 def _number(x: float | None) -> float:
     """A missing value (null in the database) as NaN."""
     return math.nan if x is None else x
+
+
+def _component_groups(groups: dict) -> dict:
+    """``Component.unifac_groups`` from the file's groups, whose keys are strings."""
+    out = {variant: dict(g) if variant == "E-PPR78" else {int(k): n for k, n in g.items()}
+           for variant, g in groups.items()}
+    for variant in ("UNIFAC", "Dortmund"):
+        if variant in out:
+            out[f"{variant} 2.0"] = dict(out[variant])
+    return out
+
+
+#: R and Q of the alcohols' OH for UNIQUAC (Bondi).  UNIFAC's own OH (1.0, 1.2) is fitted to UNIFAC; published
+#: UNIQUAC parameters go with these: ethanol r = 2.1055, q = 1.972.
+_UNIQUAC_OH = (0.53, 0.584)
+
+
+def _size(groups: dict) -> tuple[float, float]:
+    """UNIQUAC's r and q: the sums of the subgroups' R and Q (but :data:`_UNIQUAC_OH`); zeros without
+    groups."""
+    from pvttool.activity.unifac import unifac_parameters
+
+    for variant in ("UNIFAC", "PSRK"):
+        if variant in groups:
+            table = unifac_parameters(variant).subgroups
+            sizes = [(n, _UNIQUAC_OH if k == 14 else (table[k].R, table[k].Q))
+                     for k, n in groups[variant].items()]
+            return sum(n * s[0] for n, s in sizes), sum(n * s[1] for n, s in sizes)
+    return 0.0, 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -198,16 +249,18 @@ class Component:
     ds_ig: float
     dh_comb: float
 
-    # Extra fields for activity models (UNIQUAC)
+    # Size and surface for UNIQUAC; for a component of the database, from its UNIFAC or PSRK groups
     uniquacR: float = 0.0
     uniquacQ: float = 0.0
     # CAS registry number, where known
     cas: str = ""
-    # UNIFAC subgroups by variant: {"UNIFAC": {subgroup number: count}, ...}
+    # UNIFAC subgroups by variant: {"UNIFAC": {subgroup number: count}, ...}, and the groups of ppr78eos:
+    # {"E-PPR78": {group name: count}}; filled in for a component of the database, where they exist
     unifac_groups: dict = field(default_factory=dict)
     # Mathias-Copeman constants (c1, c2, c3) of the SRK alpha function, for PSRK;
     # set from the CAS number for a component of the database, unless they are poor
     mathias_copeman: Optional[tuple] = None
+    smiles: str = ""
 
     def vapor_pressure(self, T: float) -> float:
         """Return saturation pressure [Pa] at temperature T [K].
@@ -332,8 +385,8 @@ class Component:
         Parameters
         ----------
         name : str
-            Component name, CAS number or chemical formula (case-insensitive),
-            tried in this order.
+            Component name, CAS number, chemical formula or another name such as "isopropanol"
+            (case-insensitive), tried in this order.
 
         Returns
         -------
@@ -349,6 +402,15 @@ class Component:
             ``C8H16``); the message lists them.
         """
         return cls._from_db_index(_load_database(), _find(name))
+
+    @staticmethod
+    def search(text: str) -> list[str]:
+        """The names of the database components whose name, other names, formula or CAS number contain
+        ``text`` (case-insensitive)."""
+        db, key = _load_database(), text.strip().lower()
+        other = _identifiers()
+        return [name for name, formula, cas in zip(db["component_name"], db["component_formula"], db["cas"])
+                if any(key in s.lower() for s in (name, formula, cas or "", *other.get(cas, {"names": []})["names"]))]
 
     @classmethod
     def from_database_array(cls, names: list[str]) -> list["Component"]:
@@ -384,6 +446,9 @@ class Component:
         from pvttool.eos.psrk import POOR_MATHIAS_COPEMAN, mathias_copeman
 
         cas = db["cas"][i]
+        known = _identifiers().get(cas, {"smiles": "", "groups": {}})
+        groups = _component_groups(known["groups"])
+        r, q = _size(groups)
         return cls(
             name=db["component_name"][i],
             formula=db["component_formula"][i],
@@ -408,5 +473,9 @@ class Component:
             ds_ig=_number(db["ds_ideal_gas"][i]),
             dh_comb=_number(db["dh_combustion"][i]),
             cas=cas,
+            uniquacR=r,
+            uniquacQ=q,
+            unifac_groups=groups,
+            smiles=known["smiles"],
             mathias_copeman=None if cas in POOR_MATHIAS_COPEMAN else mathias_copeman(cas),
         )

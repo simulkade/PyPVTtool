@@ -1,17 +1,19 @@
 from .pr import preos
 from .srk import srkeos
 from .pr78 import pr78eos
+from .ppr78 import ppr78_kij, ppr78eos
 from .psrk import (
     eos_vapor_pressure,
     fugacity_coefficient_infinite_dilution,
     mathias_copeman,
     psrkeos,
 )
+from .gamma_phi import gamma_phi
 from .pure import boiling_temperature, saturation_pressure, vaporization_enthalpy
 from ._roots import select_z_roots
 
 __all__ = [
-    "preos", "srkeos", "pr78eos", "psrkeos",
+    "preos", "srkeos", "pr78eos", "psrkeos", "ppr78eos", "ppr78_kij", "gamma_phi",
     "eos_vapor_pressure", "fugacity_coefficient_infinite_dilution", "mathias_copeman",
     "saturation_pressure", "vaporization_enthalpy", "boiling_temperature",
     "select_z_roots",

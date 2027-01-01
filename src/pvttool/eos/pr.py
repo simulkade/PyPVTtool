@@ -36,7 +36,8 @@ def preos(
     HR : float
         Residual molar enthalpy [J/mol].
     props : dict
-        Residual properties with keys ``HR, SR, GR, VR, Cp_R, Cv_R``.
+        Residual properties with keys ``HR, SR, GR, VR, Cp_R, Cv_R``, and the derivatives of
+        the pressure ``dP_dT`` (at constant volume) and ``dP_dv`` (at constant temperature).
     """
     Tc, _, omega = critical_constants(mixture)
     m = 0.37464 + (1.54226 - 0.26992 * omega) * omega

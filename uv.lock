@@ -773,7 +773,7 @@ cbc = [
 
 [[package]]
 name = "pvttool"
-version = "0.3.0"
+version = "0.4.0"
 source = { editable = "." }
 dependencies = [
     { name = "numpy" },
@@ -793,6 +793,7 @@ examples = [
     { name = "matplotlib" },
 ]
 groups = [
+    { name = "pulp" },
     { name = "ugropy" },
 ]
 
@@ -801,6 +802,7 @@ requires-dist = [
     { name = "chemicals", marker = "extra == 'data'", specifier = ">=1.5" },
     { name = "matplotlib", marker = "extra == 'examples'", specifier = ">=3.10.9" },
     { name = "numpy", specifier = ">=1.26" },
+    { name = "pulp", marker = "extra == 'groups'" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
     { name = "pytest-cov", marker = "extra == 'dev'" },
     { name = "scipy", specifier = ">=1.12" },
