@@ -303,11 +303,6 @@ The suite covers the classes, the equations of state and activity models, residu
 
 ---
 
-## License
-
-BSD 2-Clause — see source file headers.
-Copyright © 2012–2013 Ali Akbar Eftekhari.
-
 ## Licence
 
 MIT, see [LICENSE](LICENSE).
