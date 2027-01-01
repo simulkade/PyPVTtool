@@ -9,6 +9,10 @@ UNIFAC 2.0 and Dortmund 2.0 share their parent's groups.  The liquid-liquid
 table (Magnussen et al. 1981) has its own numbering: the original's subgroups are
 found in it by name, except three whose names differ or are ambiguous
 (:data:`_LLE_BY_NUMBER`).
+
+Some molecules have several decompositions with the same number of groups: 2-butanone is
+CH3 + CH2 + CH3CO or 2 CH3 + CH2CO.  The choice matters (its activity coefficient in water is
+32 or 55), so it is not left to the solver: see :func:`_solver`.
 """
 
 from __future__ import annotations
@@ -32,6 +36,15 @@ _UGROPY_MODEL = {
 #: the aldehyde (20) and the secondary ether (26) in both, and the original's ``THF`` (27)
 #: is ``FCH2O`` there.
 _LLE_BY_NUMBER = {20: 21, 26: 29, 27: 30}
+
+#: Ranks of the subgroups that do not rank by their number, by ugropy model; see :func:`_solver`.  The
+#: alkane groups 1 to 4 rank 0 (after Dortmund's ring CH2, CH and C there), ring ethers before the open-chain
+#: ones (24 to 26), and Si-O last, so that an alkoxysilane keeps its CH3O.
+_RANK = {
+    "unifac": {27: 23.0, 82: 200.0, 83: 200.0, 84: 200.0},
+    "psrk": {27: 23.0, 82: 200.0, 83: 200.0, 84: 200.0},
+    "dortmund": {2: 0.25, 3: 0.25, 4: 0.25, 27: 23.0, 78: 0.0, 79: 0.0, 80: 0.0, 83: 23.0, 84: 23.0},
+}
 
 
 class NoGroups(UnifacError):
@@ -65,12 +78,49 @@ def _lle_numbers() -> dict[int, int]:
     return out
 
 
+@functools.lru_cache(maxsize=None)
+def _solver(model_name: str):
+    """ugropy's solver with a second objective: of the decompositions with the fewest groups, the one
+    whose functional subgroups have the lowest numbers.
+
+    That is the convention of the published assignments: the methyl next to a functional group belongs
+    to it (CH3CO, 18, before CH2CO, 19; CH3O, 24, before CH2O, 25).  ugropy takes whichever it finds
+    first."""
+    import pulp
+
+    ug = _ugropy()
+    table = getattr(ug, model_name).subgroups_info["subgroup_number"]
+    special = _RANK[model_name]
+    rank = {name: special.get(int(n), 0.0 if int(n) <= 4 else float(n)) for name, n in table.items()}
+
+    class TieBreak(ug.DefaultSolver):
+        def solve_one_problem(self, not_valid_solutions=()):
+            fragments = list(self.overlapped_fragments.items())
+            problem = pulp.LpProblem("Set_Cover_Problem", pulp.LpMinimize)
+            x = problem.add_variable_dicts("x", indices=range(len(fragments)), cat="Binary")
+            # The ranks sum to less than one group
+            problem += pulp.lpSum((1.0 + 1e-5 * rank[name.rsplit("_", 1)[0]]) * x[i]
+                                  for i, (name, _) in enumerate(fragments))
+            for atom in self.universe:
+                problem += pulp.lpSum(x[i] for i, (_, atoms) in enumerate(fragments)
+                                      if atom in atoms) == 1
+            stats = problem.solve(pulp.getSolver("COIN_CMD", msg=False, gapRel=0.0, gapAbs=0.0))
+            if not stats.has_solution:
+                return None
+            self.selected_fragments.append([name for i, (name, _) in enumerate(fragments)
+                                            if x[i].varValue > 0.5])
+            return [int(round(x[i].varValue)) for i in range(len(fragments))]
+
+    return TieBreak
+
+
 @functools.lru_cache(maxsize=4096)
 def _groups(smiles: str, variant: str) -> tuple:
     ug = _ugropy()
-    model = getattr(ug, _UGROPY_MODEL[variant])
+    name = _UGROPY_MODEL[variant]
+    model = getattr(ug, name)
     try:
-        result = model.get_groups(smiles, "smiles")
+        result = model.get_groups(smiles, "smiles", solver=_solver(name))
     except Exception as e:  # rdkit cannot read it, or ugropy fails on it
         raise NoGroups(f"{variant}: ugropy cannot fragment {smiles!r} ({e})") from e
     numbers = dict(result.subgroups_num or {})

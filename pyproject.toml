@@ -17,7 +17,7 @@ dev = ["pytest>=8.0", "pytest-cov"]
 # database, and by scripts/convert_unifac.py to write the UNIFAC tables. Not required to use the library at runtime.
 data = ["chemicals>=1.5", "thermo>=0.6"]
 # UNIFAC groups from a SMILES string (pvttool.groups), by ugropy.
-groups = ["ugropy>=3.2"]
+groups = ["ugropy>=3.2", "pulp"]
 # The plot of examples/02_phase_envelope.py, which also runs without it.
 examples = ["matplotlib>=3.10.9"]
 
