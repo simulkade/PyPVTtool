@@ -247,12 +247,13 @@ def _setup(groups: Sequence[Mapping[int, int]], variant) -> _Setup:
 
 
 def _ln_gamma(s: _Setup, T: float, x: np.ndarray) -> np.ndarray:
+    """ln gamma at the compositions ``x``, shape (..., n_components); the same shape."""
     # Combinatorial part
-    V = s.r / (x @ s.r)
-    F = s.q / (x @ s.q)
+    V = s.r / (x @ s.r)[..., None]
+    F = s.q / (x @ s.q)[..., None]
     if s.form == "dortmund":
         r34 = s.r ** 0.75
-        Vp = r34 / (x @ r34)
+        Vp = r34 / (x @ r34)[..., None]
         ln_c = 1.0 - Vp + np.log(Vp) - 5.0 * s.q * (1.0 - V / F + np.log(V / F))
     else:
         ln_c = 1.0 - V + np.log(V) - 5.0 * s.q * (1.0 - V / F + np.log(V / F))
@@ -268,11 +269,11 @@ def _ln_gamma(s: _Setup, T: float, x: np.ndarray) -> np.ndarray:
         return s.Q * (1.0 - np.log(S) - (theta / S) @ psi.T)
 
     X_mix = x @ s.nu
-    X_mix = X_mix / X_mix.sum()
+    X_mix = X_mix / X_mix.sum(axis=-1, keepdims=True)
     X_pure = s.nu / s.nu.sum(axis=1, keepdims=True)  # each component alone
     ln_G_mix = ln_Gamma(X_mix)
     ln_G_pure = ln_Gamma(X_pure)
-    ln_r = (s.nu * (ln_G_mix[None, :] - ln_G_pure)).sum(axis=1)
+    ln_r = (s.nu * (ln_G_mix[..., None, :] - ln_G_pure)).sum(axis=-1)
     return ln_c + ln_r
 
 
@@ -410,33 +411,35 @@ def gamma_infinite_many(
         except UnifacError as e:
             errors[i] = f"{type(e).__name__}: {e}"
             continue
-        for j in range(xs.shape[0]):
-            out[i, j] = np.exp(_ln_gamma(s, T, x[j])[0])
+        out[i] = np.exp(_ln_gamma(s, T, x)[:, 0])
     return out, errors
 
 
-def unifac_model(variant: str = "UNIFAC"):
+def unifac_model(variant: "str | UnifacParameters" = "UNIFAC"):
     """An activity model for :class:`~pvttool.ThermoModel` (signature
     ``(T, x, components, bip) -> (g_ert, gamma)``) by the UNIFAC ``variant``.
 
-    It reads each component's ``unifac_groups[variant]`` (its subgroups in the
-    variant's numbering); the binary interaction parameters are not used.
+    It reads each component's ``unifac_groups[name]`` (its subgroups in the variant's
+    numbering), where ``name`` is the variant's name: for an extended table
+    (:func:`extend_parameters`) the table's own ``variant``.  The binary interaction
+    parameters are not used.
     """
-    unifac_parameters(variant)
+    p = unifac_parameters(variant)
+    name = p.variant
 
     def model(T: float, x: np.ndarray, components: list, bip=None) -> tuple[float, np.ndarray]:
         groups = []
         for c in components:
-            g = (getattr(c, "unifac_groups", None) or {}).get(variant)
+            g = (getattr(c, "unifac_groups", None) or {}).get(name)
             if not g:
-                raise UnifacError(f"{variant}: component {c.name!r} has no groups for it "
-                                  f"(Component.unifac_groups[{variant!r}])")
+                raise UnifacError(f"{name}: component {c.name!r} has no groups for it "
+                                  f"(Component.unifac_groups[{name!r}])")
             groups.append(g)
-        return unifac_gammas(T, x, groups, variant)
+        return unifac_gammas(T, x, groups, p)
 
-    model.__name__ = f"unifac_{UNIFAC_VARIANTS[variant]}"
-    model.__doc__ = f"UNIFAC ({variant}) activity model."
-    model.variant = variant
+    model.__name__ = f"unifac_{UNIFAC_VARIANTS.get(name, name)}"
+    model.__doc__ = f"UNIFAC ({name}) activity model."
+    model.variant = name
     return model
 
 
