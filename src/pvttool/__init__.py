@@ -46,6 +46,9 @@ from pvttool.activity.unifac import (
     unifac_parameters,
     gamma_infinite,
     gamma_infinite_many,
+    unifac_excess_enthalpy,
+    excess_enthalpy_infinite,
+    excess_enthalpy_infinite_many,
 )
 from pvttool.eos.pure import (
     saturation_pressure,
@@ -77,6 +80,7 @@ __all__ = [
     "nrtl", "wilson", "uniquac",
     "UNIFAC_VARIANTS", "unifac", "unifac_dortmund", "unifac_psrk", "unifac_model",
     "unifac_gammas", "unifac_parameters", "gamma_infinite", "gamma_infinite_many",
+    "unifac_excess_enthalpy", "excess_enthalpy_infinite", "excess_enthalpy_infinite_many",
     "extend_parameters", "UnifacParameters", "Subgroup",
     "UnifacError", "UnknownSubgroup", "MissingInteraction",
     "binary_solubility", "BinarySolubility",

@@ -26,6 +26,9 @@ A component's groups are a mapping ``{subgroup number: count}`` in its
 variant's numbering (:func:`pvttool.groups.unifac_groups` gives them from a
 SMILES string).  A solute at infinite dilution is a mole fraction of 0: the
 expressions hold there (:func:`gamma_infinite`).
+
+The combinatorial part does not depend on temperature and ``dPsi/dT`` is known, so the excess
+enthalpies (:func:`unifac_excess_enthalpy`) are exact derivatives of the same expressions.
 """
 
 from __future__ import annotations
@@ -38,6 +41,7 @@ from typing import Mapping, Sequence
 
 import numpy as np
 
+from pvttool._constants import R as R_GAS
 
 _DATA = Path(__file__).parent.parent / "data" / "unifac"
 
@@ -272,23 +276,42 @@ def _ln_gamma(s: _Setup, T: float, x: np.ndarray) -> np.ndarray:
     else:
         ln_c = 1.0 - V + np.log(V) - 5.0 * s.q * (1.0 - V / F + np.log(V / F))
 
-    # Residual part: Psi[m, n] between subgroups (by their main groups)
-    psi = np.exp(-(s.a + s.b * T + s.c * T * T) / T)
+    psi = _psi(s, T)
 
-    def ln_Gamma(X: np.ndarray) -> np.ndarray:
-        """ln Gamma_k for group mole fractions X (rows: mixtures)."""
-        theta = X * s.Q
-        theta = theta / theta.sum(axis=-1, keepdims=True)
+    def ln_Gamma(theta: np.ndarray) -> np.ndarray:
         S = theta @ psi                              # S[., k] = sum_m theta_m psi_mk
         return s.Q * (1.0 - np.log(S) - (theta / S) @ psi.T)
 
-    X_mix = x @ s.nu
-    X_mix = X_mix / X_mix.sum(axis=-1, keepdims=True)
-    X_pure = s.nu / s.nu.sum(axis=1, keepdims=True)  # each component alone
-    ln_G_mix = ln_Gamma(X_mix)
-    ln_G_pure = ln_Gamma(X_pure)
-    ln_r = (s.nu * (ln_G_mix[..., None, :] - ln_G_pure)).sum(axis=-1)
-    return ln_c + ln_r
+    return ln_c + _residual(s, x, ln_Gamma)
+
+
+def _dln_gamma_dT(s: _Setup, T: float, x: np.ndarray) -> np.ndarray:
+    """d ln gamma / dT [1/K] at constant composition; shapes as in :func:`_ln_gamma`."""
+    psi = _psi(s, T)
+    dpsi = psi * (s.a / (T * T) - s.c)
+
+    def dln_Gamma(theta: np.ndarray) -> np.ndarray:
+        S = theta @ psi
+        dln_S = (theta @ dpsi) / S
+        return -s.Q * (dln_S + (theta / S) @ dpsi.T - (theta / S * dln_S) @ psi.T)
+
+    return _residual(s, x, dln_Gamma)
+
+
+def _psi(s: _Setup, T: float) -> np.ndarray:
+    """Psi[m, n] between subgroups, by their main groups."""
+    return np.exp(-(s.a + s.b * T + s.c * T * T) / T)
+
+
+def _residual(s: _Setup, x: np.ndarray, of_group) -> np.ndarray:
+    """Each component's sum over its groups of ``of_group`` in the mixture less that in the
+    pure component.  ``of_group`` takes group surface fractions (rows: mixtures)."""
+    def theta(X):
+        t = X * s.Q
+        return t / t.sum(axis=-1, keepdims=True)
+
+    in_mix, in_pure = of_group(theta(x @ s.nu)), of_group(theta(s.nu))
+    return (s.nu * (in_mix[..., None, :] - in_pure)).sum(axis=-1)
 
 
 def unifac_gammas(
@@ -358,14 +381,20 @@ def gamma_infinite(
         ``gamma_inf`` of the solute [-] (mole-fraction scale, the pure liquid
         as reference).
     """
-    if x_solvent is None:
-        if len(solvent) != 1:
-            raise ValueError("gamma_infinite: give x_solvent for a mixed solvent")
-        x_solvent = [1.0]
-    xs = np.asarray(x_solvent, dtype=float)
-    x = np.concatenate([[0.0], xs / xs.sum()])
+    x = _dilute("gamma_infinite", solvent, x_solvent)
     _, g = unifac_gammas(T, x, [solute, *solvent], variant)
     return float(g[0])
+
+
+def _dilute(name, solvent, x_solvent) -> np.ndarray:
+    """The composition of a solute at infinite dilution and its solvent, for the function
+    ``name``."""
+    if x_solvent is None:
+        if len(solvent) != 1:
+            raise ValueError(f"{name}: give x_solvent for a mixed solvent")
+        x_solvent = [1.0]
+    xs = np.asarray(x_solvent, dtype=float)
+    return np.concatenate([[0.0], xs / xs.sum()])
 
 
 def gamma_infinite_many(
@@ -404,13 +433,19 @@ def gamma_infinite_many(
         Per solute, why it has no value (``"no groups"``, or the exception's
         class and message), or None.
     """
+    return _infinite_many("gamma_infinite_many", lambda s, T, x: np.exp(_ln_gamma(s, T, x)),
+                          T, solutes, solvent, x_solvent, variant)
+
+
+def _infinite_many(name, prop, T, solutes, solvent, x_solvent, variant):
+    """``prop(setup, T, x)`` of each solute at infinite dilution, for the function ``name``."""
     if x_solvent is None:
         if len(solvent) != 1:
-            raise ValueError("gamma_infinite_many: give x_solvent for a mixed solvent")
+            raise ValueError(f"{name}: give x_solvent for a mixed solvent")
         x_solvent = [[1.0]]
     xs = np.atleast_2d(np.asarray(x_solvent, dtype=float))
     if xs.shape[1] != len(solvent):
-        raise ValueError("gamma_infinite_many: x_solvent needs a column per solvent component")
+        raise ValueError(f"{name}: x_solvent needs a column per solvent component")
     xs = xs / xs.sum(axis=1, keepdims=True)
     x = np.hstack([np.zeros((xs.shape[0], 1)), xs])
     out = np.full((len(solutes), xs.shape[0]), np.nan)
@@ -425,8 +460,84 @@ def gamma_infinite_many(
         except UnifacError as e:
             errors[i] = f"{type(e).__name__}: {e}"
             continue
-        out[i] = np.exp(_ln_gamma(s, T, x)[:, 0])
+        out[i] = prop(s, T, x)[:, 0]
     return out, errors
+
+
+def unifac_excess_enthalpy(
+    T: float,
+    x: Sequence[float],
+    groups: Sequence[Mapping[int, int]],
+    variant: "str | UnifacParameters" = "UNIFAC",
+) -> tuple[float, np.ndarray]:
+    """Excess enthalpy by UNIFAC, from the exact temperature derivative of ln gamma.
+
+    The derivative is exact, the model is not.  Use ``"Dortmund"`` or ``"Dortmund 2.0"``, whose
+    interactions depend on temperature; the other tables can give the wrong sign (ethanol in
+    water: measured about -10 kJ/mol, Dortmund -3.7, UNIFAC +1.4).
+
+    Parameters
+    ----------
+    T, x, groups, variant
+        As in :func:`unifac_gammas`.
+
+    Returns
+    -------
+    h_excess : float
+        Excess enthalpy (the enthalpy of mixing) [J/mol].
+    h_partial : np.ndarray, shape (n,)
+        Partial molar excess enthalpies, ``-R T^2 dln(gamma_i)/dT`` [J/mol].
+
+    Raises
+    ------
+    UnknownSubgroup, MissingInteraction
+        If the variant's table cannot describe the mixture.
+    """
+    x, T = np.asarray(x, dtype=float), float(T)
+    h = _h_partial(_setup(groups, variant), T, x)
+    return float(x @ h), h
+
+
+def _h_partial(s: _Setup, T: float, x: np.ndarray) -> np.ndarray:
+    return -R_GAS * T * T * _dln_gamma_dT(s, T, x)
+
+
+def excess_enthalpy_infinite(
+    T: float,
+    solute: Mapping[int, int],
+    solvent: Sequence[Mapping[int, int]],
+    x_solvent: Sequence[float] | None = None,
+    variant: "str | UnifacParameters" = "UNIFAC",
+) -> float:
+    """The partial molar excess enthalpy [J/mol] of ``solute`` at infinite dilution: the
+    enthalpy of dissolving the pure liquid solute in the solvent.
+
+    The enthalpy of transfer from solvent a to b is the value in b less that in a; from a
+    solvent to the gas, the solute's enthalpy of vaporisation less the value in the solvent.
+    See :func:`unifac_excess_enthalpy` for the choice of table.
+
+    Parameters
+    ----------
+    T, solute, solvent, x_solvent, variant
+        As in :func:`gamma_infinite`.
+    """
+    x = _dilute("excess_enthalpy_infinite", solvent, x_solvent)
+    return float(unifac_excess_enthalpy(T, x, [solute, *solvent], variant)[1][0])
+
+
+def excess_enthalpy_infinite_many(
+    T: float,
+    solutes: Sequence[Mapping[int, int] | None],
+    solvent: Sequence[Mapping[int, int]],
+    x_solvent: Sequence[Sequence[float]] | Sequence[float] | None = None,
+    variant: "str | UnifacParameters" = "UNIFAC",
+) -> tuple[np.ndarray, list[str | None]]:
+    """:func:`excess_enthalpy_infinite` [J/mol] of many solutes, each in one or more
+    compositions of the same solvent.  Arguments and result are those of
+    :func:`gamma_infinite_many`.
+    """
+    return _infinite_many("excess_enthalpy_infinite_many", _h_partial,
+                          T, solutes, solvent, x_solvent, variant)
 
 
 def unifac_model(variant: "str | UnifacParameters" = "UNIFAC"):
