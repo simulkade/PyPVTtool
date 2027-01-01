@@ -32,12 +32,12 @@ import numpy as np
 
 from pvttool.classes.mixture import Mixture
 from pvttool.classes.thermo_model import ThermoModel
-from pvttool.eos._roots import select_z_roots
+from pvttool.eos._cubic import SRK, critical_constants, evaluate
 
 
-_R = 8.314
 #: PSRK's MHV1 constant.
 Q1_PSRK = -0.64663
+_PSRK = dataclasses.replace(SRK, mhv1=(Q1_PSRK, 0.0))
 _DATA = Path(__file__).parent.parent / "data" / "psrk_mathias_copeman.json"
 
 
@@ -66,20 +66,16 @@ def _mc_constants(components) -> np.ndarray:
     return np.array(out, dtype=float)
 
 
-def _alpha_sqrt(T: float, Tc: np.ndarray, C: np.ndarray):
-    """``sqrt(alpha)`` and its first and second temperature derivatives.
+def _mathias_copeman_alpha(Tc: np.ndarray, C: np.ndarray):
+    """The Mathias-Copeman alpha function with constants ``C`` (n, 3).
 
     Below the critical temperature ``sqrt(alpha) = 1 + c1 s + c2 s^2 + c3 s^3``
     with ``s = 1 - sqrt(T / Tc)``; above it, ``1 + c1 s``."""
-    s = 1.0 - np.sqrt(T / Tc)
-    sub = T < Tc
-    c1, c2, c3 = C[:, 0], np.where(sub, C[:, 1], 0.0), np.where(sub, C[:, 2], 0.0)
-    beta = 1.0 + c1 * s + c2 * s**2 + c3 * s**3
-    beta_s = c1 + 2.0 * c2 * s + 3.0 * c3 * s**2
-    beta_ss = 2.0 * c2 + 6.0 * c3 * s
-    ds = -1.0 / (2.0 * np.sqrt(T * Tc))
-    d2s = 1.0 / (4.0 * np.sqrt(Tc) * T**1.5)
-    return beta, beta_s * ds, beta_ss * ds**2 + beta_s * d2s
+    def alpha(T):
+        s = 1.0 - np.sqrt(T / Tc)
+        higher = np.where(T < Tc, (C[:, 1] + C[:, 2] * s) * s**2, 0.0)
+        return (1.0 + C[:, 0] * s + higher) ** 2
+    return alpha
 
 
 def psrkeos(
@@ -88,7 +84,7 @@ def psrkeos(
 ) -> tuple[float, float, np.ndarray, float, dict]:
     """The PSRK equation of state.
 
-    It takes ``thermo``'s ``phase`` and ``fugacity_switch``; its mixing rule
+    It takes ``thermo``'s ``phase`` and its two switches; its mixing rule
     (MHV1, ``q1 = -0.64663``) and gE model (UNIFAC, PSRK table) are its own.
     For a single component it is SRK with the Mathias-Copeman alpha function.
 
@@ -107,59 +103,18 @@ def psrkeos(
         Fugacity coefficients of the chosen phase (zeros if
         ``fugacity_switch == 0``).
     HR : float
-        Residual molar enthalpy [J/mol] (the van der Waals-type estimate of
-        ``da/dT``, as in :func:`~pvttool.srkeos`).
+        Residual molar enthalpy [J/mol].
     props : dict
         Residual properties ``HR, SR, GR, VR, Cp_R, Cv_R``.
     """
     from pvttool.activity.unifac import unifac_psrk
-    from pvttool.eos.srk import _S1_SRK, _fugacity_srk
-    from pvttool.mixing_rules import mixing_rule
 
-    th = dataclasses.replace(thermo, mixing_rule=3, activity_model=unifac_psrk)
-    if len(mixture.components) == 1:
-        th = dataclasses.replace(th, activity_model=_ideal)
-    T = mixture.temperature
-    p = mixture.pressure
-    x = mixture.mole_fraction
-    Tc = np.array([c.Tc for c in mixture.components])
-    Pc = np.array([c.Pc for c in mixture.components])
-
-    bi = 0.08664 * _R * Tc / Pc
-    aci = 0.42748 * (_R * Tc) ** 2 / Pc
-    beta, dbeta, d2beta = _alpha_sqrt(T, Tc, _mc_constants(mixture.components))
-    ai = aci * beta**2
-    Q = np.array([Q1_PSRK, 0.0])
-    a, b = mixing_rule(mixture, th, ai, bi, _S1_SRK, Q)
-
-    A_coef = a * p / (_R * T) ** 2
-    B_coef = b * p / (_R * T)
-    z_roots = np.roots([1.0, -1.0, A_coef - B_coef * (1.0 + B_coef), -A_coef * B_coef])
-    z_liq, z_vap = select_z_roots(z_roots, B_coef)
-    zz = z_liq if th.phase == 1 else z_vap
-
-    fugacity = np.zeros(len(x))
-    if th.fugacity_switch == 1:
-        fugacity = _fugacity_srk(th, x, mixture.bip, ai, bi, a, b, A_coef, B_coef, zz, T,
-                                 mixture, Q=Q)
-
-    sqrt_ai = np.sqrt(aci) * beta
-    dsqrt_ai = np.sqrt(aci) * dbeta
-    d2sqrt_ai = np.sqrt(aci) * d2beta
-    dadT = 2.0 * np.sum(x * sqrt_ai) * np.sum(x * dsqrt_ai)
-    d2adT2 = 2.0 * np.sum(x * dsqrt_ai) ** 2 + 2.0 * np.sum(x * sqrt_ai) * np.sum(x * d2sqrt_ai)
-    ln_term = np.log((zz + B_coef) / zz)
-    HR = _R * T * (zz - 1.0) + (T * dadT - a) / b * ln_term
-    SR = _R * np.log(zz - B_coef) + dadT / b * ln_term
-    V_mol = zz * _R * T / p
-    den = V_mol * (V_mol + b)
-    dPdT_V = _R / (V_mol - b) - dadT / den
-    dPdV_T = -_R * T / (V_mol - b) ** 2 + a * (2.0 * V_mol + b) / den**2
-    Cv_R = -T * d2adT2 / b * ln_term
-    Cp_R = Cv_R - T * dPdT_V**2 / dPdV_T - _R
-    props = {"HR": HR, "SR": SR, "GR": HR - T * SR, "VR": _R * T * (zz - 1.0) / p,
-             "Cp_R": Cp_R, "Cv_R": Cv_R}
-    return z_liq, z_vap, fugacity, HR, props
+    th = dataclasses.replace(
+        thermo, mixing_rule=3,
+        activity_model=unifac_psrk if len(mixture.components) > 1 else _ideal)
+    Tc, _, _ = critical_constants(mixture)
+    alpha = _mathias_copeman_alpha(Tc, _mc_constants(mixture.components))
+    return evaluate(mixture, th, _PSRK, alpha)
 
 
 def _ideal(T, x, components, bip=None):
@@ -169,8 +124,8 @@ def _ideal(T, x, components, bip=None):
 
 def _phis(mixture: Mixture, thermo: ThermoModel) -> tuple[np.ndarray, np.ndarray, float, float]:
     """Liquid and vapour fugacity coefficients and roots at the mixture's state."""
-    tl = dataclasses.replace(thermo, phase=1, fugacity_switch=1)
-    tv = dataclasses.replace(thermo, phase=2, fugacity_switch=1)
+    tl = dataclasses.replace(thermo, phase=1, fugacity_switch=1, residual_switch=0)
+    tv = dataclasses.replace(thermo, phase=2, fugacity_switch=1, residual_switch=0)
     zl, zv, phi_l, _, _ = tl.eos(mixture, tl)
     _, _, phi_v, _, _ = tv.eos(mixture, tv)
     return phi_l, phi_v, zl, zv
@@ -235,6 +190,6 @@ def fugacity_coefficient_infinite_dilution(
     xs = np.asarray(x_solvent, dtype=float)
     mix = Mixture(components=[solute, *solvent], temperature=T, pressure=P)
     mix.mole_fraction = np.concatenate([[0.0], xs / xs.sum()])
-    tl = dataclasses.replace(thermo, phase=1, fugacity_switch=1)
+    tl = dataclasses.replace(thermo, phase=1, fugacity_switch=1, residual_switch=0)
     _, _, phi, _, _ = tl.eos(mix, tl)
     return float(phi[0])

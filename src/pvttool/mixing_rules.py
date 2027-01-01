@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import numpy as np
 
+from pvttool._constants import R
 from pvttool.classes.mixture import Mixture
 from pvttool.classes.thermo_model import ThermoModel
-
-
-_R = 8.314
 
 
 def mixing_rule(
@@ -48,46 +46,44 @@ def mixing_rule(
     NotImplementedError
         If mixing_rule == 5 (Wong-Sandler, not implemented).
     """
+    return mix_parameters(mixture, thermo, ai, bi, s1, Q)[:2]
+
+
+def mix_parameters(mixture, thermo, ai, bi, s1, Q) -> tuple[float, float, np.ndarray]:
+    """``a`` and ``b`` as :func:`mixing_rule` gives them, and each component's partial molar
+    ``alpha = a / (b R T)``, the derivative of ``n alpha`` with respect to ``n_i``, from which the
+    fugacity coefficients follow."""
     T = mixture.temperature
-    x = mixture.mole_fraction
+    x = np.asarray(mixture.mole_fraction, dtype=float)
     bip = mixture.bip
-    mr = thermo.mixing_rule
-    N = len(x)
+    rule = thermo.mixing_rule
+    b = float(x @ bi)
 
-    b = float(np.dot(x, bi))
-
-    if mr == 1:
+    if rule == 1:
         kij = bip.eos_cons + bip.eos_tdep * T
-        a = 0.0
-        for i in range(N):
-            for j in range(N):
-                a += x[i] * x[j] * np.sqrt(ai[i] * ai[j]) * (1.0 - kij[i, j])
-        return a, b
+        aij = np.sqrt(np.outer(ai, ai)) * (1.0 - 0.5 * (kij + kij.T))
+        a = float(x @ aij @ x)
+        return a, b, (2.0 * (aij @ x) - a * bi / b) / (b * R * T)
 
-    activity_fn = thermo.activity_model
-    gErt, _ = activity_fn(T, x, mixture.components, bip)
+    if rule not in (2, 3, 4):
+        raise NotImplementedError("Wong-Sandler mixing rule (rule 5) is not yet implemented.")
 
-    if mr == 2:
-        a = b * (float(np.dot(x, ai / bi)) - gErt * _R * T / s1)
-        return a, b
+    g, gamma = thermo.activity_model(T, x, mixture.components, bip)
+    ln_gamma = np.log(gamma)
+    alphai = ai / (bi * R * T)
 
+    if rule == 2:
+        alpha = float(x @ alphai) - g / s1
+        return alpha * b * R * T, b, alphai - ln_gamma / s1
+
+    # MHV1 and MHV2: q1 alpha + q2 alpha^2 = sum x_i (q1 alpha_i + q2 alpha_i^2) + g + sum x_i ln(b / b_i)
     q1, q2 = float(Q[0]), float(Q[1])
-    alphai = ai / (bi * _R * T)
-
-    if mr == 3:
-        alpha = (gErt + float(np.dot(x, np.log(b / bi))) + q1 * float(np.dot(x, alphai))) / q1
-        a = float(alpha) * b * _R * T
-        return a, b
-
-    if mr == 4:
-        C = -(gErt + float(np.dot(x, np.log(b / bi)))
-              + q1 * float(np.dot(x, alphai))
-              + q2 * float(np.dot(x, alphai**2)))
-        B_mhv = q1
-        A_mhv = q2
-        disc = B_mhv**2 - 4.0 * A_mhv * C
-        alpha = (-B_mhv - np.sqrt(max(disc, 0.0))) / (2.0 * A_mhv)
-        a = float(np.real(alpha)) * b * _R * T
-        return a, b
-
-    raise NotImplementedError("Wong-Sandler mixing rule (rule 5) is not yet implemented.")
+    ln_b = np.log(b / bi)
+    rhs = float(x @ (q1 * alphai + q2 * alphai**2 + ln_b) + g)
+    if rule == 3:
+        alpha = rhs / q1
+    else:
+        alpha = (-q1 - np.sqrt(max(q1**2 + 4.0 * q2 * rhs, 0.0))) / (2.0 * q2)
+    alpha_bar = ((q1 * alphai + q2 * (alpha**2 + alphai**2) + ln_gamma + ln_b + bi / b - 1.0)
+                 / (q1 + 2.0 * q2 * alpha))
+    return float(alpha) * b * R * T, b, alpha_bar

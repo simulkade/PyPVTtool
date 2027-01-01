@@ -40,10 +40,12 @@ def fugacity(
     thermo_liq = copy.copy(thermo)
     thermo_liq.phase = 1
     thermo_liq.fugacity_switch = 1
+    thermo_liq.residual_switch = 0
 
     thermo_vap = copy.copy(thermo)
     thermo_vap.phase = 2
     thermo_vap.fugacity_switch = 1
+    thermo_vap.residual_switch = 0
 
     mix_liq = copy.copy(mixture)
     mix_liq.mole_fraction = liquid_x

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from pvttool._constants import R
 
-_R = 8.314
 _z = 10  # coordination number
 
 
@@ -41,7 +41,7 @@ def uniquac(
 
     A = bip.uniquac_cons + bip.uniquac_tdep * T
     np.fill_diagonal(A, 0.0)
-    tau = np.exp(-A / (_R * T))          # tau_ii = 1
+    tau = np.exp(-A / (R * T))           # tau_ii = 1
 
     # Volume and area fractions over mole fraction, which stay finite at x_i = 0
     V = r / (x @ r)

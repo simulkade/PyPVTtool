@@ -74,6 +74,7 @@ All classes are importable directly from `pvttool`.
 | `mixing_rule` | `1` | 1 = van der Waals, 2 = Huron–Vidal, 3 = MHV1, 4 = MHV2 |
 | `phase` | `1` | 1 = liquid Z-root, 2 = vapor Z-root |
 | `fugacity_switch` | `1` | 1 = compute fugacity, 0 = skip |
+| `residual_switch` | `1` | 1 = compute residual properties, 0 = skip (they are NaN); flashes skip them |
 
 ### `FlashOptions` attributes
 

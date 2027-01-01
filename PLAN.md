@@ -194,6 +194,7 @@ class ThermoModel:
     mixing_rule: int = 1     # 1=vdW, 2=HV, 3=MHV1, 4=MHV2
     phase: int = 1           # 1=liquid Z-root, 2=vapor Z-root
     fugacity_switch: int = 1
+    residual_switch: int = 1
 ```
 
 ### `classes/flash_options.py` — `FlashOptions`

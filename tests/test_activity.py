@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from pvttool._constants import R
 from pvttool import BIP, nrtl, uniquac, wilson
 
 T = 330.0
@@ -87,7 +88,7 @@ def test_binary_nrtl_and_wilson_formulas():
     """The binary textbook forms (Renon & Prausnitz 1968; Wilson 1964)."""
     b = _bip(2)
     x1, x2 = x = np.array([0.35, 0.65])
-    tau = (b.nrtl_cons + b.nrtl_tdep * T) / (8.314 * T)
+    tau = (b.nrtl_cons + b.nrtl_tdep * T) / (R * T)
     G = np.exp(-0.3 * tau)
     ln1 = x2**2 * (tau[1, 0] * (G[1, 0] / (x1 + x2 * G[1, 0]))**2
                    + tau[0, 1] * G[0, 1] / (x2 + x1 * G[0, 1])**2)

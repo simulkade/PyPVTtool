@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-
-_R = 8.314
+from pvttool._constants import R
 
 
 def nrtl(
@@ -42,7 +41,7 @@ def nrtl(
          + bip.nrtl_tdepm1 / T
          + bip.nrtl_tdeplog * np.log(T))
     np.fill_diagonal(A, 0.0)
-    tau = A / (_R * T)
+    tau = A / (R * T)
     G = np.exp(-bip.nrtl_alfa * tau)     # G_ii = 1
 
     # ln gamma_i = C_i/S_i + sum_j x_j G_ij/S_j (tau_ij - C_j/S_j)

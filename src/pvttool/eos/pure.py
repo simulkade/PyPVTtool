@@ -38,15 +38,12 @@ from __future__ import annotations
 
 import numpy as np
 
-R = 8.314462618  # J/(mol K)
+from pvttool._constants import R
+from pvttool.eos._cubic import PR, SRK, attraction, coefficients, ln_phi_pure, polish
+
 P_ATM = 101325.0  # Pa
 
-#: (Omega_a, Omega_b, u, w) of each cubic.
-_PARAMS = {
-    "PR": (0.45723553, 0.07779607, 2.0, -1.0),
-    "PR78": (0.45723553, 0.07779607, 2.0, -1.0),
-    "SRK": (0.42748023, 0.08664035, 1.0, 0.0),
-}
+_PARAMS = {"PR": PR, "PR78": PR, "SRK": SRK}
 
 EOS_NAMES = tuple(_PARAMS)
 
@@ -71,14 +68,14 @@ def _arrays(Tc, Pc, omega, T):
 
 def _ab(eos, Tc, Pc, omega, T):
     """a(T), b, and T da/dT per component."""
-    oa, ob, _, _ = _PARAMS[eos]
+    cubic = _PARAMS[eos]
     kappa = _kappa(eos, omega)
     sq = np.sqrt(T / Tc)
     m = 1.0 + kappa * (1.0 - sq)
-    ac = oa * R**2 * Tc**2 / Pc
+    ac = cubic.omega_a * R**2 * Tc**2 / Pc
     a = ac * m**2
     T_dadT = -ac * kappa * m * sq          # T da/dT = -ac kappa m sqrt(Tr)
-    b = ob * R * Tc / Pc
+    b = cubic.omega_b * R * Tc / Pc
     return a, b, T_dadT
 
 
@@ -88,9 +85,7 @@ def _roots(A, B, u, w):
     Returns (z_liquid, z_vapour, n_real) with z_liquid the smallest real root
     above B and z_vapour the largest."""
     with np.errstate(over="ignore", invalid="ignore"):
-        c2 = -(1.0 + B - u * B)
-        c1 = A + w * B**2 - u * B - u * B**2
-        c0 = -(A * B + w * B**2 + w * B**3)
+        c2, c1, c0 = coefficients(A, B, u, w)
     n = A.size
     comp = np.zeros((n, 3, 3))
     comp[:, 0, :] = np.stack([-c2, -c1, -c0], axis=1)
@@ -110,34 +105,17 @@ def _roots(A, B, u, w):
     zl = np.where(n_real > 0, zl, np.nan)
     zv = np.where(n_real > 0, zv, np.nan)
 
-    def polish(zz):
-        for _ in range(4):
-            f = ((zz + c2) * zz + c1) * zz + c0
-            df = (3.0 * zz + 2.0 * c2) * zz + c1
-            step = np.where(df != 0, f / df, 0.0)
-            zz = zz - step
-        return zz
-
-    zl = polish(zl)
-    return zl, zv, n_real
-
-
-def _ln_phi(Z, A, B, u, w):
-    d = np.sqrt(u * u - 4.0 * w)
-    return (Z - 1.0 - np.log(Z - B)
-            - A / (B * d) * np.log((2.0 * Z + B * (u + d)) / (2.0 * Z + B * (u - d))))
+    return polish(zl, c2, c1, c0), zv, n_real
 
 
 def _h_residual(Z, A, B, a, T_dadT, b, T, u, w):
     """Residual enthalpy over RT."""
-    d = np.sqrt(u * u - 4.0 * w)
-    return (Z - 1.0 + (T_dadT - a) / (b * R * T * d)
-            * np.log((2.0 * Z + B * (u + d)) / (2.0 * Z + B * (u - d))))
+    return Z - 1.0 + (T_dadT - a) / (b * R * T) * attraction(Z, B, u, w)
 
 
 def _solve(eos, Tc, Pc, omega, T, tol, max_iter):
     """P_sat, Z_L, Z_V, a, b, T da/dT per component (flat arrays)."""
-    _, _, u, w = _PARAMS[eos]
+    u, w = _PARAMS[eos].u, _PARAMS[eos].w
     a, b, T_dadT = _ab(eos, Tc, Pc, omega, T)
     Tr = T / Tc
     ok = np.isfinite(Tc + Pc + omega + T) & (Tc > 0) & (Pc > 0) & (Tr < 1.0)
@@ -159,7 +137,7 @@ def _solve(eos, Tc, Pc, omega, T, tol, max_iter):
         with np.errstate(divide="ignore", invalid="ignore"):
             zl, zv, n_real = _roots(A, B, u, w)
             two = (n_real >= 2) & (zv - zl > 1e-9)
-            ratio = np.exp(_ln_phi(zl, A, B, u, w) - _ln_phi(zv, A, B, u, w))
+            ratio = np.exp(ln_phi_pure(zl, A, B, u, w) - ln_phi_pure(zv, A, B, u, w))
         # One root: move toward the two-phase region (a liquid-like root means
         # P is above the vapour spinodal, a vapour-like one that it is too low).
         single = ~two
@@ -217,7 +195,7 @@ def vaporization_enthalpy(Tc, Pc, omega, T, eos: str = "PR", *, tol: float = 1e-
     (p_sat, dh_vap) : tuple of np.ndarray
     """
     Tc, Pc, omega, T, shape = _arrays(Tc, Pc, omega, T)
-    _, _, u, w = _PARAMS[eos]
+    u, w = _PARAMS[eos].u, _PARAMS[eos].w
     p, zl, zv, a, b, T_dadT = _solve(eos, Tc, Pc, omega, T, tol, max_iter)
     with np.errstate(invalid="ignore", divide="ignore"):
         A = a * p / (R * T) ** 2
@@ -247,7 +225,7 @@ def boiling_temperature(Tc, Pc, omega, P=P_ATM, eos: str = "PR", *, tol: float =
         idx = np.flatnonzero(act)
         p, zl, zv, a, b, T_dadT = _solve(eos, Tc[idx], Pc[idx],
                                          omega[idx], T[idx], 1e-11, 500)
-        _, _, u, w = _PARAMS[eos]
+        u, w = _PARAMS[eos].u, _PARAMS[eos].w
         with np.errstate(invalid="ignore", divide="ignore"):
             A = a * p / (R * T[idx]) ** 2
             B = b * p / (R * T[idx])
