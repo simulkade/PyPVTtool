@@ -2,18 +2,16 @@
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 
 from pvttool.classes.flash_options import FlashOptions
 from pvttool.classes.mixture import Mixture
 from pvttool.classes.thermo_model import ThermoModel
-from pvttool.flash._kvalue import kval_estimate, kvalue_lle
-from pvttool.flash._rachford_rice import mass_bal_func, xy_calc
-
-
-def _normalize(v: np.ndarray) -> np.ndarray:
-    s = v.sum()
-    return v / s if s > 0 else v
+from pvttool.flash._fluid import LIQUID, Fluid
+from pvttool.flash._split import split
+from pvttool.flash.stability import feed_potential, lle_trials
 
 
 def lle_flash(
@@ -23,9 +21,9 @@ def lle_flash(
 ) -> tuple[np.ndarray, np.ndarray, float]:
     """Liquid-liquid equilibrium flash at fixed T and P.
 
-    Uses successive substitution on the Rachford-Rice equation with LLE
-    K-values (K_i = phi_i^{L1} / phi_i^{L2}, both phases evaluated as
-    liquid using ``thermo.phase = 1``).
+    Starts from the phases that :func:`~pvttool.stability_lle_test` finds and solves for equal
+    fugacities (to ``options.accuracy`` in ``ln f``), with both phases evaluated as liquid
+    (``thermo.phase = 1``).
 
     Parameters
     ----------
@@ -39,46 +37,44 @@ def lle_flash(
     Returns
     -------
     liquid2_y : np.ndarray, shape (n,)
-        Phase 2 (second liquid) mole fractions.
+        Mole fractions of phase 2, the one richer in the more volatile components (by Wilson's
+        K-values).
     liquid1_x : np.ndarray, shape (n,)
-        Phase 1 (first liquid) mole fractions.
+        Mole fractions of phase 1.
     liquid2_frac : float
-        Molar fraction of phase 2 in [0, 1].
+        Molar fraction of phase 2 in [0, 1].  If the feed does not split it is 0, and both
+        compositions are the feed's.
+
+    Warns
+    -----
+    RuntimeWarning
+        If the feed is unstable but no split converged, or if the stability test was inconclusive.
     """
-    if options is None:
-        options = FlashOptions()
+    options = options or FlashOptions()
+    fluid = Fluid(mixture, thermo)
+    d, _, _ = feed_potential(fluid, LIQUID)
+    g_feed = float(fluid.z @ d)
+    groups = lle_trials(fluid, options)
+    trials = sorted(groups[0] + groups[1], key=lambda t: t.tpd)
+    unstable = [t for t in trials if t.status == 2]
 
-    eps1 = options.accuracy
-    max_itr = options.iteration
+    # From the feed and a trial phase, and from two trial phases
+    best = None
+    for a in unstable:
+        for ln_Y in [fluid.ln_z] + [t.ln_Y for t in trials if t is not a]:
+            s = split(fluid, a.ln_Y - ln_Y, (LIQUID, LIQUID), options)
+            if s.inside and s.gibbs < g_feed + 1e-10 and (best is None or s.gibbs < best.gibbs - 1e-10):
+                best = s
+    if best is None:
+        if unstable or any(t.status == 3 for t in trials):
+            why = ("the feed is unstable, but no split converged" if unstable
+                   else "the stability test was inconclusive")
+            warnings.warn(f"lle_flash: {why} at T={fluid.T:.6g} K, P={fluid.P:.6g} Pa",
+                          RuntimeWarning, stacklevel=2)
+        z = fluid.full(fluid.z)
+        return z, z.copy(), 0.0
 
-    ki = kval_estimate(mixture)
-    composition = mixture.mole_fraction.copy()
-
-    liquid2_frac = 0.5
-    error1 = error2 = error3 = 1.0
-    j = 0
-
-    while (error1 > eps1) or (error2 > eps1) or (error3 > eps1):
-        j += 1
-        if j > max_itr:
-            break
-
-        f, dfdv = mass_bal_func(composition, ki, liquid2_frac)
-        liquid2_frac = float(np.clip(liquid2_frac - f / dfdv, 0.0, 1.0))
-
-        liquid1_x, liquid2_y = xy_calc(composition, liquid2_frac, ki)
-
-        error1 = abs(liquid1_x.sum() - 1.0)
-        error2 = abs(liquid2_y.sum() - 1.0)
-        error3 = f if abs(dfdv) < eps1 else abs(f / dfdv)
-
-        liquid1_x = _normalize(liquid1_x)
-        liquid2_y = _normalize(liquid2_y)
-
-        ki = kvalue_lle(mixture, thermo, liquid1_x, liquid2_y)
-
-    if liquid2_frac == 0.0 or liquid2_frac == 1.0:
-        liquid2_y = composition.copy()
-        liquid1_x = composition.copy()
-
-    return _normalize(liquid2_y), _normalize(liquid1_x), liquid2_frac
+    x, y, V = best.x / best.x.sum(), best.y / best.y.sum(), best.V
+    if (y - x) @ fluid.ln_k_wilson() < 0.0:
+        x, y, V = y, x, 1.0 - V
+    return fluid.full(y), fluid.full(x), float(V)

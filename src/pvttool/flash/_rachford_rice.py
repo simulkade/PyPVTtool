@@ -5,40 +5,6 @@ from __future__ import annotations
 import numpy as np
 
 
-def mass_bal_func(
-    composition: np.ndarray,
-    ki: np.ndarray,
-    vapor_frac: float,
-) -> tuple[float, float]:
-    """Evaluate the Rachford-Rice equation and its derivative.
-
-    f(V) = sum_i z_i*(K_i-1) / (1 + V*(K_i-1))
-    df/dV = -sum_i z_i*(K_i-1)^2 / (1 + V*(K_i-1))^2
-
-    Parameters
-    ----------
-    composition : np.ndarray, shape (n,)
-        Overall mole fractions.
-    ki : np.ndarray, shape (n,)
-        K-values.
-    vapor_frac : float
-        Current vapor fraction estimate.
-
-    Returns
-    -------
-    f : float
-        Rachford-Rice residual.
-    dfdv : float
-        Derivative with respect to vapor fraction.
-    """
-    mask = composition != 0.0
-    denom = 1.0 + vapor_frac * (ki[mask] - 1.0)
-    km1 = ki[mask] - 1.0
-    f = float(np.sum(composition[mask] * km1 / denom))
-    dfdv = float(np.sum(-composition[mask] * km1**2 / denom**2))
-    return f, dfdv
-
-
 def xy_calc(
     composition: np.ndarray,
     vapor_frac: float,
@@ -72,15 +38,16 @@ def rachford_rice_nr(
     ki: np.ndarray,
     vapor_frac_est: float = 0.5,
 ) -> tuple[float, bool]:
-    """Solve the Rachford-Rice equation by Newton-Raphson.
+    """Solve the Rachford-Rice equation, ``sum z_i (K_i - 1) / (1 + V (K_i - 1)) = 0``.
 
-    Enforces physical bounds based on K-values and uses a relative
-    convergence criterion.
+    Newton's method, kept by bisection inside ``1 / (1 - K_max) < V < 1 / (1 - K_min)``: the
+    interval in which both phases have positive mole fractions, and in which the equation falls
+    monotonically and has one root.  It contains [0, 1].
 
     Parameters
     ----------
     composition : np.ndarray, shape (n,)
-        Overall mole fractions.
+        Overall mole fractions, all positive.
     ki : np.ndarray, shape (n,)
         K-values.
     vapor_frac_est : float, optional
@@ -89,25 +56,26 @@ def rachford_rice_nr(
     Returns
     -------
     vf : float
-        Converged vapor fraction.
+        Vapor fraction; NaN if the K-values are not on both sides of 1, as there is no root then.
     converged : bool
-        True if Newton-Raphson converged within 100 iterations.
+        True if the root was found.
     """
-    K_max = float(np.max(ki))
-    K_min = float(np.min(ki))
-    V_min = 1.0 / (1.0 - K_max) if K_max > 1.0 else -1e6
-    V_max = 1.0 / (1.0 - K_min) if K_min < 1.0 else 1e6
-
-    vf = float(np.clip(vapor_frac_est, V_min + 1e-10, V_max - 1e-10))
-    converged = False
-    for _ in range(100):
-        f, dfdv = mass_bal_func(composition, ki, vf)
-        if abs(dfdv) < 1e-300:
-            break
-        dvf = f / dfdv
-        vf -= dvf
-        vf = float(np.clip(vf, V_min + 1e-10, V_max - 1e-10))
-        if abs(dvf) < 1e-10 * (1.0 + abs(vf)):
-            converged = True
-            break
-    return vf, converged
+    km1 = ki - 1.0
+    if not (km1.max() > 0.0 > km1.min()):
+        return float("nan"), False
+    low, high = -1.0 / km1.max(), -1.0 / km1.min()
+    vf = vapor_frac_est if low < vapor_frac_est < high else 0.5 * (low + high)
+    for _ in range(200):
+        t = km1 / (1.0 + vf * km1)
+        f = float(composition @ t)
+        if f > 0.0:
+            low = vf
+        else:
+            high = vf
+        new = vf + f / float(composition @ t**2)
+        if abs(new - vf) <= 1e-15 * (1.0 + abs(vf)):
+            return float(vf), True
+        if not low < new < high:
+            new = 0.5 * (low + high)
+        vf = new
+    return float(vf), high - low < 1e-10 * (1.0 + abs(vf))

@@ -1,15 +1,129 @@
-"""Phase stability tests (Michelsen algorithm)."""
+"""Phase stability tests (Michelsen 1982, Fluid Phase Equilib. 9, 1-19)."""
 
 from __future__ import annotations
 
-import copy
+from dataclasses import dataclass
 
 import numpy as np
 
 from pvttool.classes.flash_options import FlashOptions
 from pvttool.classes.mixture import Mixture
 from pvttool.classes.thermo_model import ThermoModel
-from pvttool.flash._kvalue import kval_estimate
+from pvttool.flash._fluid import LIQUID, STABLE, VAPOR, Fluid
+
+#: A trial phase this far (in G / RT) below the feed's tangent plane makes the feed unstable.
+TPD_MIN = -1e-9
+#: Mole fraction of the main component in a near-pure trial phase.
+_CORNER = 0.99
+
+
+@dataclass
+class Trial:
+    """A stationary point of the tangent-plane distance.
+
+    ``ln_Y`` are its (logarithmic) mole numbers, ``S`` their sum and ``tpd`` its tangent-plane
+    distance over RT, ``-ln S`` when converged."""
+
+    ln_Y: np.ndarray
+    S: float
+    tpd: float
+    status: int  # the public flag: 1 stable, 2 unstable, 3 inconclusive
+
+
+def run_trial(fluid: Fluid, d: np.ndarray, Z_feed: float, ln_Y: np.ndarray, phase: int,
+              options: FlashOptions) -> Trial:
+    """Minimise the tangent-plane distance from ``ln_Y``.
+
+    Successive substitution; after ten steps, Newton's method in the variables 2 sqrt(Y), with the
+    absolute values of the Hessian's eigenvalues, so that it goes downhill and finds no saddle
+    points.  Near a critical point substitution alone takes hundreds of steps."""
+    def residual(u):
+        w = np.exp(u)
+        ln_phi, Z, _ = fluid.ln_phi(w, phase)
+        return d - ln_phi - u, Z
+
+    def distance(u, r):
+        """Michelsen's modified tangent-plane distance, for mole numbers."""
+        return 1.0 - float(np.exp(u) @ (r + 1.0))
+
+    r, Z = residual(ln_Y)
+    converged = False
+    for j in range(options.max_iteration):
+        converged = float(r @ r) <= options.convergence_max_error
+        trivial = (float(np.sum((ln_Y - fluid.ln_z) ** 2)) <= options.trivial_solution_max_error
+                   and abs(np.log(Z / Z_feed)) < 1e-2)
+        if converged or trivial:
+            converged = True
+            break
+        if j >= 10:
+            root = np.exp(0.5 * ln_Y)
+            J = np.eye(fluid.n) + fluid.derivatives(np.exp(ln_Y), phase)[0]
+            H = J * np.outer(root, 1.0 / np.maximum(root, 1e-150))
+            if np.all(np.isfinite(H)):
+                value, vector = np.linalg.eigh(0.5 * (H + H.T))
+                step = vector @ (vector.T @ (root * r) / np.maximum(np.abs(value), 1e-4))
+                step = step / np.maximum(root, 1e-150)
+                step *= min(1.0, 1.0 / np.abs(step).max())
+                old = distance(ln_Y, r), r @ r
+                for _ in range(8):
+                    new = ln_Y + step
+                    r_new, Z_new = residual(new)
+                    if distance(new, r_new) < old[0] or r_new @ r_new < 0.25 * old[1]:
+                        break
+                    step *= 0.3
+                else:
+                    new = None
+                if new is not None:
+                    ln_Y, r, Z = new, r_new, Z_new
+                    continue
+        ln_Y = ln_Y + r
+        r, Z = residual(ln_Y)
+
+    # At the normalised composition, so that its error is of second order in that of ln_Y
+    S = float(np.exp(ln_Y).sum())
+    w = np.exp(ln_Y) / S
+    tpd = float(w @ (-r)) - np.log(S)
+    status = 2 if tpd < TPD_MIN else 1 if converged else 3
+    return Trial(ln_Y, S, tpd, status)
+
+
+def corners(fluid: Fluid) -> list[np.ndarray]:
+    """``ln Y`` of a trial phase rich in each component in turn."""
+    out = []
+    for i in range(fluid.n):
+        w = fluid.z * (1.0 - _CORNER) / max(1.0 - fluid.z[i], 1e-300)
+        w[i] = _CORNER
+        out.append(np.log(w / w.sum()))
+    return out
+
+
+def feed_potential(fluid: Fluid, phase: int = STABLE) -> tuple[np.ndarray, float, int]:
+    """``ln z + ln phi(z)``, the compressibility factor and the phase of the feed."""
+    ln_phi, Z, phase = fluid.ln_phi(fluid.z, phase)
+    return fluid.ln_z + ln_phi, Z, phase
+
+
+def vle_trials(fluid: Fluid, options: FlashOptions) -> tuple[list[Trial], list[Trial]]:
+    """The vapour-like trial, and the liquid-like ones."""
+    d, Z, _ = feed_potential(fluid)
+    ln_K = fluid.ln_k_wilson()
+    vapor = [run_trial(fluid, d, Z, fluid.ln_z + ln_K, VAPOR, options)]
+    starts = [fluid.ln_z - ln_K] + (corners(fluid) if fluid.n > 1 else [])
+    return vapor, [run_trial(fluid, d, Z, u, LIQUID, options) for u in starts]
+
+
+def lle_trials(fluid: Fluid, options: FlashOptions) -> tuple[list[Trial], list[Trial]]:
+    """The trials rich in one of the more volatile components, and those rich in one of the less
+    volatile ones, all liquid like the feed."""
+    d, Z, _ = feed_potential(fluid, LIQUID)
+    if fluid.n == 1:
+        trial = run_trial(fluid, d, Z, fluid.ln_z, LIQUID, options)
+        return [trial], [trial]
+    order = np.argsort(-fluid.ln_k_wilson())
+    starts = corners(fluid)
+    trials = [run_trial(fluid, d, Z, starts[i], LIQUID, options) for i in order]
+    half = fluid.n // 2
+    return trials[:half], trials[half:]
 
 
 def stability_test(
@@ -17,10 +131,13 @@ def stability_test(
     thermo: ThermoModel,
     options: FlashOptions | None = None,
 ) -> tuple[list[int], float, float, dict]:
-    """Michelsen two-sided stability test for vapor-liquid equilibrium.
+    """Michelsen stability test of a single phase at fixed temperature and pressure.
 
-    Tests whether a single-phase mixture will spontaneously split into a
-    vapor phase (Test 1) or a liquid phase (Test 2).
+    The feed is taken at the root of the equation of state with the lower Gibbs energy.  It is
+    unstable if a trial phase lies below the tangent plane to its Gibbs energy, that is, if the
+    trial's mole numbers sum to S > 1.  Test 1 looks for a vapor-like phase, from Wilson's K-values;
+    Test 2 for a liquid-like one, from the inverse of Wilson's K-values and from a phase rich in
+    each component, so it also detects a split into two liquids.
 
     Parameters
     ----------
@@ -34,116 +151,22 @@ def stability_test(
     Returns
     -------
     stability_flags : list[int]
-        Two-element list; each element is:
+        Two-element list, for Test 1 and Test 2:
 
-        * 1 = trivial solution (stable in this direction),
-        * 2 = non-trivial convergence (unstable, split expected),
+        * 1 = stable in this direction (no trial phase with S > 1),
+        * 2 = unstable (a trial phase with S > 1: a split is expected),
         * 3 = maximum iterations reached (inconclusive).
     SL : float
-        Liquid-phase saturation from Test 2.
+        Largest sum of the trial mole numbers in Test 2 (liquid-like).
     SV : float
-        Vapor-phase saturation from Test 1.
+        Sum of the trial mole numbers in Test 1 (vapor-like).
     result : dict
         Human-readable result with keys ``overall``, ``message``,
         ``test1_message``, ``test2_message``, ``SL``, ``SV``.
     """
-    if options is None:
-        options = FlashOptions()
-
-    trivial_eps = options.trivial_solution_max_error
-    conv_eps = options.convergence_max_error
-    max_itr = options.max_iteration
-
-    thermo_liq = copy.copy(thermo)
-    thermo_liq.phase = 1
-    thermo_liq.fugacity_switch = 1
-    thermo_liq.residual_switch = 0
-
-    thermo_vap = copy.copy(thermo)
-    thermo_vap.phase = 2
-    thermo_vap.fugacity_switch = 1
-    thermo_vap.residual_switch = 0
-
-    eosf = thermo.eos
-    composition = mixture.mole_fraction
-    p = mixture.pressure
-    stability_flags = [0, 0]
-    SV = SL = 0.0
-
-    # -------------------------------------------------------------------------
-    # TEST 1: can a vapor-like phase form? (feed treated as liquid)
-    # -------------------------------------------------------------------------
-    _, _, fug_coef, _, _ = eosf(mixture, thermo_liq)
-    mixfug = fug_coef * composition * p
-
-    ki = kval_estimate(mixture)
-    conv_error = 1.0 + conv_eps
-    triv_error = 1.0 + trivial_eps
-    j = 0
-    gas_mix = copy.copy(mixture)
-
-    while (conv_error > conv_eps) and (triv_error > trivial_eps) and (j < max_itr):
-        j += 1
-        Yi = composition * ki
-        SV = float(Yi.sum())
-        yi = Yi / SV
-        gas_mix.mole_fraction = yi
-        _, _, fug_coef, _, _ = eosf(gas_mix, thermo_vap)
-        gasfug = fug_coef * yi * p
-        Ri = mixfug / gasfug * (1.0 / SV)
-        ki = ki * Ri
-        conv_error = float(np.sum((Ri - 1.0) ** 2))
-        pos_ki = ki[ki > 0]
-        triv_error = float(np.sum(np.log(pos_ki) ** 2)) if len(pos_ki) else 0.0
-
-    if triv_error <= trivial_eps:
-        stability_flags[0] = 1
-        t1msg = "Test 1 (vapor-like): trivial solution — no vapor phase forms."
-    elif conv_error <= conv_eps:
-        stability_flags[0] = 2
-        t1msg = "Test 1 (vapor-like): non-trivial convergence — vapor phase can form."
-    else:
-        stability_flags[0] = 3
-        t1msg = "Test 1 (vapor-like): maximum iterations reached — inconclusive."
-
-    # -------------------------------------------------------------------------
-    # TEST 2: can a liquid-like phase form? (feed treated as gas)
-    # -------------------------------------------------------------------------
-    _, _, fug_coef, _, _ = eosf(mixture, thermo_vap)
-    mixfug = fug_coef * composition * p
-
-    ki = kval_estimate(mixture)
-    conv_error = 1.0 + conv_eps
-    triv_error = 1.0 + trivial_eps
-    j = 0
-    liq_mix = copy.copy(mixture)
-
-    while (conv_error > conv_eps) and (triv_error > trivial_eps) and (j < max_itr):
-        j += 1
-        Xi = composition / ki
-        SL = float(Xi.sum())
-        xi = Xi / SL
-        liq_mix.mole_fraction = xi
-        _, _, fug_coef, _, _ = eosf(liq_mix, thermo_liq)
-        liquidfug = fug_coef * xi * p
-        Ri = liquidfug / mixfug * SL
-        ki = ki * Ri
-        conv_error = float(np.sum((Ri - 1.0) ** 2))
-        pos_ki = ki[ki > 0]
-        triv_error = float(np.sum(np.log(pos_ki) ** 2)) if len(pos_ki) else 0.0
-
-    if triv_error <= trivial_eps:
-        stability_flags[1] = 1
-        t2msg = "Test 2 (liquid-like): trivial solution — no liquid phase forms."
-    elif conv_error <= conv_eps:
-        stability_flags[1] = 2
-        t2msg = "Test 2 (liquid-like): non-trivial convergence — liquid phase can form."
-    else:
-        stability_flags[1] = 3
-        t2msg = "Test 2 (liquid-like): maximum iterations reached — inconclusive."
-
-    result = _build_result(stability_flags, SL, SV, t1msg, t2msg, mixture)
-    return stability_flags, SL, SV, result
+    fluid = Fluid(mixture, thermo)
+    trials = vle_trials(fluid, options or FlashOptions())
+    return _report(fluid, trials, "", ("vapor-like", "liquid-like"), ("vapor", "liquid"))
 
 
 def stability_lle_test(
@@ -151,10 +174,10 @@ def stability_lle_test(
     thermo: ThermoModel,
     options: FlashOptions | None = None,
 ) -> tuple[list[int], float, float, dict]:
-    """Michelsen two-sided stability test for liquid-liquid equilibrium.
+    """Michelsen stability test of a liquid against a split into two liquids.
 
-    Tests whether a single liquid phase will spontaneously split into two
-    liquid phases.  Both trial phases are evaluated as liquid (Z-root 1).
+    The feed and the trial phases are all evaluated as liquid (Z-root 1).  The trial phases start
+    rich in each component in turn: the more volatile components in Test 1, the others in Test 2.
 
     Parameters
     ----------
@@ -168,126 +191,36 @@ def stability_lle_test(
     Returns
     -------
     stability_flags : list[int]
-        Two-element list (1=stable, 2=unstable, 3=inconclusive).
+        Two-element list (1=stable, 2=unstable, 3=inconclusive), as for :func:`stability_test`.
     SL : float
-        Phase-B saturation from Test 2.
+        Largest sum of the trial mole numbers in Test 2.
     SV : float
-        Phase-A saturation from Test 1.
+        Largest sum of the trial mole numbers in Test 1.
     result : dict
         Human-readable result dict.
     """
-    if options is None:
-        options = FlashOptions()
-
-    trivial_eps = options.trivial_solution_max_error
-    conv_eps = options.convergence_max_error
-    max_itr = options.max_iteration
-
-    thermo_liq = copy.copy(thermo)
-    thermo_liq.phase = 1
-    thermo_liq.fugacity_switch = 1
-    thermo_liq.residual_switch = 0
-
-    eosf = thermo.eos
-    composition = mixture.mole_fraction
-    p = mixture.pressure
-    stability_flags = [0, 0]
-    SV = SL = 0.0
-
-    # TEST 1
-    _, _, fug_coef, _, _ = eosf(mixture, thermo_liq)
-    mixfug = fug_coef * composition * p
-
-    ki = kval_estimate(mixture)
-    conv_error = 1.0 + conv_eps
-    triv_error = 1.0 + trivial_eps
-    j = 0
-    phase1_mix = copy.copy(mixture)
-
-    while (conv_error > conv_eps) and (triv_error > trivial_eps) and (j < max_itr):
-        j += 1
-        Yi = composition * ki
-        SV = float(Yi.sum())
-        yi = Yi / SV
-        phase1_mix.mole_fraction = yi
-        _, _, fug_coef, _, _ = eosf(phase1_mix, thermo_liq)
-        phase1fug = fug_coef * yi * p
-        Ri = mixfug / phase1fug * (1.0 / SV)
-        ki = ki * Ri
-        conv_error = float(np.sum((Ri - 1.0) ** 2))
-        pos_ki = ki[ki > 0]
-        triv_error = float(np.sum(np.log(pos_ki) ** 2)) if len(pos_ki) else 0.0
-
-    if triv_error <= trivial_eps:
-        stability_flags[0] = 1
-        t1msg = "Test 1 (phase A): trivial solution — no second liquid phase forms."
-    elif conv_error <= conv_eps:
-        stability_flags[0] = 2
-        t1msg = "Test 1 (phase A): non-trivial convergence — second liquid phase can form."
-    else:
-        stability_flags[0] = 3
-        t1msg = "Test 1 (phase A): maximum iterations reached — inconclusive."
-
-    # TEST 2
-    _, _, fug_coef, _, _ = eosf(mixture, thermo_liq)
-    mixfug = fug_coef * composition * p
-
-    ki = kval_estimate(mixture)
-    conv_error = 1.0 + conv_eps
-    triv_error = 1.0 + trivial_eps
-    j = 0
-    phase2_mix = copy.copy(mixture)
-
-    while (conv_error > conv_eps) and (triv_error > trivial_eps) and (j < max_itr):
-        j += 1
-        Xi = composition / ki
-        SL = float(Xi.sum())
-        xi = Xi / SL
-        phase2_mix.mole_fraction = xi
-        _, _, fug_coef, _, _ = eosf(phase2_mix, thermo_liq)
-        phase2fug = fug_coef * xi * p
-        Ri = phase2fug / mixfug * SL
-        ki = ki * Ri
-        conv_error = float(np.sum((Ri - 1.0) ** 2))
-        pos_ki = ki[ki > 0]
-        triv_error = float(np.sum(np.log(pos_ki) ** 2)) if len(pos_ki) else 0.0
-
-    if triv_error <= trivial_eps:
-        stability_flags[1] = 1
-        t2msg = "Test 2 (phase B): trivial solution — no second liquid phase forms."
-    elif conv_error <= conv_eps:
-        stability_flags[1] = 2
-        t2msg = "Test 2 (phase B): non-trivial convergence — second liquid phase can form."
-    else:
-        stability_flags[1] = 3
-        t2msg = "Test 2 (phase B): maximum iterations reached — inconclusive."
-
-    result = _build_result(stability_flags, SL, SV, t1msg, t2msg, mixture, lle=True)
-    return stability_flags, SL, SV, result
+    fluid = Fluid(mixture, thermo)
+    trials = lle_trials(fluid, options or FlashOptions())
+    return _report(fluid, trials, " (LLE)", ("phase A", "phase B"), ("second liquid",) * 2)
 
 
-def _build_result(flags, SL, SV, t1msg, t2msg, mixture, lle=False):
-    label = "(LLE)" if lle else ""
-    T, P = mixture.temperature, mixture.pressure
-    if any(f == 2 for f in flags):
-        overall = "unstable"
-        msg = (f"Mixture is UNSTABLE{' ' + label if label else ''}. "
-               f"{'Liquid-liquid' if lle else 'Vapor-liquid'} split expected "
-               f"at T={T:.2f} K, P={P:.4g} Pa.\n  {t1msg}\n  {t2msg}")
-    elif all(f == 1 for f in flags):
-        overall = "stable"
-        msg = (f"Mixture is stable{' ' + label if label else ''}. "
-               f"No phase split detected at T={T:.2f} K, P={P:.4g} Pa.\n  {t1msg}\n  {t2msg}")
-    else:
-        overall = "inconclusive"
-        msg = (f"Stability result is inconclusive{' ' + label if label else ''} "
-               f"at T={T:.2f} K, P={P:.4g} Pa.\n  {t1msg}\n  {t2msg}")
-
-    return {
-        "overall": overall,
-        "message": msg,
-        "test1_message": t1msg,
-        "test2_message": t2msg,
-        "SL": SL,
-        "SV": SV,
-    }
+def _report(fluid, tests, label, names, phases):
+    flags, sums, messages = [], [], []
+    for k, trials in enumerate(tests):
+        status = {t.status for t in trials}
+        flag = 2 if 2 in status else 3 if 3 in status else 1
+        flags.append(flag)
+        sums.append(max(t.S for t in trials))
+        messages.append(f"Test {k + 1} ({names[k]}): " + {
+            1: f"stable — no {phases[k]} phase forms.",
+            2: f"unstable — a {phases[k]} phase can form.",
+            3: "maximum iterations reached — inconclusive."}[flag])
+    overall = "unstable" if 2 in flags else "inconclusive" if 3 in flags else "stable"
+    state = f"at T={fluid.T:.2f} K, P={fluid.P:.4g} Pa.\n  " + "\n  ".join(messages)
+    message = {
+        "unstable": f"Mixture is UNSTABLE{label}. Phase split expected {state}",
+        "stable": f"Mixture is stable{label}. No phase split detected {state}",
+        "inconclusive": f"Stability result is inconclusive{label} {state}"}[overall]
+    SV, SL = sums
+    return flags, SL, SV, {"overall": overall, "message": message, "test1_message": messages[0],
+                           "test2_message": messages[1], "SL": SL, "SV": SV}

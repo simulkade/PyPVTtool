@@ -12,9 +12,10 @@ class FlashOptions:
     Attributes
     ----------
     accuracy : float
-        Convergence tolerance for VLE/LLE flash (default 1e-7).
+        Convergence tolerance for the flashes and the bubble and dew points: the
+        largest difference in ln(fugacity) between the phases (default 1e-7).
     iteration : int
-        Maximum successive-substitution iterations for flash (default 100).
+        Maximum iterations for the flashes (default 100).
     trivial_solution_max_error : float
         Stability test: sum(log(K)^2) threshold for trivial solution
         detection (default 1e-5).
