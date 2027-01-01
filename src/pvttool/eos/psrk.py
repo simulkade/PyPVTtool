@@ -142,14 +142,17 @@ def eos_vapor_pressure(
     """A pure component's vapour pressure [Pa] at ``T`` [K] by an equation of
     state (default PSRK, i.e. SRK with the Mathias-Copeman alpha function):
     the pressure at which its liquid and vapour fugacity coefficients are
-    equal, by successive substitution ``P <- P phi_L / phi_V``.
+    equal, by Newton's method on ``ln P`` (the slope of ``ln(phi_L / phi_V)`` is
+    ``Z_L - Z_V``).
 
     Raises
     ------
     ValueError
-        If ``T`` is not below the critical temperature, or the iteration does
-        not converge.
+        If ``T`` is not positive or not below the critical temperature, or the
+        iteration does not converge.
     """
+    if T <= 0:
+        raise ValueError(f"{component.name}: T = {T} K is not positive")
     if T >= component.Tc:
         raise ValueError(f"{component.name}: T = {T} K is not below Tc = {component.Tc} K")
     thermo = thermo or ThermoModel(eos=psrkeos)
@@ -157,15 +160,23 @@ def eos_vapor_pressure(
     P = component.Pc * 10.0 ** (7.0 / 3.0 * (1.0 + component.acentric_factor) * (1.0 - 1.0 / Tr))
     mix = Mixture(components=[component], temperature=T, pressure=P)
     mix.mole_fraction = np.array([1.0])
+    # The equation's critical volume (times P / R T), which tells a liquid from a vapour below Tc
+    at_tc = dataclasses.replace(mix, temperature=component.Tc, pressure=component.Pc)
+    v_c = thermo.eos(at_tc, dataclasses.replace(thermo, residual_switch=0))[0] * component.Tc / component.Pc
+    low, high = 0.0, math.inf
     for _ in range(max_iter):
         mix.pressure = P
         phi_l, phi_v, zl, zv = _phis(mix, thermo)
         if abs(zv - zl) < 1e-9:
-            # One root: move toward the two-phase region.
-            P = P * (2.0 if zl > 0.3 else 0.5)
+            # One root: double or halve P until the two-phase region is bracketed, then bisect.
+            if zl * T / P < v_c:
+                high = P
+            else:
+                low = P
+            P = 0.5 * high if low == 0 else 2.0 * low if math.isinf(high) else math.sqrt(low * high)
             continue
         ratio = float(phi_l[0] / phi_v[0])
-        P *= ratio
+        P *= ratio ** (1.0 / (zv - zl))
         if abs(ratio - 1.0) < tol:
             return float(P)
     raise ValueError(f"{component.name}: vapour pressure at {T} K did not converge")

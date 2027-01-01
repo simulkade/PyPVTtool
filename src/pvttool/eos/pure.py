@@ -5,8 +5,8 @@ The functions here take arrays of critical constants and an acentric factor
 (one entry per component) and solve every component at once:
 
 * :func:`saturation_pressure`: the pressure at which the liquid and vapour
-  fugacity coefficients are equal, by successive substitution
-  ``P <- P phi_L / phi_V`` (the same scheme as
+  fugacity coefficients are equal, by Newton's method on ``ln P``, where the
+  slope of ``ln(phi_L / phi_V)`` is ``Z_L - Z_V`` (the same scheme as
   :func:`pvttool.eos.psrk.eos_vapor_pressure`, which solves one database
   component through a :class:`~pvttool.ThermoModel`);
 * :func:`vaporization_enthalpy`: the enthalpy of vaporisation at saturation,
@@ -31,7 +31,7 @@ SRK      1    0    0.480 + 1.574 w - 0.176 w^2 (Soave 1972)
 At low reduced temperature (Tr ~ 0.3-0.5) the liquid root is of order B
 (1e-10 and smaller); it is polished by Newton's method on the cubic so that
 ``ln(Z - B)`` keeps its precision.  A component at or above its critical
-temperature, or one that does not converge, gets NaN.
+temperature or at ``T <= 0``, or one that does not converge, gets NaN.
 """
 
 from __future__ import annotations
@@ -116,6 +116,7 @@ def _h_residual(Z, A, B, a, T_dadT, b, T, u, w):
 def _solve(eos, Tc, Pc, omega, T, tol, max_iter):
     """P_sat, Z_L, Z_V, a, b, T da/dT per component (flat arrays)."""
     u, w = _PARAMS[eos].u, _PARAMS[eos].w
+    T = np.where(T > 0, T, np.nan)
     a, b, T_dadT = _ab(eos, Tc, Pc, omega, T)
     Tr = T / Tc
     ok = np.isfinite(Tc + Pc + omega + T) & (Tc > 0) & (Pc > 0) & (Tr < 1.0)
@@ -123,6 +124,10 @@ def _solve(eos, Tc, Pc, omega, T, tol, max_iter):
     with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
         P = np.where(ok, Pc * 10.0 ** (7.0 / 3.0 * (1.0 + omega) * (1.0 - 1.0 / Tr)), np.nan)
     done = ~ok
+    # Below Tc a single root is the liquid's if its volume is below the critical volume, and P is
+    # then above the two-phase region; otherwise it is the vapour's and P is below the region.
+    v_c = (1.0 + (1.0 - u) * _PARAMS[eos].omega_b) / (3.0 * _PARAMS[eos].omega_b)      # over b
+    low, high = np.zeros(Tc.shape), np.full(Tc.shape, np.inf)
     out_p = np.full(Tc.shape, np.nan)
     out_zl = np.full(Tc.shape, np.nan)
     out_zv = np.full(Tc.shape, np.nan)
@@ -138,10 +143,14 @@ def _solve(eos, Tc, Pc, omega, T, tol, max_iter):
             zl, zv, n_real = _roots(A, B, u, w)
             two = (n_real >= 2) & (zv - zl > 1e-9)
             ratio = np.exp(ln_phi_pure(zl, A, B, u, w) - ln_phi_pure(zv, A, B, u, w))
-        # One root: move toward the two-phase region (a liquid-like root means
-        # P is above the vapour spinodal, a vapour-like one that it is too low).
-        single = ~two
-        p_new = np.where(single, p * np.where(zl > 0.3, 2.0, 0.5), p * ratio)
+            p_new = p * ratio ** (1.0 / (zv - zl))
+        # One root: double or halve P until the two-phase region is bracketed, then bisect.
+        liquid, vapour = ~two & (zl < v_c * B), ~two & (zl >= v_c * B)
+        high[idx[liquid]], low[idx[vapour]] = p[liquid], p[vapour]
+        lo, hi = low[idx], high[idx]
+        with np.errstate(invalid="ignore"):
+            middle = np.where(lo == 0, 0.5 * hi, np.where(np.isinf(hi), 2.0 * lo, np.sqrt(lo * hi)))
+        p_new = np.where(two, p_new, np.where(liquid | vapour, middle, np.nan))
         p_new = np.where(np.isfinite(p_new), p_new, np.nan)
         P[idx] = p_new
         conv = two & np.isfinite(ratio) & (np.abs(ratio - 1.0) < tol)
@@ -177,8 +186,8 @@ def saturation_pressure(Tc, Pc, omega, T, eos: str = "PR", *, tol: float = 1e-10
     Returns
     -------
     np.ndarray
-        The saturation pressure, NaN where ``T >= Tc`` or the iteration did not
-        converge.
+        The saturation pressure, NaN where ``T >= Tc`` or ``T <= 0``, or where the
+        iteration did not converge.
     """
     Tc, Pc, omega, T, shape = _arrays(Tc, Pc, omega, T)
     p, *_ = _solve(eos, Tc, Pc, omega, T, tol, max_iter)
