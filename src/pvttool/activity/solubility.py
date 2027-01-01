@@ -23,13 +23,16 @@ from dataclasses import dataclass
 from typing import Mapping
 
 import numpy as np
-from scipy.optimize import brentq, root
+from scipy.optimize import brentq, minimize_scalar, root
+from scipy.special import expit
 
 from .unifac import _ln_gamma, _setup
 
 #: The composition grid the binary is scanned on: log-spaced in x1 up to 0.5 and in
-#: x2 = 1 − x1 beyond, so both dilute ends are resolved.
+#: x2 = 1 − x1 beyond, so both dilute ends are resolved, and every 0.01 between, where the
+#: gap near a consolute point is narrow.
 _GRID = np.unique(np.concatenate([np.logspace(-16, np.log10(0.5), 161),
+                                  np.linspace(0.105, 0.895, 80),
                                   1.0 - np.logspace(np.log10(0.5), -12, 121)]))
 
 
@@ -46,53 +49,111 @@ class BinarySolubility:
     state: str
 
 
-def _ln_a(s, T, x1):
-    ln_g = _ln_gamma(s, T, np.array([x1, 1.0 - x1]))
-    return np.log(x1) + ln_g[0], np.log1p(-x1) + ln_g[1]
+def _ln_a(s, T, x1, x2=None):
+    """ln of both components' activities at ``x1``, a number or an array.  Give ``x2`` where
+    1 − x1 would lose it to rounding."""
+    x1 = np.asarray(x1, dtype=float)
+    ln_x2 = np.log1p(-x1) if x2 is None else np.log(x2)
+    ln_g = _ln_gamma(s, T, np.stack([x1, 1.0 - x1 if x2 is None else x2], axis=-1))
+    return np.log(x1) + ln_g[..., 0], ln_x2 + ln_g[..., 1]
+
+
+def _lle_bracketed(s, T, i0, i1):
+    """The two liquid phases by bracketing, for a narrow gap near the consolute point, where
+    Newton's method falls into the trivial solution; None if there is no bracket.
+
+    a1 rises with x1 up to the lean spinodal and again from the rich one.  At a level L of
+    ln a1 between its two extremes there is one composition on each branch, and by
+    Gibbs-Duhem the difference of ln a2 between them is monotone in L."""
+    last = len(_GRID) - 1
+    a1 = lambda x: float(_ln_a(s, T, x)[0])  # noqa: E731
+    spinodal = [minimize_scalar(lambda x: sign * a1(x), method="bounded",
+                                bounds=(_GRID[max(i - 1, 0)], _GRID[min(i + 1, last)]),
+                                options={"xatol": 1e-12}).x
+                for sign, i in ((-1, i0), (1, i1 + 1))]
+    low, high = a1(spinodal[1]), min(a1(spinodal[0]), a1(_GRID[-1]))
+    if not a1(_GRID[0]) < low < high:
+        return None
+
+    def phases(level):
+        f = lambda x: a1(x) - level  # noqa: E731
+        ends = []
+        for lo, hi in ((_GRID[0], spinodal[0]), (spinodal[1], _GRID[-1])):
+            f_lo, f_hi = f(lo), f(hi)
+            # at an extreme level one phase is the spinodal itself, to rounding
+            ends.append(lo if f_lo >= 0 else hi if f_hi <= 0
+                        else brentq(f, lo, hi, xtol=1e-16, rtol=1e-14))
+        return ends
+
+    def gap(level):
+        lean, rich = phases(level)
+        return float(_ln_a(s, T, lean)[1] - _ln_a(s, T, rich)[1])
+
+    if gap(low) * gap(high) >= 0:
+        return None
+    lean, rich = phases(brentq(gap, low, high, xtol=1e-15, rtol=1e-14))
+    return (float(lean), float(rich)) if rich - lean > 1e-6 else None
 
 
 def _lle(s, T, ln_a1, ln_a2, unstable):
-    """The two liquid phases, from the grid's unstable region; None if not found."""
+    """The two liquid phases, from the grid's unstable region; None if not found.
+
+    The rich phase is carried by its x2, which can be far below the spacing of numbers
+    near 1 (water saturated with a wax)."""
     i0, i1 = unstable[0], unstable[-1]
 
-    def residual(v):
-        x_lean = 1.0 / (1.0 + np.exp(-v[0]))
-        x_rich = 1.0 / (1.0 + np.exp(-v[1]))
-        a1l, a2l = _ln_a(s, T, x_lean)
-        a1r, a2r = _ln_a(s, T, x_rich)
+    def residual(v):                              # v: each phase's ln(x1/x2)
+        a1l, a2l = _ln_a(s, T, expit(v[0]), expit(-v[0]))
+        a1r, a2r = _ln_a(s, T, expit(v[1]), expit(-v[1]))
         return [a1l - a1r, a2l - a2r]
 
-    logit = lambda x: np.log(x) - np.log1p(-x)  # noqa: E731
     # successive substitution from the dilute ends, the usual start for a strongly
     # immiscible pair; then the grid's spinodal points as a second start
-    x_lean, x_rich = np.exp(ln_a1[-1] - (ln_a1[0] - np.log(_GRID[0]))), 1.0 - np.exp(
-        ln_a2[0] - (ln_a2[-1] - np.log1p(-_GRID[-1])))
-    starts = []
-    xl, xr = np.clip(x_lean, 1e-300, 0.5), np.clip(x_rich, 0.5, 1 - 1e-15)
+    xl = np.clip(np.exp(ln_a1[-1] - (ln_a1[0] - np.log(_GRID[0]))), 1e-300, 0.5)
+    yr = np.clip(np.exp(ln_a2[0] - (ln_a2[-1] - np.log1p(-_GRID[-1]))), 1e-300, 0.5)
     for _ in range(200):
-        a1r, a2r = _ln_a(s, T, xr)
+        a1r, a2r = _ln_a(s, T, 1.0 - yr, yr)
         g1l = _ln_a(s, T, xl)[0] - np.log(xl)
         xl_new = float(np.clip(np.exp(a1r - g1l), 1e-300, 1 - 1e-15))
         a2l = _ln_a(s, T, xl_new)[1]
-        g2r = a2r - np.log1p(-xr)
-        xr_new = float(np.clip(1.0 - np.exp(a2l - g2r), 1e-15, 1 - 1e-15))
-        done = abs(np.log(xl_new / xl)) < 1e-12 and abs(np.log1p(-xr_new) - np.log1p(-xr)) < 1e-12
-        xl, xr = xl_new, xr_new
+        yr_new = float(np.clip(np.exp(a2l - (a2r - np.log(yr))), 1e-300, 1 - 1e-15))
+        done = abs(np.log(xl_new / xl)) < 1e-12 and abs(np.log(yr_new / yr)) < 1e-12
+        xl, yr = xl_new, yr_new
         if done:
             break
-    starts.append((xl, xr))
-    starts.append((_GRID[max(i0 - 1, 0)] / 2.0, (_GRID[min(i1 + 1, len(_GRID) - 1)] + 1.0) / 2.0))
-    for xl, xr in starts:
-        if not (0 < xl < xr < 1):
+    starts = [(xl, yr), (_GRID[max(i0 - 1, 0)] / 2.0,
+                         (1.0 - _GRID[min(i1 + 1, len(_GRID) - 1)]) / 2.0)]
+    for xl, yr in starts:
+        if xl + yr >= 1:
             continue
-        sol = root(residual, [logit(xl), logit(xr)], method="hybr", tol=1e-13)
+        sol = root(residual, [np.log(xl) - np.log1p(-xl), np.log1p(-yr) - np.log(yr)],
+                   method="hybr", tol=1e-13)
         if not sol.success or np.max(np.abs(sol.fun)) > 1e-8:
             continue
-        x_lean = 1.0 / (1.0 + np.exp(-sol.x[0]))
-        x_rich = 1.0 / (1.0 + np.exp(-sol.x[1]))
+        x_lean, x_rich = expit(sol.x)
         if x_lean < _GRID[i0] and x_rich > _GRID[i1] and x_rich - x_lean > 1e-6:
             return float(x_lean), float(x_rich)
-    return None
+    return _lle_bracketed(s, T, i0, i1)
+
+
+def _sle(s, T, ln_f, x_max):
+    """The composition below ``x_max`` at which the solute's activity is exp(ln_f).
+
+    Solved in v = ln x1, where ln a1 = v + ln gamma1 is nearly linear at the dilute end,
+    so that it holds for any solubility, however small."""
+    def f(v):
+        x = np.exp(v)
+        return float(v + _ln_gamma(s, T, np.array([x, 1.0 - x]))[0] - ln_f)
+
+    hi = float(np.log(x_max))
+    if f(hi) <= 0:                       # F = 1 to rounding, in a miscible solvent
+        return x_max
+    step = 1.0
+    lo = min(hi, ln_f - float(_ln_gamma(s, T, np.array([0.0, 1.0]))[0])) - step
+    while f(lo) > 0:                     # ends: ln gamma1 is bounded
+        step *= 2.0
+        lo -= step
+    return float(np.exp(brentq(f, lo, hi, xtol=1e-14)))
 
 
 def binary_solubility(T: float, solute: Mapping[int, int], solvent: Mapping[int, int],
@@ -113,32 +174,29 @@ def binary_solubility(T: float, solute: Mapping[int, int], solvent: Mapping[int,
 
     Raises
     ------
+    ValueError
+        If ``ln_f`` is positive or not finite: above its melting point the solute is a
+        liquid, ``ln_f = 0``.
     UnknownSubgroup, MissingInteraction
         If the table cannot describe the pair.
     """
+    if not (np.isfinite(ln_f) and ln_f <= 0):
+        raise ValueError(f"binary_solubility: ln_f = {ln_f} must be finite and <= 0 "
+                         "(0 for a liquid solute)")
     s = _setup([solute, solvent], variant)
     T = float(T)
-    a = np.array([_ln_a(s, T, x) for x in _GRID])
-    ln_a1, ln_a2 = a[:, 0], a[:, 1]
-    if not np.all(np.isfinite(a)):
+    ln_a1, ln_a2 = _ln_a(s, T, _GRID)
+    if not (np.all(np.isfinite(ln_a1)) and np.all(np.isfinite(ln_a2))):
         return BinarySolubility(np.nan, np.nan, "fail")
     unstable = np.flatnonzero(np.diff(ln_a1) < 0)
     lle = _lle(s, T, ln_a1, ln_a2, unstable) if len(unstable) else None
     if len(unstable) and lle is None:
         return BinarySolubility(np.nan, np.nan, "fail")
     if ln_f < 0:
-        upper = lle[0] if lle else 1.0 - 1e-15
-        if _ln_a(s, T, upper)[0] < ln_f:      # the solute oils out before it crystallises
+        if lle and _ln_a(s, T, lle[0])[0] < ln_f:  # the solute oils out before it crystallises
             return BinarySolubility(lle[0], lle[1], "lle")
-        u = np.log(_GRID[_GRID < upper])
-        f = np.array([_ln_a(s, T, np.exp(v))[0] - ln_f for v in u])
-        above = np.flatnonzero(f >= 0)
-        hi = np.log(upper) if not len(above) else u[above[0]]
-        lo = u[0] if not len(above) or above[0] == 0 else u[above[0] - 1]
-        if _ln_a(s, T, np.exp(lo))[0] - ln_f > 0:
-            return BinarySolubility(np.nan, np.nan, "fail")
-        v = brentq(lambda v: _ln_a(s, T, np.exp(v))[0] - ln_f, lo, hi, xtol=1e-14)
-        return BinarySolubility(float(np.exp(v)), np.nan, "sle")
+        x1 = _sle(s, T, ln_f, lle[0] if lle else 1.0 - 1e-15)
+        return BinarySolubility(x1, np.nan, "sle")
     if lle is None:
         return BinarySolubility(np.nan, np.nan, "miscible")
     return BinarySolubility(lle[0], lle[1], "lle")
