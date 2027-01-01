@@ -101,6 +101,27 @@ def _synonyms() -> dict[str, int]:
 
 
 @functools.lru_cache(maxsize=1)
+def _smiles_index() -> dict[str, int]:
+    """Rows by exact SMILES string from ``identifiers.json``."""
+    rows = _database_index()[1]
+    return {r["smiles"]: rows[cas] for cas, r in _identifiers().items() if r["smiles"] and cas in rows}
+
+
+@functools.lru_cache(maxsize=1)
+def _canonical_smiles_index() -> dict[str, int]:
+    """Rows by RDKit canonical SMILES (called only when ``rdkit`` is installed)."""
+    from rdkit import Chem
+
+    out: dict[str, int] = {}
+    for smi, idx in _smiles_index().items():
+        mol = Chem.MolFromSmiles(smi)
+        if mol is not None:
+            canon = Chem.MolToSmiles(mol, canonical=True)
+            out.setdefault(canon, idx)
+    return out
+
+
+@functools.lru_cache(maxsize=1)
 def _database_index() -> tuple[dict, dict, dict]:
     """Rows by lower-case name, by CAS number, and by lower-case formula (a list of rows)."""
     db = _load_database()
@@ -262,7 +283,20 @@ class Component:
     # Mathias-Copeman constants (c1, c2, c3) of the SRK alpha function, for PSRK;
     # set from the CAS number for a component of the database, unless they are poor
     mathias_copeman: Optional[tuple] = None
+    # Twu (1991) PR alpha constants (L, M, N) and volume translation c [m³/mol], for VTPR;
+    # set from the CAS number for a component of the database, unless they are poor
+    twu_pr: Optional[tuple] = None
+    volume_translation: Optional[float] = None
     smiles: str = ""
+    # Normal melting temperature [K] and enthalpy of fusion at Tm [J/mol]; NaN if unknown
+    Tm: float = math.nan
+    dH_fus: float = math.nan
+
+    def solid_fugacity_ratio(self, T: float, dCp: float = 0.0) -> float:
+        """Natural logarithm of the pure solid/liquid fugacity ratio ``ln(f_S / f_L)`` at ``T`` [K]."""
+        from pvttool.activity.solubility import solid_fugacity_ratio
+
+        return float(solid_fugacity_ratio(T, self.Tm, self.dH_fus, dCp=dCp))
 
     def vapor_pressure(self, T: float) -> float:
         """Return saturation pressure [Pa] at temperature T [K].
@@ -349,6 +383,10 @@ class Component:
         cas: str = "",
         unifac_groups: dict | None = None,
         mathias_copeman: tuple | None = None,
+        Vc: float = math.nan,
+        Tm: float = math.nan,
+        dH_fus: float = math.nan,
+        smiles: str = "",
     ) -> "Component":
         """A component known by its critical constants only (for a cubic
         equation of state); its temperature-dependent correlations are
@@ -369,16 +407,168 @@ class Component:
             UNIFAC subgroups by variant.
         mathias_copeman : tuple, optional
             ``(c1, c2, c3)`` for PSRK.
+        Vc : float, optional
+            Critical molar volume [m³/mol].
+        Tm : float, optional
+            Normal melting temperature [K].
+        dH_fus : float, optional
+            Enthalpy of fusion at ``Tm`` [J/mol].
+        smiles : str, optional
+            SMILES string.
         """
+        from pvttool._constants import R
+
         nan5 = [math.nan] * 5
-        return cls(name=name, formula=formula, MW=MW, Tc=Tc, Pc=Pc, Vc=math.nan,
-                   Zc=math.nan, acentric_factor=acentric_factor, psat_coefs=nan5,
+        Zc = (Pc * Vc / (R * Tc)) if (math.isfinite(Vc) and Vc > 0.0 and math.isfinite(Tc) and Tc > 0.0
+                                       and math.isfinite(Pc) and Pc > 0.0) else math.nan
+        return cls(name=name, formula=formula, MW=MW, Tc=Tc, Pc=Pc, Vc=Vc,
+                   Zc=Zc, acentric_factor=acentric_factor, psat_coefs=nan5,
                    psat_T_range=[math.nan, math.nan], dh_vap_coefs=nan5[:4],
                    dh_vap_T_range=[math.nan, math.nan], cp_liq_eq_num=1,
                    cp_liq_coefs=nan5, cp_liq_T_range=[math.nan, math.nan], cp_ig_eq_num=2,
                    cp_ig_coefs=nan5, cp_ig_T_range=[math.nan, math.nan], dhf_ig=math.nan,
                    dgf_ig=math.nan, ds_ig=math.nan, dh_comb=math.nan, cas=cas,
-                   unifac_groups=dict(unifac_groups or {}), mathias_copeman=mathias_copeman)
+                   unifac_groups=dict(unifac_groups or {}), mathias_copeman=mathias_copeman,
+                   smiles=smiles, Tm=Tm, dH_fus=dH_fus)
+
+    @classmethod
+    def from_smiles(
+        cls,
+        smiles: str,
+        name: str | None = None,
+        *,
+        estimate: bool = True,
+        Tb: float | None = None,
+        Tc: float | None = None,
+        Pc: float | None = None,
+        acentric_factor: float | None = None,
+        Vc: float | None = None,
+        Tm: float | None = None,
+        dH_fus: float | None = None,
+        MW: float | None = None,
+    ) -> "Component":
+        """Resolve a component from a SMILES string.
+
+        Checks the built-in database first (by exact SMILES, and by RDKit canonical SMILES when
+        ``rdkit`` is installed).  On a database miss, uses user-supplied ``(Tc, Pc, acentric_factor)``
+        if all three are given (also assigning UNIFAC groups and RDKit MW/formula when ``ugropy`` /
+        ``rdkit`` are available), otherwise falls back to :func:`pvttool.groups.estimate_component`
+        when ``estimate=True``, or raises ``KeyError`` when ``estimate=False``.
+
+        Raises
+        ------
+        ValueError
+            If ``smiles`` is empty or invalid (when ``rdkit`` is installed).
+        KeyError
+            If not in the database and ``estimate=False`` without full critical constants.
+        """
+        from pvttool._constants import R
+
+        if not isinstance(smiles, str) or not smiles.strip():
+            raise ValueError("from_smiles: smiles must be a non-empty string")
+        smi = smiles.strip()
+
+        idx = _smiles_index().get(smi)
+        if idx is None:
+            try:
+                from rdkit import Chem
+            except ImportError:
+                Chem = None
+            if Chem is not None:
+                mol = Chem.MolFromSmiles(smi)
+                if mol is None:
+                    raise ValueError(f"from_smiles: invalid SMILES {smiles!r}")
+                canon = Chem.MolToSmiles(mol, canonical=True)
+                idx = _canonical_smiles_index().get(canon)
+
+        def _apply_overrides(comp: "Component") -> "Component":
+            changed_crit = False
+            if name is not None:
+                comp.name = name
+            if Tc is not None:
+                comp.Tc = float(Tc)
+                changed_crit = True
+            if Pc is not None:
+                comp.Pc = float(Pc)
+                changed_crit = True
+            if acentric_factor is not None:
+                comp.acentric_factor = float(acentric_factor)
+            if Vc is not None:
+                comp.Vc = float(Vc)
+                changed_crit = True
+            if Tm is not None:
+                comp.Tm = float(Tm)
+            if dH_fus is not None:
+                comp.dH_fus = float(dH_fus)
+            if MW is not None:
+                comp.MW = float(MW)
+            if changed_crit or acentric_factor is not None:
+                comp.mathias_copeman = None
+                comp.twu_pr = None
+                comp.volume_translation = None
+            if changed_crit:
+                comp.Zc = (comp.Pc * comp.Vc / (R * comp.Tc)
+                           if (math.isfinite(comp.Vc) and comp.Vc > 0.0
+                               and math.isfinite(comp.Tc) and comp.Tc > 0.0
+                               and math.isfinite(comp.Pc) and comp.Pc > 0.0)
+                           else math.nan)
+            return comp
+
+        if idx is not None:
+            return _apply_overrides(cls._from_db_index(_load_database(), idx))
+
+        if Tc is not None and Pc is not None and acentric_factor is not None:
+            mw_val = float(MW) if MW is not None else math.nan
+            formula = ""
+            groups: dict = {}
+            r_val, q_val = 0.0, 0.0
+            try:
+                from rdkit import Chem
+                from rdkit.Chem.Descriptors import ExactMolWt
+                from rdkit.Chem.rdMolDescriptors import CalcMolFormula
+
+                mol = Chem.MolFromSmiles(smi)
+                if mol is None:
+                    raise ValueError(f"from_smiles: invalid SMILES {smiles!r}")
+                formula = CalcMolFormula(mol)
+                if MW is None:
+                    mw_val = float(ExactMolWt(mol)) / 1e3
+            except ImportError:
+                pass
+            try:
+                from pvttool.groups import NoGroups, _UGROPY_MODEL, unifac_groups
+
+                for variant in _UGROPY_MODEL:
+                    try:
+                        groups[variant] = unifac_groups(smi, variant)
+                    except NoGroups:
+                        pass
+                r_val, q_val = _size(groups)
+            except ImportError:
+                pass
+            comp = cls.from_critical(
+                name or smi,
+                float(Tc),
+                float(Pc),
+                float(acentric_factor),
+                MW=mw_val,
+                formula=formula,
+                unifac_groups=groups,
+                Vc=math.nan if Vc is None else float(Vc),
+                Tm=math.nan if Tm is None else float(Tm),
+                dH_fus=math.nan if dH_fus is None else float(dH_fus),
+                smiles=smi,
+            )
+            comp.uniquacR, comp.uniquacQ = r_val, q_val
+            return comp
+
+        if estimate:
+            from pvttool.groups import estimate_component
+
+            comp = estimate_component(smi, name=name, Tb=Tb, Tm=Tm, dH_fus=dH_fus)
+            return _apply_overrides(comp)
+
+        raise KeyError(f"SMILES {smiles!r} not found in database")
 
     @classmethod
     def from_database(cls, name: str) -> "Component":
@@ -446,11 +636,13 @@ class Component:
         """
         # here, because eos imports this module
         from pvttool.eos.psrk import POOR_MATHIAS_COPEMAN, mathias_copeman
+        from pvttool.eos.vtpr import POOR_TWU_PR, twu_pr
 
         cas = db["cas"][i]
         known = _identifiers().get(cas, {"smiles": "", "groups": {}})
         groups = _component_groups(known["groups"])
         r, q = _size(groups)
+        tp = None if cas in POOR_TWU_PR else twu_pr(cas)
         return cls(
             name=db["component_name"][i],
             formula=db["component_formula"][i],
@@ -480,4 +672,8 @@ class Component:
             unifac_groups=groups,
             smiles=known["smiles"],
             mathias_copeman=None if cas in POOR_MATHIAS_COPEMAN else mathias_copeman(cas),
+            twu_pr=None if tp is None else tp[:3],
+            volume_translation=None if tp is None else tp[3],
+            Tm=_number(db["Tm"][i]) if "Tm" in db else math.nan,
+            dH_fus=_number(db["dH_fus"][i]) if "dH_fus" in db else math.nan,
         )

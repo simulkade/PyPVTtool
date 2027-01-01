@@ -81,6 +81,8 @@ def compute(data):
         out[f"dh_vap {eos}"] = vaporization_enthalpy(Tc, Pc, w, T, eos)[1]
         out[f"t_boil {eos}"] = boiling_temperature(Tc, Pc, w, eos=eos)
     for v in UNIFAC_VARIANTS:
+        if any(v not in data[n]["groups"] for n in names):
+            continue
         solutes = [_groups(data[n], v) for n in names]
         solvent = [_groups(data["Water"], v), _groups(data["1-Octanol"], v)]
         g, _ = gamma_infinite_many(T, solutes, solvent, COMPOSITIONS, v)

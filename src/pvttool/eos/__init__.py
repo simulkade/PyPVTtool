@@ -8,12 +8,15 @@ from .psrk import (
     mathias_copeman,
     psrkeos,
 )
+from .umr import umr_pru_model, umrprueos
+from .vtpr import twu_pr, vtpr_model, vtpreos
 from .gamma_phi import gamma_phi
 from .pure import boiling_temperature, saturation_pressure, vaporization_enthalpy
 from ._roots import select_z_roots
 
 __all__ = [
-    "preos", "srkeos", "pr78eos", "psrkeos", "ppr78eos", "ppr78_kij", "gamma_phi",
+    "preos", "srkeos", "pr78eos", "psrkeos", "umrprueos", "umr_pru_model",
+    "vtpreos", "vtpr_model", "twu_pr", "ppr78eos", "ppr78_kij", "gamma_phi",
     "eos_vapor_pressure", "fugacity_coefficient_infinite_dilution", "mathias_copeman",
     "saturation_pressure", "vaporization_enthalpy", "boiling_temperature",
     "select_z_roots",

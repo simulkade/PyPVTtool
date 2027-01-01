@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.5.0 (2027-01-01)
+
+Predictive cubic-gE and free-volume activity models, SMILES-first lookup, melting data, and multicomponent
+activity LLE / co-solvent solid solubility.
+
+### Added
+
+* **Wong–Sandler mixing rule (`mixing_rule = 5`)** in `pvttool.mixing_rules`: combines exact quadratic
+  low-pressure second-virial composition dependence with high-pressure `gE` matching. `mix_parameters` now
+  returns `(a, b, alpha_bar, b_bar)` and `eos._cubic.evaluate` handles non-linear and temperature-dependent
+  `b(T, x)` via the Helmholtz residual energy `A^R(T, V)`.
+* **UMR-PRU equation of state (`umrprueos`, `umr_pru_model`)** in `pvttool.eos.umr`: Peng–Robinson (1978)
+  with the Universal Mixing Rule (`mixing_rule = 6`, `q1 = -0.53`), quadratic covolume `b_ij`, and
+  Staverman–Guggenheim + UNIFAC residual `gE` (default table `"PSRK"`).
+* **VTPR equation of state (`vtpreos`, `vtpr_model`, `twu_pr`)** in `pvttool.eos.vtpr`: Volume-Translated
+  Peng–Robinson with the Twu (1991) alpha function and Péneloux-type volume translation (`vtpr_twu.json`,
+  Pina-Martinez et al. 2019; 22 poor rows excluded via `POOR_TWU_PR`, falling back to PR78 Soave and
+  Yamada–Gunn shift), the VTPR mixing rule (`mixing_rule = 7`, `q1 = -0.53087`, `b_ij = ((b_i^3/4 + b_j^3/4)/2)^4/3`),
+  and the residual-only `"VTPR"` UNIFAC table (`form="residual"`). Added optional `volume_shift` support to
+  `eos._cubic.evaluate` and `twu_pr` / `volume_translation` fields to `Component`.
+* **Modified UNIFAC (NIST) (`"NIST"`, `unifac_nist`)**: added the 2015 NIST-evaluated modified UNIFAC table
+  (`data/unifac/nist.json`, fixing `thermo`'s main-group collisions for `CCl4` -> 24 and `ACCl` -> 25),
+  group assignments in `identifiers.json` (413 components; 348 for `"VTPR"` including gases), and SMILES
+  mapping in `pvttool.groups`.
+* **Entropic free-volume UNIFAC (`unifac_fv`, `unifac_fv_gammas`, `unifac_fv_model`)** in
+  `pvttool.activity.unifac`: Elbro–Fredenslund–Rasmussen free-volume combinatorial correction using
+  `v_i - 15.17e-6 * r_i` and `saturated_liquid_volume`.
+* **Melting data in `puredata.json`**: added `Tm` (505 components) and `dH_fus` (487 components) via
+  `scripts/repair_puredata.py` and `scripts/add_chemicals.py`. Added `Component.Tm`, `Component.dH_fus`,
+  and `Component.solid_fugacity_ratio(T, dCp=0.0)`.
+* **SMILES-first component resolution (`Component.from_smiles`)**: checks `identifiers.json` by exact
+  SMILES (and RDKit canonical SMILES when `rdkit` is installed), supports overrides and externally supplied
+  `(Tc, Pc, acentric_factor, Vc, Tm, dH_fus, MW)`, and falls back to `estimate_component`. Extended
+  `Component.from_critical` (`Vc`, `Tm`, `dH_fus`, `smiles`) and `estimate_component` (`Tm`, `dH_fus`).
+* **Multicomponent `activity_lle_flash` and co-solvent `solid_solubility`** in `pvttool.activity.lle`:
+  Michelsen TPD stability testing and Gibbs-monotone two-phase split for arbitrary activity models or UNIFAC
+  tables, reporting infinite-dilution `gamma1`/`gamma2` for trace (`z_i = 0`) components, plus co-solvent SLE
+  with SLLE detection.
+
 ## 0.4.1 (2027-01-01)
 
 Correctness, validation and hygiene fixes from Round-2 auditing.

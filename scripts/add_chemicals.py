@@ -451,6 +451,11 @@ def build_entry(cas, ctx):
         except Exception:
             pass  # an element without a combustion product
 
+    tm_raw = C.Tm(cas)
+    tm_val = float(tm_raw) if (tm_raw is not None and math.isfinite(tm_raw) and 0.0 < float(tm_raw) < 1.1 * Tc) else None
+    hf_raw = C.Hfus(cas)
+    hf_val = float(hf_raw) if (hf_raw is not None and math.isfinite(hf_raw) and 0.0 < float(hf_raw) < 5e5) else None
+
     thermal_src = f"Psat:{psat_src} Hvap:{dhv_src} CpIg:{cpig_src} CpL:{cpl_src}"
 
     return name, {
@@ -481,6 +486,8 @@ def build_entry(cas, ctx):
         "data_source": "chemicals",
         "critical_source": crit_src,
         "thermal_source": thermal_src,
+        "Tm": tm_val,
+        "dH_fus": hf_val,
     }
 
 

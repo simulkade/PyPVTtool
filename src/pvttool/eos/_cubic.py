@@ -96,12 +96,16 @@ def evaluate(
     cubic: Cubic,
     alpha: Callable[[float], np.ndarray],
     kij: Callable[[float], np.ndarray] | None = None,
+    volume_shift: np.ndarray | None = None,
 ) -> tuple[float, float, np.ndarray, float, dict]:
     """Roots, fugacity coefficients and residual properties at the mixture's state.
 
     ``alpha(T)`` gives each component's ``a(T) / a(Tc)``.  The temperature derivatives of the
     mixture's ``a`` are central differences of the whole mixing rule, so they include ``kij(T)`` and
     any activity model.  ``kij(T)``, if given, takes the place of the ``kij`` of the mixture's ``bip``.
+    ``volume_shift``, if given, is a per-component Péneloux translation ``c_i`` [m³/mol] subtracted
+    from the molar volume (shifting ``Z``, ``ln phi_i`` by ``-c_i P / (R T)``, ``HR`` and ``GR`` by
+    ``-c P``, and ``VR`` by ``-c``).
     The return value is that of :func:`pvttool.preos`.
     """
     T, p = mixture.temperature, mixture.pressure
@@ -109,7 +113,7 @@ def evaluate(
     u, w = cubic.u, cubic.w
     bi = cubic.omega_b * R * Tc / Pc
     ac = cubic.omega_a * (R * Tc) ** 2 / Pc
-    Q = {3: cubic.mhv1, 4: cubic.mhv2}.get(thermo.mixing_rule, (0.0, 0.0))
+    Q = {3: cubic.mhv1, 4: cubic.mhv2, 6: cubic.mhv1, 7: cubic.mhv1}.get(thermo.mixing_rule, (0.0, 0.0))
 
     def mix(temperature):
         m = copy.copy(mixture)
@@ -117,7 +121,7 @@ def evaluate(
         return mix_parameters(m, thermo, ac * alpha(temperature), bi, cubic.s1, Q,
                               None if kij is None else kij(temperature))
 
-    a, b, alpha_bar = mix(T)
+    a, b, alpha_bar, b_bar = mix(T)
     A, B = a * p / (R * T) ** 2, b * p / (R * T)
     c = coefficients(A, B, u, w)
     z_liq, z_vap = select_z_roots(np.roots([1.0, *c]), B)
@@ -127,23 +131,54 @@ def evaluate(
     Z = z_liq if thermo.phase == 1 else z_vap
     I = attraction(Z, B, u, w)
 
+    if volume_shift is not None:
+        ci = np.asarray(volume_shift, dtype=float)
+        c_mix = float(np.asarray(mixture.mole_fraction, dtype=float) @ ci)
+        dz = c_mix * p / (R * T)
+        z_liq = z_liq - dz
+        z_vap = z_vap - dz
+    else:
+        ci = None
+        c_mix = 0.0
+
     fugacity = np.zeros(len(bi))
     if thermo.fugacity_switch == 1:
-        fugacity = np.exp(bi / b * (Z - 1.0) - np.log(Z - B) - alpha_bar * I)
+        fugacity = np.exp(b_bar / b * (Z - 1.0) - np.log(Z - B) - alpha_bar * I)
+        if ci is not None:
+            fugacity = fugacity * np.exp(-ci * p / (R * T))
 
     if thermo.residual_switch != 1:
         props = dict.fromkeys(PROPERTIES, float("nan"))
         return z_liq, z_vap, fugacity, props["HR"], props
 
-    a1, a2 = mix(T + _DT)[0], mix(T - _DT)[0]
-    da, d2a = (a1 - a2) / (2.0 * _DT), (a1 - 2.0 * a + a2) / _DT**2
-    HR = R * T * (Z - 1.0) + (T * da - a) / b * I
-    SR = R * np.log(Z - B) + da / b * I
-    Cv_R = T * d2a / b * I
+    (a1, b1), (a2, b2) = mix(T + _DT)[:2], mix(T - _DT)[:2]
+    da = (a1 - a2) / (2.0 * _DT)
     v = Z * R * T / p
     den = v**2 + u * b * v + w * b**2
-    dPdT = R / (v - b) - da / den
+    if b1 == b2 == b:
+        d2a = (a1 - 2.0 * a + a2) / _DT**2
+        HR = R * T * (Z - 1.0) + (T * da - a) / b * I
+        SR = R * np.log(Z - B) + da / b * I
+        Cv_R = T * d2a / b * I
+        dPdT = R / (v - b) - da / den
+    else:
+        def ar_tv(temp, a_t, b_t):
+            return -R * temp * np.log(1.0 - b_t / v) - (a_t / b_t) * attraction(v, b_t, u, w)
+
+        ar0, ar1, ar2 = ar_tv(T, a, b), ar_tv(T + _DT, a1, b1), ar_tv(T - _DT, a2, b2)
+        dar = (ar1 - ar2) / (2.0 * _DT)
+        d2ar = (ar1 - 2.0 * ar0 + ar2) / _DT**2
+        SR = -dar + R * np.log(Z)
+        HR = ar0 - T * dar + R * T * (Z - 1.0)
+        Cv_R = -T * d2ar
+        db = (b1 - b2) / (2.0 * _DT)
+        dPdT = (R / (v - b) + R * T * db / (v - b) ** 2
+                - da / den + a * (u * v + 2.0 * w * b) * db / den**2)
     dPdv = -R * T / (v - b) ** 2 + a * (2.0 * v + u * b) / den**2
-    props = {"HR": HR, "SR": SR, "GR": HR - T * SR, "VR": R * T * (Z - 1.0) / p,
+    VR = R * T * (Z - 1.0) / p
+    if ci is not None:
+        HR = HR - c_mix * p
+        VR = VR - c_mix
+    props = {"HR": HR, "SR": SR, "GR": HR - T * SR, "VR": VR,
              "Cp_R": Cv_R - T * dPdT**2 / dPdv - R, "Cv_R": Cv_R, "dP_dT": dPdT, "dP_dv": dPdv}
     return z_liq, z_vap, fugacity, HR, props

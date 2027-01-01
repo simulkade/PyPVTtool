@@ -86,7 +86,7 @@ All classes are importable directly from `pvttool`.
 
 | Class | Purpose | Constructor |
 |---|---|---|
-| `Component` | Pure-component thermodynamic properties | `Component.from_database("Methane")`, or `Component.from_critical(name, Tc, Pc, acentric_factor)` for a compound that is not in the database |
+| `Component` | Pure-component thermodynamic properties | `Component.from_database("Methane")`, `Component.from_smiles("CCO")`, or `Component.from_critical(name, Tc, Pc, acentric_factor)` for a compound that is not in the database |
 | `BIP` | Binary interaction parameter matrices | `BIP(n)` — initialises all matrices to zero for `n` components |
 | `Mixture` | Multicomponent mixture at T, P | `Mixture(components, temperature, pressure, mole_fraction=None, bip=None)` |
 | `ThermoModel` | EOS + mixing rule + activity model selection | `ThermoModel()` — then override attributes |
@@ -100,9 +100,9 @@ equimolar. Values assigned to `mix.mole_fraction` later are not checked.
 
 | Attribute | Default | Options |
 |---|---|---|
-| `eos` | `preos` | `preos`, `srkeos`, `pr78eos`, `psrkeos`, `ppr78eos`, `gamma_phi` |
-| `activity_model` | `nrtl` | `nrtl`, `wilson`, `uniquac`, `unifac`, `unifac_dortmund`, `unifac_psrk`, `unifac_model(variant)` |
-| `mixing_rule` | `1` | 1 = van der Waals, 2 = Huron–Vidal, 3 = MHV1, 4 = MHV2 |
+| `eos` | `preos` | `preos`, `srkeos`, `pr78eos`, `psrkeos`, `umrprueos`, `umr_pru_model(variant)`, `vtpreos`, `vtpr_model(variant)`, `ppr78eos`, `gamma_phi` |
+| `activity_model` | `nrtl` | `nrtl`, `wilson`, `uniquac`, `unifac`, `unifac_dortmund`, `unifac_nist`, `unifac_psrk`, `unifac_fv`, `unifac_model(variant)`, `unifac_fv_model(variant)` |
+| `mixing_rule` | `1` | 1 = van der Waals, 2 = Huron–Vidal, 3 = MHV1, 4 = MHV2, 5 = Wong–Sandler, 6 = UMR, 7 = VTPR |
 | `phase` | `1` | 1 = liquid Z-root, 2 = vapor Z-root |
 | `fugacity_switch` | `1` | 1 = compute fugacity, 0 = skip |
 | `residual_switch` | `1` | 1 = compute residual properties, 0 = skip (they are NaN); flashes skip them |
@@ -198,6 +198,7 @@ is a dict of residual properties.
 | `srkeos` | Soave–Redlich–Kwong (1972) |
 | `pr78eos` | Peng–Robinson with 1978 alpha correction (better for ω > 0.491) |
 | `psrkeos` | PSRK: SRK + Mathias–Copeman alpha + MHV1 (q1 = −0.64663) + UNIFAC (PSRK table) |
+| `umrprueos` | UMR-PRU: PR78 + quadratic covolume + Universal Mixing Rule + SG/UNIFAC residual (`umr_pru_model(variant)` for other tables) |
 | `ppr78eos` | E-PPR78: `pr78eos` with kij(T) predicted from groups; `ppr78_kij(comps, T)` gives the kij |
 | `gamma_phi` | Not an equation of state, but used as one: `thermo.activity_model` for the liquid, an ideal gas for the vapor |
 
@@ -289,6 +290,7 @@ All share the signature `g_ert, gamma = model(T, x, components, bip)`.
 | `wilson` | Wilson model |
 | `uniquac` | Universal Quasi-Chemical |
 | `unifac`, `unifac_dortmund`, `unifac_psrk`, `unifac_model(variant)` | UNIFAC group contribution: reads `Component.unifac_groups[variant]` |
+| `unifac_fv`, `unifac_fv_gammas`, `unifac_fv_model(variant)` | Entropic free-volume UNIFAC (Elbro et al. 1990) for size-asymmetric mixtures |
 
 **UNIFAC** (`pvttool.activity.unifac`) has six parameter tables (`UNIFAC_VARIANTS`),
 each with its references (`unifac_parameters(variant).references`): `"UNIFAC"`
@@ -380,7 +382,10 @@ binary_solubility(298.15, butanol, water, nrtl, bip=bip)    # state "lle"
 ```
 
 If a model predicts three liquids (NRTL with a large α can), the result is the gap nearest to the pure
-solvent.
+solvent. For database components, `Component.Tm` and `Component.dH_fus` are populated and
+`Component.solid_fugacity_ratio(T)` computes `ln_f`. For multicomponent liquid–liquid equilibrium and
+co-solvent solid solubility (with SLLE detection), use `activity_lle_flash(T, z, components, model, bip)`
+and `solid_solubility(T, solute, solvents, x_solvent, model=...)`.
 
 ### Partition coefficients
 
@@ -412,6 +417,8 @@ K_oa = 1 / air_water_partition(298.15, g_o, v_o, 12690.0)   # K_ow = K_oa K_aw
 | 2 | Huron–Vidal (HV) | Requires activity model |
 | 3 | Modified HV-1 (MHV1) | Requires activity model (PSRK: its own q1) |
 | 4 | Modified HV-2 (MHV2) | Requires activity model |
+| 5 | Wong–Sandler (WS) | Requires activity model and `kij`; matches quadratic second virial coefficient |
+| 6 | Universal Mixing Rule (UMR) | Requires activity model; uses quadratic covolume `b_ij` |
 
 ### Convenience functions
 

@@ -125,3 +125,25 @@ def test_raw_groups_caches_by_ugropy_model():
         unifac_groups("CCCOCCO", variant)
     info = _raw_groups.cache_info()
     assert info.misses == 2 and info.hits == 3
+
+
+def test_from_smiles_fallback_and_external_constants():
+    # Fallback to estimate_component with Tm / dH_fus passed through.
+    c = Component.from_smiles("CCCOCCO", name="2-propoxyethanol", Tb=424.5, Tm=200.0, dH_fus=9000.0)
+    assert c.name == "2-propoxyethanol" and c.Tm == 200.0 and c.dH_fus == 9000.0
+    assert "UNIFAC" in c.unifac_groups
+
+    # External critical constants bypass Joback (e.g. C30, which Joback rejects).
+    c30 = Component.from_smiles(
+        "C" * 30, name="n-triacontane",
+        Tc=843.0, Pc=8.0e5, acentric_factor=1.28, Tm=339.0, dH_fus=69000.0,
+    )
+    assert c30.name == "n-triacontane" and c30.Tc == 843.0 and c30.Tm == 339.0 and c30.dH_fus == 69000.0
+    assert c30.unifac_groups["UNIFAC"] == {1: 2, 2: 28}
+
+
+def test_estimate_component_validates_tm_and_dh_fus():
+    with pytest.raises(ValueError, match="Tm"):
+        estimate_component("CCCCCCC", Tm=-10.0)
+    with pytest.raises(ValueError, match="dH_fus"):
+        estimate_component("CCCCCCC", dH_fus=-100.0)

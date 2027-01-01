@@ -14,13 +14,19 @@ interaction parameters in ``data/unifac/`` (written by
   public matrix of Constantinescu and Gmehling 2016);
 * ``"Dortmund 2.0"``: modified UNIFAC's groups, the matrix completed by machine
   learning (Hayer et al. 2025);
+* ``"NIST"``: modified UNIFAC (NIST) (Kang et al. 2011, 2015), using the Dortmund
+  combinatorial form and the NIST-evaluated parameter matrix;
+* ``"VTPR"``: the residual-only modified UNIFAC table of the VTPR equation of
+  state (Ahlers and Gmehling 2001, 2002; Schmid and Gmehling 2012, 2016);
 * ``"PSRK"``: the gE model of the PSRK equation of state (Holderbaum and
   Gmehling 1991; Horstmann et al. 2005).
 
 The original form (UNIFAC, LLE, 2.0, PSRK) has the Staverman-Guggenheim
-combinatorial part; the Dortmund form takes ``r^(3/4)`` in its volume
-fraction.  The residual part's ``Psi_mn = exp(-(a + b T + c T^2) / T)``,
-with ``b = c = 0`` in the original and LLE tables.
+combinatorial part; the Dortmund form (Dortmund, Dortmund 2.0, NIST) takes
+``r^(3/4)`` in its volume fraction; the residual form (VTPR) omits the
+combinatorial part entirely (subgroup ``R = 0``).  The residual part's
+``Psi_mn = exp(-(a + b T + c T^2) / T)``, with ``b = c = 0`` in the original
+and LLE tables.
 
 A component's groups are a mapping ``{subgroup number: count}`` in its
 variant's numbering (:func:`pvttool.groups.unifac_groups` gives them from a
@@ -52,6 +58,8 @@ UNIFAC_VARIANTS = {
     "UNIFAC 2.0": "unifac_2",
     "Dortmund": "dortmund",
     "Dortmund 2.0": "dortmund_2",
+    "NIST": "nist",
+    "VTPR": "vtpr",
     "PSRK": "psrk",
 }
 
@@ -100,7 +108,7 @@ class UnifacParameters:
     variant : str
         The variant's name (a key of :data:`UNIFAC_VARIANTS`).
     form : str
-        ``"original"`` or ``"dortmund"``.
+        ``"original"``, ``"dortmund"``, or ``"residual"``.
     subgroups : dict[int, Subgroup]
     main_groups : dict[int, str]
         Main group names by number.
@@ -250,7 +258,9 @@ def _setup(groups: Sequence[Mapping[int, int]], variant) -> _Setup:
     R = np.array([s.R for s in sg])
     Q = np.array([s.Q for s in sg])
     r, q = nu @ R, nu @ Q
-    if np.any(r <= 0.0) or np.any(q <= 0.0):
+    if np.any(q <= 0.0) or (p.form != "residual" and np.any(r <= 0.0)):
+        if p.form == "residual":
+            raise UnifacError(f"{p.variant}: every component must have positive surface area q")
         raise UnifacError(f"{p.variant}: every component must have positive volume r and area q")
     n = len(sg)
     a, b, c = np.zeros((n, n)), np.zeros((n, n)), np.zeros((n, n))
@@ -272,8 +282,37 @@ def _setup(groups: Sequence[Mapping[int, int]], variant) -> _Setup:
     return _Setup(nu=nu, R=R, Q=Q, r=r, q=q, a=a, b=b, c=c, form=p.form)
 
 
+#: Bondi van der Waals segment volume [m³/mol] used in UNIFAC-FV.
+_VDW_UNIT = 15.17e-6
+
+
+def _ln_gamma_residual(s: _Setup, T: float, x: np.ndarray) -> np.ndarray:
+    """Residual contribution to ``ln gamma``."""
+    psi = _psi(s, T)
+
+    def ln_Gamma(theta: np.ndarray) -> np.ndarray:
+        S = theta @ psi                              # S[., k] = sum_m theta_m psi_mk
+        return s.Q * (1.0 - np.log(S) - (theta / S) @ psi.T)
+
+    return _residual(s, x, ln_Gamma)
+
+
+def _ln_gamma_sg_res(s: _Setup, T: float, x: np.ndarray) -> np.ndarray:
+    """Staverman-Guggenheim term plus UNIFAC residual (no Flory-Huggins term).
+
+    Used by the Universal Mixing Rule (UMR), whose quadratic covolume already accounts
+    for molecular size asymmetry.
+    """
+    V = s.r / (x @ s.r)[..., None]
+    F = s.q / (x @ s.q)[..., None]
+    ln_sg = -5.0 * s.q * (1.0 - V / F + np.log(V / F))
+    return ln_sg + _ln_gamma_residual(s, T, x)
+
+
 def _ln_gamma(s: _Setup, T: float, x: np.ndarray) -> np.ndarray:
     """ln gamma at the compositions ``x``, shape (..., n_components); the same shape."""
+    if s.form == "residual":
+        return _ln_gamma_residual(s, T, x)
     # Combinatorial part
     V = s.r / (x @ s.r)[..., None]
     F = s.q / (x @ s.q)[..., None]
@@ -284,13 +323,7 @@ def _ln_gamma(s: _Setup, T: float, x: np.ndarray) -> np.ndarray:
     else:
         ln_c = 1.0 - V + np.log(V) - 5.0 * s.q * (1.0 - V / F + np.log(V / F))
 
-    psi = _psi(s, T)
-
-    def ln_Gamma(theta: np.ndarray) -> np.ndarray:
-        S = theta @ psi                              # S[., k] = sum_m theta_m psi_mk
-        return s.Q * (1.0 - np.log(S) - (theta / S) @ psi.T)
-
-    return ln_c + _residual(s, x, ln_Gamma)
+    return ln_c + _ln_gamma_residual(s, T, x)
 
 
 def _dln_gamma_dT(s: _Setup, T: float, x: np.ndarray) -> np.ndarray:
@@ -584,5 +617,108 @@ def unifac_model(variant: "str | UnifacParameters" = "UNIFAC"):
 unifac = unifac_model("UNIFAC")
 #: The modified UNIFAC (Dortmund) as an activity model.
 unifac_dortmund = unifac_model("Dortmund")
+#: The modified UNIFAC (NIST) as an activity model.
+unifac_nist = unifac_model("NIST")
 #: The PSRK equation of state's UNIFAC as an activity model.
 unifac_psrk = unifac_model("PSRK")
+
+
+def unifac_fv_gammas(
+    T: float,
+    x: Sequence[float],
+    groups: Sequence[Mapping[int, int]],
+    volumes: Sequence[float],
+    variant: "str | UnifacParameters" = "UNIFAC",
+) -> tuple[float, np.ndarray]:
+    """Activity coefficients by entropic free-volume UNIFAC (Elbro, Fredenslund and Rasmussen 1990).
+
+    Replaces the Flory-Huggins combinatorial term with one based on each component's free volume
+    ``v_i - 15.17e-6 * r_i`` [m³/mol], keeping the UNIFAC residual part.
+
+    Parameters
+    ----------
+    T : float
+        Temperature [K].
+    x : sequence of float, shape (n,)
+        Mole fractions.
+    groups : sequence of mapping
+        Each component's subgroups, ``{subgroup number: count}``.
+    volumes : sequence of float, shape (n,)
+        Liquid molar volumes [m³/mol] at ``T``.
+    variant : str or UnifacParameters
+        One of :data:`UNIFAC_VARIANTS` or an extended table.
+
+    Returns
+    -------
+    g_ert : float
+        Excess Gibbs energy over RT [-].
+    gamma : np.ndarray, shape (n,)
+        Activity coefficients.
+
+    Raises
+    ------
+    ValueError
+        If ``T`` or ``volumes`` are invalid.
+    UnifacError
+        If any component's liquid molar volume is not greater than its van der Waals volume.
+    """
+    x = np.asarray(x, dtype=float)
+    vol = np.asarray(volumes, dtype=float)
+    if vol.ndim != 1 or len(vol) != len(groups):
+        raise ValueError(f"UNIFAC-FV: expected {len(groups)} molar volumes (got shape {vol.shape})")
+    if not np.all(np.isfinite(vol) & (vol > 0.0)):
+        raise ValueError("UNIFAC-FV: molar volumes must be positive and finite [m³/mol]")
+    s = _setup(groups, variant)
+    if s.form == "residual":
+        raise UnifacError(
+            f"{unifac_parameters(variant).variant}: UNIFAC-FV requires subgroup volumes R "
+            "(not a residual-only table)"
+        )
+    v_vdw = _VDW_UNIT * s.r
+    v_fv = vol - v_vdw
+    bad = np.flatnonzero(v_fv <= 0.0)
+    if len(bad):
+        detail = ", ".join(
+            f"component {i} (v={vol[i]:.4g} <= v_vdw={v_vdw[i]:.4g} m³/mol)" for i in bad
+        )
+        raise UnifacError(f"{unifac_parameters(variant).variant} (FV): non-positive free volume for {detail}")
+    V_fv = v_fv / (x @ v_fv)[..., None]
+    ln_c_fv = 1.0 - V_fv + np.log(V_fv)
+    ln_g = ln_c_fv + _ln_gamma_residual(s, float(T), x)
+    return float(x @ ln_g), np.exp(ln_g)
+
+
+def unifac_fv_model(variant: "str | UnifacParameters" = "UNIFAC"):
+    """An entropic free-volume UNIFAC activity model for :class:`~pvttool.ThermoModel`.
+
+    Reads each component's ``unifac_groups[name]`` and estimates pure liquid molar volumes at ``T``
+    with :func:`~pvttool.saturated_liquid_volume`.
+    """
+    from pvttool.volume import saturated_liquid_volume
+
+    p = unifac_parameters(variant)
+    name = p.variant
+
+    def model(T: float, x: np.ndarray, components: list, bip=None) -> tuple[float, np.ndarray]:
+        groups = []
+        volumes = []
+        for c in components:
+            g = (getattr(c, "unifac_groups", None) or {}).get(name)
+            if not g:
+                raise UnifacError(f"{name} (FV): component {c.name!r} has no groups for it "
+                                  f"(Component.unifac_groups[{name!r}])")
+            v = float(saturated_liquid_volume(c.Tc, c.acentric_factor, T, c.Vc))
+            if not (np.isfinite(v) and v > 0.0):
+                raise UnifacError(f"{name} (FV): cannot compute saturated liquid volume for {c.name!r} at T={T!r} K")
+            groups.append(g)
+            volumes.append(v)
+        return unifac_fv_gammas(T, x, groups, volumes, p)
+
+    model.__name__ = f"unifac_fv_{UNIFAC_VARIANTS.get(name, name)}"
+    model.__doc__ = f"Entropic free-volume UNIFAC ({name}) activity model."
+    model.variant = name
+    return model
+
+
+#: Entropic free-volume UNIFAC (original table) as an activity model.
+unifac_fv = unifac_fv_model("UNIFAC")

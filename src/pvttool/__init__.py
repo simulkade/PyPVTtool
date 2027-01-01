@@ -27,11 +27,19 @@ from pvttool.eos.psrk import (
     fugacity_coefficient_infinite_dilution,
     mathias_copeman,
 )
+from pvttool.eos.umr import umr_pru_model, umrprueos
+from pvttool.eos.vtpr import twu_pr, vtpr_model, vtpreos
 
 from pvttool.activity.nrtl import nrtl
 from pvttool.activity.wilson import wilson
 from pvttool.activity.uniquac import uniquac
 from pvttool.activity.partition import air_water_partition, partition_coefficient
+from pvttool.activity.lle import (
+    ActivityLLEResult,
+    SolidSolubility,
+    activity_lle_flash,
+    solid_solubility,
+)
 from pvttool.activity.solubility import (
     BinarySolubility,
     binary_solubility,
@@ -47,6 +55,10 @@ from pvttool.activity.unifac import (
     extend_parameters,
     unifac,
     unifac_dortmund,
+    unifac_nist,
+    unifac_fv,
+    unifac_fv_gammas,
+    unifac_fv_model,
     unifac_psrk,
     unifac_model,
     unifac_gammas,
@@ -83,16 +95,19 @@ __all__ = [
     # Classes
     "Component", "BIP", "Mixture", "ThermoModel", "FlashOptions",
     # EOS
-    "preos", "srkeos", "pr78eos", "psrkeos", "ppr78eos", "ppr78_kij", "gamma_phi",
+    "preos", "srkeos", "pr78eos", "psrkeos", "umrprueos", "umr_pru_model",
+    "vtpreos", "vtpr_model", "twu_pr", "ppr78eos", "ppr78_kij", "gamma_phi",
     "eos_vapor_pressure", "fugacity_coefficient_infinite_dilution", "mathias_copeman",
     # Activity models
     "nrtl", "wilson", "uniquac",
-    "UNIFAC_VARIANTS", "unifac", "unifac_dortmund", "unifac_psrk", "unifac_model",
+    "UNIFAC_VARIANTS", "unifac", "unifac_dortmund", "unifac_nist", "unifac_psrk", "unifac_model",
+    "unifac_fv", "unifac_fv_gammas", "unifac_fv_model",
     "unifac_gammas", "unifac_parameters", "gamma_infinite", "gamma_infinite_many",
     "unifac_excess_enthalpy", "excess_enthalpy_infinite", "excess_enthalpy_infinite_many",
     "extend_parameters", "UnifacParameters", "Subgroup",
     "UnifacError", "UnknownSubgroup", "MissingInteraction",
     "binary_solubility", "BinarySolubility", "solid_fugacity_ratio",
+    "activity_lle_flash", "ActivityLLEResult", "solid_solubility", "SolidSolubility",
     "partition_coefficient", "air_water_partition",
     # Pure-component cubic saturation (vectorised)
     "saturation_pressure", "vaporization_enthalpy", "boiling_temperature",

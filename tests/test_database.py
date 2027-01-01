@@ -11,9 +11,10 @@ import numpy as np
 import pytest
 
 import pvttool
-from pvttool import Component, add_components, eos_vapor_pressure, mathias_copeman
+from pvttool import Component, add_components, eos_vapor_pressure, mathias_copeman, twu_pr
 from pvttool._constants import R
 from pvttool.eos.psrk import POOR_MATHIAS_COPEMAN
+from pvttool.eos.vtpr import POOR_TWU_PR
 
 ROOT = Path(pvttool.__file__).parent
 DB = json.loads((ROOT / "data" / "puredata.json").read_text())
@@ -75,6 +76,49 @@ def test_every_component_but_air_has_its_own_cas_number(database):
 def test_mathias_copeman_constants_are_set():
     assert Component.from_database("Benzene").mathias_copeman == mathias_copeman("71-43-2")
     assert Component.from_database("Air").mathias_copeman is None
+
+
+def test_twu_pr_constants_are_set():
+    b = Component.from_database("Benzene")
+    t = twu_pr("71-43-2")
+    assert t is not None and b.twu_pr == t[:3] and b.volume_translation == t[3]
+    assert Component.from_database("Air").twu_pr is None
+    assert Component.from_database("1,2-Propylene glycol").twu_pr is None
+
+
+@pytest.mark.slow
+def test_poor_twu_pr_constants_are_not_set(database):
+    """Poor: more than 20 % off the database's vapour pressure, and worse than PR78's Soave alpha."""
+    from pvttool import ThermoModel
+    from pvttool.eos._cubic import PR, critical_constants, evaluate, soave_alpha
+    from pvttool.eos.pure import _kappa
+
+    poor = set()
+    for c in database:
+        params = twu_pr(c.cas)
+        if params is None:
+            assert c.twu_pr is None and c.volume_translation is None
+            continue
+        T = max(0.6 * c.Tc, c.psat_T_range[0])
+        if T >= 0.95 * c.Tc:
+            continue
+        L, M, N, _ = params
+
+        def eos_twu(mix, th, L=L, M=M, N=N):
+            Tc, _, _ = critical_constants(mix)
+            return evaluate(mix, th, PR, lambda temp: (temp / Tc) ** (N * (M - 1.0)) * np.exp(L * (1.0 - (temp / Tc) ** (N * M))))
+
+        def eos_pr78(mix, th):
+            Tc, _, w = critical_constants(mix)
+            return evaluate(mix, th, PR, soave_alpha(_kappa("PR78", w), Tc))
+
+        p_db = c.vapor_pressure(T)
+        err_twu = abs(eos_vapor_pressure(c, T, ThermoModel(eos=eos_twu)) / p_db - 1.0)
+        err_soave = abs(eos_vapor_pressure(c, T, ThermoModel(eos=eos_pr78)) / p_db - 1.0)
+        if err_twu > max(0.2, err_soave):
+            poor.add(c.cas)
+        assert c.twu_pr == (None if c.cas in poor else params[:3]), c.name
+    assert poor == POOR_TWU_PR
 
 
 @pytest.mark.slow
@@ -256,8 +300,11 @@ def test_groups_describe_the_molecule(database):
             if variant != "E-PPR78":
                 assert set(groups) <= set(unifac_parameters(variant).subgroups), (c.name, variant)
     water = Component.from_database("Water")
-    assert set(water.unifac_groups) == {"UNIFAC", "UNIFAC 2.0", "UNIFAC-LLE", "Dortmund", "Dortmund 2.0", "PSRK",
-                                        "E-PPR78"}
+    assert set(water.unifac_groups) == {"UNIFAC", "UNIFAC 2.0", "UNIFAC-LLE", "Dortmund", "Dortmund 2.0",
+                                        "NIST", "VTPR", "PSRK", "E-PPR78"}
+    ids = json.loads((ROOT / "data" / "identifiers.json").read_text())["components"]
+    assert sum("NIST" in r["groups"] for r in ids.values()) >= 400
+    assert sum("VTPR" in r["groups"] for r in ids.values()) >= 340
     octane = Component.from_database("n-Octane").unifac_groups
     assert octane["UNIFAC"] == octane["Dortmund 2.0"] == {1: 2, 2: 6}
     assert octane["E-PPR78"] == {"CH3": 2, "CH2": 6}
@@ -280,3 +327,25 @@ def test_psrk_from_names_alone():
 def test_critical_volume_of_hydrazine():
     c = Component.from_database("Hydrazine")
     assert c.Vc == pytest.approx(96.1e-6) and c.Zc == pytest.approx(0.261, abs=1e-3)
+
+
+@pytest.mark.parametrize("name, tm, hfus", [
+    ("Water", 273.15, 6010.0),
+    ("Benzene", 278.65, 9870.0),
+    ("Naphthalene", 353.35, 19010.0),
+    ("Phenol", 314.15, 11510.0),
+])
+def test_melting_properties_in_database(name, tm, hfus):
+    c = Component.from_database(name)
+    assert c.Tm == pytest.approx(tm, abs=0.5)
+    assert c.dH_fus == pytest.approx(hfus, rel=0.05)
+
+
+def test_component_solid_fugacity_ratio():
+    from pvttool import solid_fugacity_ratio
+
+    nap = Component.from_database("Naphthalene")
+    assert nap.solid_fugacity_ratio(298.15) == pytest.approx(
+        float(solid_fugacity_ratio(298.15, nap.Tm, nap.dH_fus)), rel=1e-12
+    )
+    assert nap.solid_fugacity_ratio(nap.Tm + 10.0) == 0.0
