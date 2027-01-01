@@ -14,11 +14,14 @@ src/pvttool/
 │   ├── _cubic.py        the one generic cubic: roots, fugacities, residual properties
 │   ├── pr, pr78, srk    only their constants and alpha functions
 │   ├── psrk.py          PSRK, and helpers that work with any equation of state
+│   ├── ppr78.py         E-PPR78: PR78 with kij(T) from groups
+│   ├── gamma_phi.py     an activity model and an ideal gas, in the form of an equation of state
 │   └── pure.py          saturation of many pure components at once (arrays, no Component)
 ├── mixing_rules.py      a and b of a mixture, and the partial molar alpha
 ├── activity/            nrtl, wilson, uniquac; unifac (six tables); solubility; partition
 ├── volume.py            saturated liquid volume
-├── groups.py            UNIFAC groups from SMILES (needs ugropy)
+├── properties.py        total properties of a phase; volume shift
+├── groups.py            UNIFAC groups and estimated components from SMILES (needs ugropy)
 ├── flash/
 │   ├── _fluid.py        ln phi and its derivatives, for all routines below
 │   ├── stability.py     Michelsen's tangent-plane test, VLE and LLE
@@ -29,7 +32,8 @@ src/pvttool/
 │   └── envelope.py      phase_envelope
 ├── tools.py, auxiliary.py   short helpers
 ├── _constants.py        R and the cubics' critical constants
-└── data/                puredata.json, the UNIFAC tables, Mathias-Copeman constants
+└── data/                puredata.json, identifiers.json (names, SMILES, groups), interactions.json,
+                         ppr78.json, the UNIFAC tables, Mathias-Copeman constants
 scripts/                 write the data files; not needed at run time
 ```
 
@@ -45,6 +49,8 @@ scripts/                 write the data files; not needed at run time
   they hold for kij(T) and for any activity model. The flashes skip them (`residual_switch = 0`).
 * **Failure is never a plausible number.** A function that reports a flag gives NaN with it, one
   that cannot warns, and invalid input raises `ValueError` (`KeyError` for an unknown name).
+* **An out-of-range temperature in a solver's trial step is a failed step**, but an error at the mixture's own
+  temperature (`_fluid.py`, for `gamma_phi` above a critical temperature).
 * **A mole fraction of zero is valid** in every model. This is how infinite dilution is computed.
 * `Mixture` copies its composition but not its `BIP`, which several mixtures can share.
 
@@ -65,6 +71,10 @@ scripts/                 write the data files; not needed at run time
 `puredata.json` stores one list per column. `scripts/repair_puredata.py` corrects the builtin rows and
 `scripts/add_chemicals.py` adds the others; run them in this order. Both can be run again. Sources are in
 the columns `data_source`, `critical_source` and `thermal_source`. Change the scripts, not the JSON.
+
+`scripts/build_identifiers.py` writes `identifiers.json`, `interactions.json` and `ppr78.json`, all by CAS number.
+Run it after adding components. It leaves out what the sources have wrong: ChemSep rows with impossible
+parameters (it prints them), and the zeros that `thermo` has for E-PPR78 pairs without published parameters.
 
 ## Tests
 

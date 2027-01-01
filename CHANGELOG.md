@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.4.0 (not released)
+
+The models work from the components' names, and give total properties. One correction changes results: see below.
+
+### What changes
+
+* **`unifac_groups` gives the published groups where several decompositions are equally small.** It took
+  whichever ugropy found first. Methyl ketones, methyl ethers, methyl sulfides and some amines and ring ethers
+  change: 2-butanone was 2 CH3 + CH2CO and is CH3 + CH2 + CH3CO, and its activity coefficient at infinite dilution in water
+  goes from 55 to 32 (original UNIFAC). Of 1478 random molecules, 99.7 % now agree with DDBST's assignment
+  (before: 92.6 %), and 96.9 % for Dortmund (91.1 %); none of those that agreed before changed. Groups you stored from
+  an earlier version should be computed again.
+* `Component.unifac_groups`, `uniquacR` and `uniquacQ` are filled in for database components; they were empty.
+* `uniquac` raises a `ValueError` if a component has no r or q; it returned NaN.
+* The critical volume of hydrazine is 96.1 cm³/mol (it was 158).
+
+### Added
+
+* **Groups in the database**: UNIFAC for 429 components, Dortmund for 416, PSRK for 460 (with the gases), UNIFAC-LLE for 311 and
+  E-PPR78 for 198. `psrkeos` and the UNIFAC models need names only. Also `Component.smiles`.
+* **Names**: components are also found by other names ("isopropanol", "MTBE", "butane"), `Component.search` finds
+  them by a part of a name, and an unknown name's error suggests similar ones.
+* **`gamma_phi`**: an activity model with an ideal gas, in the form of an equation of state, so every flash, bubble and dew
+  point and stability test works with it.
+* **`ppr78eos`** and `ppr78_kij`: the predictive E-PPR78 equation of state.
+* **`BIP.from_database`**: fitted kij for Peng-Robinson, and NRTL and UNIQUAC parameters, from ChemSep.
+* **`phase_properties`**: density, H, S, G, U, Cp, Cv, speed of sound, Joule-Thomson coefficient, expansivity and
+  compressibility of a phase; and **`volume_shift`**, which brings the median error of liquid volumes at 298 K from 4.5 to 2.5 % for
+  Peng-Robinson and from 15 to 3.2 % for SRK (287 components).
+* **`pvttool.groups.estimate_component`**: a component from its SMILES string, by Joback and Reid's method.
+* The equations of state return `dP_dT` and `dP_dv` with the residual properties.
+
+### Known problems
+
+* The cubics' speed of sound in liquids is 10 to 20 % low for hydrocarbons, and far off for water.
+* `BIP.from_database`: where NRTL and UNIQUAC both have diisopropyl ether and water, they disagree (gE/RT of 0.32 and 0.87 for the
+  equimolar mixture); the NRTL row looks wrong.
+
 ## 0.3.0 (2027-01-01)
 
 New functions for solubility and partitioning. No result of 0.2.0 changes.

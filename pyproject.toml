@@ -1,7 +1,7 @@
 [project]
 name = "pvttool"
-version = "0.3.0"
-description = "Phase equilibria and residual properties by cubic equations of state and UNIFAC"
+version = "0.4.0"
+description = "Phase equilibria and thermodynamic properties by cubic equations of state and UNIFAC"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -14,9 +14,10 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "pytest-cov"]
 # Build-time only: used by scripts/add_chemicals.py to extend the component
-# database, and by scripts/convert_unifac.py to write the UNIFAC tables. Not required to use the library at runtime.
+# database, by scripts/convert_unifac.py to write the UNIFAC tables, and by scripts/build_identifiers.py to
+# write the groups and interaction parameters. Not required to use the library at runtime.
 data = ["chemicals>=1.5", "thermo>=0.6"]
-# UNIFAC groups from a SMILES string (pvttool.groups), by ugropy.
+# UNIFAC groups and estimated properties from a SMILES string (pvttool.groups), by ugropy, whose solver is pulp.
 groups = ["ugropy>=3.2", "pulp"]
 # The plot of examples/02_phase_envelope.py, which also runs without it.
 examples = ["matplotlib>=3.10.9"]
