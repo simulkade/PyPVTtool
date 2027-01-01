@@ -22,12 +22,13 @@ import math
 import pathlib
 
 import numpy as np
-from chemicals import Hfl, serialize_formula
+from chemicals import Hfl, Vc, serialize_formula
 from chemicals.heat_capacity import Cp_data_Perry_Table_153_100 as PERRY_CP
 from chemicals.identifiers import CAS_from_any, pubchem_db
 from chemicals.phase_change import phase_change_data_Perrys2_150 as PERRY_HVAP
 from chemicals.vapor_pressure import Psat_data_Perrys2_8 as PERRY_PSAT
 
+from pvttool._constants import R
 from pvttool.classes.component import _cp_ig_1, _cp_liq_1, _dh_vap, _vapor_pressure
 
 DB_PATH = pathlib.Path(__file__).parent.parent / "src" / "pvttool" / "data" / "puredata.json"
@@ -204,7 +205,18 @@ def restore_digits(db: Database) -> None:
                 db.set(i, label, **new(cas))
 
 
-REPAIRS = (add_cas, unrotate_hvap, repair_propanol, repair_hvap, repair_psat, repair_cp, restore_digits)
+def repair_critical_volume(db: Database) -> None:
+    """Hydrazine: 158 cm3/mol (Zc = 0.43) is 4.9 times the liquid's volume at 298 K, where other liquids have
+    2.7 to 3.2.  PSRK's table has 96.1 (Zc = 0.26, ratio 3.0)."""
+    c = db.columns
+    i = db.row("Hydrazine")
+    if c["Vc"][i] > 1.5e-4:
+        vc = Vc(c["cas"][i], method="PSRK")
+        db.set(i, "", Vc=vc, Zc=c["Pc"][i] * vc / (R * c["Tc"][i]))
+
+
+REPAIRS = (add_cas, unrotate_hvap, repair_propanol, repair_hvap, repair_psat, repair_cp, restore_digits,
+           repair_critical_volume)
 
 
 def main():

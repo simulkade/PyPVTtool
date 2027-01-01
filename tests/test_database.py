@@ -214,3 +214,8 @@ def test_the_repair_script_finds_nothing_left_to_repair(capsys):
     for f in repair["REPAIRS"]:
         f(db)
     assert db.log == [] and db.columns == DB
+
+
+def test_critical_volume_of_hydrazine():
+    c = Component.from_database("Hydrazine")
+    assert c.Vc == pytest.approx(96.1e-6) and c.Zc == pytest.approx(0.261, abs=1e-3)
