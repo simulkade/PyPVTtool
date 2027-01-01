@@ -39,6 +39,10 @@ def uniquac(
     r = bip.uniquac_r if np.any(bip.uniquac_r != 0) else np.array([c.uniquacR for c in components])
     q = bip.uniquac_q if np.any(bip.uniquac_q != 0) else np.array([c.uniquacQ for c in components])
 
+    if not (np.all(r > 0) and np.all(q > 0)):
+        raise ValueError("UNIQUAC needs r and q of every component: set bip.uniquac_r and bip.uniquac_q, "
+                         "or Component.uniquacR and uniquacQ")
+
     A = bip.uniquac_cons + bip.uniquac_tdep * T
     np.fill_diagonal(A, 0.0)
     tau = np.exp(-A / (R * T))           # tau_ii = 1
