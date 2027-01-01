@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (not yet released)
+## 0.2.0 (2027-01-01)
 
 Corrections to the models, the phase-equilibrium routines and the component database. **Many results
 change**; they are listed below, compared with commit `9138e6b`, the last state of 0.1.0.
@@ -162,7 +162,7 @@ Critical compressibility factors are now Pc Vc / (R Tc) and change by more than 
   `UnknownSubgroup` and `MissingInteraction` can be imported from `pvttool`.
 * `unifac_model` takes a table made by `extend_parameters`; this raised `TypeError`.
 * `normalize` takes lists.
-* An MIT licence, continuous integration, `ARCHITECTURE.md` and this file.
+* An MIT licence, `ARCHITECTURE.md` and this file.
 
 ### Fixed
 
