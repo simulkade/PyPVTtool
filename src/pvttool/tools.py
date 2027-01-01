@@ -15,7 +15,8 @@ def add_components(names: list[str]) -> list[Component]:
     Parameters
     ----------
     names : list[str]
-        Component names or chemical formulae (case-insensitive).
+        Component names, CAS numbers or chemical formulae; see
+        :meth:`Component.from_database`.
 
     Returns
     -------

@@ -32,7 +32,7 @@ from pvttool import (
     stability_test, vle_flash, FlashOptions,
 )
 
-# 1. Load components from the built-in database (508 compounds)
+# 1. Load components from the built-in database (506 compounds)
 comps = add_components(["Methane", "Ethane", "n-Decane"])
 
 # 2. Create a mixture at T = 300 K, P = 5 MPa
@@ -239,9 +239,13 @@ uv run python examples/01_vle_flash_methanol_water.py
 
 ## Component database
 
-Pure-component data lives in `src/pvttool/data/puredata.json` (508 compounds) and
-is loaded lazily by `Component.from_database`. Each record carries critical
-properties plus the coefficients for four temperature-dependent correlations:
+Pure-component data lives in `src/pvttool/data/puredata.json` (506 compounds) and
+is loaded lazily by `Component.from_database`, which takes a name, a CAS number or a
+formula, in this order. A formula that several compounds share (`C8H16`) raises a
+`ValueError` that lists them. The CAS number and the Mathias–Copeman constants for PSRK
+are filled in; formation and combustion data that are not known are NaN. Each record
+carries critical properties plus the coefficients for four temperature-dependent
+correlations:
 
 | Property | Equation form |
 |---|---|
@@ -261,6 +265,10 @@ python scripts/add_chemicals.py --dry-run   # preview what would be added
 python scripts/add_chemicals.py             # append to puredata.json
 ```
 
+`scripts/repair_puredata.py` corrects the builtin records, which come from a MATLAB file
+that is no longer available, and documents every correction. It has been applied; running it
+again changes nothing.
+
 A chemical is added if it has real vapor-pressure data plus plausible critical
 properties and a parseable formula. Each correlation is taken from the **best
 available source**, preferring real fitted data and falling back to estimation
@@ -279,7 +287,9 @@ Psat and Watson dHvap), and the fit is rejected if it exceeds a few-percent
 tolerance. Critical properties use the best quality-ranked method (`IUPAC`,
 `MATTHEWS`, `CRC`, then `PSRK`, `PD`, `YAWS`, `WEBBOOK`, `HEOS`), skipping any
 value that fails a plausibility check (this recovers, e.g., phenanthrene, whose
-default source reports a mis-scaled `Tc = 0.869 K`).
+default source reports a mis-scaled `Tc = 0.869 K`). If the sources of Tc and Pc
+disagree or Zc is implausible, Tc, Pc and Vc come from one source instead. The acentric
+factor is replaced by that of the vapor-pressure curve if they differ by more than 0.08.
 
 Provenance is recorded per record: `data_source` (`builtin` vs `chemicals`),
 `critical_source` (method per critical property) and `thermal_source` (source per
