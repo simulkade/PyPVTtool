@@ -7,7 +7,7 @@ Demonstrates:
     - Bubble and dew pressures at a given temperature, including the
       retrograde region between the critical temperature and the cricondentherm
 
-If matplotlib is installed a P-T plot is also produced.
+If matplotlib is installed (pip install "pvttool[examples]") a P-T plot is also produced.
 """
 
 import numpy as np
@@ -26,8 +26,8 @@ from pvttool import (
 # ---------------------------------------------------------------------------
 comps = add_components(["Methane", "Propane"])
 thermo = add_thermo()
-mix = add_mixture(comps, T=300.0, p=1e6)  # T and P are not used by phase_envelope
-mix.mole_fraction = np.array([0.30, 0.70])
+# T and P are not used by phase_envelope
+mix = add_mixture(comps, T=300.0, p=1e6, mole_fraction=[0.30, 0.70])
 
 env = phase_envelope(mix, thermo)
 bubble = env.is_bubble

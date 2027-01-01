@@ -159,7 +159,6 @@ def eos_vapor_pressure(
     Tr = T / component.Tc
     P = component.Pc * 10.0 ** (7.0 / 3.0 * (1.0 + component.acentric_factor) * (1.0 - 1.0 / Tr))
     mix = Mixture(components=[component], temperature=T, pressure=P)
-    mix.mole_fraction = np.array([1.0])
     # The equation's critical volume (times P / R T), which tells a liquid from a vapour below Tc
     at_tc = dataclasses.replace(mix, temperature=component.Tc, pressure=component.Pc)
     v_c = thermo.eos(at_tc, dataclasses.replace(thermo, residual_switch=0))[0] * component.Tc / component.Pc
@@ -199,8 +198,7 @@ def fugacity_coefficient_infinite_dilution(
     """
     thermo = thermo or ThermoModel(eos=psrkeos)
     xs = np.asarray(x_solvent, dtype=float)
-    mix = Mixture(components=[solute, *solvent], temperature=T, pressure=P)
-    mix.mole_fraction = np.concatenate([[0.0], xs / xs.sum()])
+    mix = Mixture([solute, *solvent], T, P, np.concatenate([[0.0], xs / xs.sum()]))
     tl = dataclasses.replace(thermo, phase=1, fugacity_switch=1, residual_switch=0)
     _, _, phi, _, _ = tl.eos(mix, tl)
     return float(phi[0])

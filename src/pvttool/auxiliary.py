@@ -29,13 +29,14 @@ def normalize(v: np.ndarray) -> np.ndarray:
 
     Parameters
     ----------
-    v : np.ndarray
+    v : array_like
         Input vector.
 
     Returns
     -------
     np.ndarray
-        Normalized vector.
+        Normalized vector; ``v`` itself if its sum is not positive.
     """
+    v = np.asarray(v, dtype=float)
     s = v.sum()
     return v / s if s > 0 else v

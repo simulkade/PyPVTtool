@@ -45,7 +45,6 @@ thermo_vap.fugacity_switch = 0
 
 for T in [200, 230, 260, 290, 320, 350, 380]:
     mix = add_mixture(comps, T=float(T), p=P)
-    mix.mole_fraction = np.array([1.0])
 
     # Below Tc (369.83 K): show liquid Z-root; above: vapor Z-root
     thermo = thermo_liq if T < 369.83 else thermo_vap
@@ -64,7 +63,6 @@ print("EOS comparison: liquid propane at 250 K, 10 bar")
 print("=" * 50)
 
 mix_cmp = add_mixture(comps, T=250.0, p=10e5)
-mix_cmp.mole_fraction = np.array([1.0])
 
 for eos_fn, label in [(preos, "PR  "), (srkeos, "SRK "), (pr78eos, "PR78")]:
     t = add_thermo()
@@ -84,7 +82,6 @@ print("=" * 50)
 print("Heat-capacity departures at 250 K, 10 bar (liquid, PR EOS)")
 print("=" * 50)
 mix_cp = add_mixture(comps, T=250.0, p=10e5)
-mix_cp.mole_fraction = np.array([1.0])
 t_cp = add_thermo()
 t_cp.phase = 1
 t_cp.fugacity_switch = 0
