@@ -25,7 +25,15 @@ from pathlib import Path
 import numpy as np
 
 from pvttool._constants import R
-from pvttool.activity.unifac import UnifacError, UnifacParameters, _ln_gamma_residual, _setup, unifac_parameters
+from pvttool._jet import Jet2
+from pvttool.activity.unifac import (
+    UnifacError,
+    UnifacParameters,
+    _ln_gamma_residual,
+    _ln_gamma_residual_dT,
+    _setup,
+    unifac_parameters,
+)
 from pvttool.classes.mixture import Mixture
 from pvttool.classes.thermo_model import ThermoModel
 from pvttool.eos._cubic import PR, coefficients, critical_constants, evaluate, polish
@@ -90,6 +98,13 @@ def _ideal(T, x, components, bip=None):
     return 0.0, np.ones(len(x))
 
 
+def _ideal_dT(T, x, components, bip=None):
+    return Jet2(0.0, 0.0, 0.0), np.ones(len(x))
+
+
+_ideal._dT = _ideal_dT
+
+
 def _vtpr_alpha(components, Tc: np.ndarray, omega: np.ndarray):
     """Per-component Twu (1991) alpha where ``Component.twu_pr`` is set, else PR78 Soave alpha."""
     m = _kappa("PR78", omega)
@@ -105,6 +120,31 @@ def _vtpr_alpha(components, Tc: np.ndarray, omega: np.ndarray):
                 out[i] = tr ** (N * (M - 1.0)) * np.exp(L * (1.0 - tr ** (N * M)))
         return out
 
+    def alpha_dT(T: float) -> Jet2:
+        Tr = T / Tc
+        r = np.sqrt(Tr)
+        u = 1.0 + m * (1.0 - r)
+        u1 = -m * r / (2.0 * T)
+        u2 = m * r / (4.0 * T * T)
+        a0 = u * u
+        a1 = 2.0 * u * u1
+        a2 = 2.0 * (u1 * u1 + u * u2)
+        for i, params in enumerate(twu):
+            if params is not None:
+                L, M, N = params
+                tr = Tr[i]
+                p = N * (M - 1.0)
+                q = N * M
+                trq = tr ** q
+                val = tr ** p * np.exp(L * (1.0 - trq))
+                f1 = (p - L * q * trq) / T
+                f2 = (-p - L * q * (q - 1.0) * trq) / (T * T)
+                a0[i] = val
+                a1[i] = val * f1
+                a2[i] = val * (f1 * f1 + f2)
+        return Jet2(a0, a1, a2)
+
+    alpha._dT = alpha_dT
     return alpha
 
 
@@ -190,6 +230,20 @@ def vtpr_model(variant: "str | UnifacParameters" = "VTPR"):
         x_arr = np.asarray(x, dtype=float)
         ln_g = _ln_gamma_residual(_setup(groups, p), float(T), x_arr)
         return float(x_arr @ ln_g), np.exp(ln_g)
+
+    def ge_model_dT(T: float, x: np.ndarray, components: list, bip=None) -> tuple[Jet2, np.ndarray]:
+        groups = []
+        for c in components:
+            g = (getattr(c, "unifac_groups", None) or {}).get(name)
+            if not g:
+                raise UnifacError(f"VTPR ({name}): component {c.name!r} has no groups for it "
+                                  f"(Component.unifac_groups[{name!r}])")
+            groups.append(g)
+        x_arr = np.asarray(x, dtype=float)
+        ln0, ln1, ln2 = _ln_gamma_residual_dT(_setup(groups, p), float(T), x_arr)
+        return Jet2(float(x_arr @ ln0), float(x_arr @ ln1), float(x_arr @ ln2)), np.exp(ln0)
+
+    ge_model._dT = ge_model_dT
 
     def eos(
         mixture: Mixture,

@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 from pvttool._constants import R
+from pvttool._jet import Jet2, jet_outer, jet_sqrt
 from pvttool.classes.mixture import Mixture
 from pvttool.classes.thermo_model import ThermoModel
 
@@ -141,3 +142,138 @@ def mix_parameters(mixture, thermo, ai, bi, s1, Q, kij=None) -> tuple[float, flo
     alpha_bar = ((q1 * alphai + q2 * (alpha**2 + alphai**2) + ln_gamma + ln_b + bi / b - 1.0)
                  / (q1 + 2.0 * q2 * alpha))
     return float(alpha) * b * R * T, b, alpha_bar, bi
+
+
+def _activity_dT(activity_model, T: float, x: np.ndarray, components, bip) -> tuple[Jet2, np.ndarray]:
+    """``(Jet2(g_ert, dg/dT, d2g/dT2), gamma)``, with central-difference fallback for custom models."""
+    dT_fn = getattr(activity_model, "_dT", None)
+    if dT_fn is not None:
+        return dT_fn(T, x, components, bip)
+    h = min(1e-2, 1e-3 * T)
+    g0, gamma = activity_model(T, x, components, bip)
+    gp = activity_model(T + h, x, components, bip)[0]
+    gm = activity_model(T - h, x, components, bip)[0]
+    return Jet2(float(g0), float((gp - gm) / (2.0 * h)), float((gp - 2.0 * g0 + gm) / (h * h))), gamma
+
+
+def mix_parameters_dT(
+    mixture: Mixture,
+    thermo: ThermoModel,
+    ai: Jet2,
+    bi: np.ndarray,
+    s1: float,
+    Q,
+    kij: Jet2 | np.ndarray | None = None,
+) -> tuple[Jet2, Jet2, np.ndarray, np.ndarray]:
+    """As :func:`mix_parameters`, propagating exact 1st and 2nd temperature derivatives."""
+    T = float(mixture.temperature)
+    T_j = Jet2(T, 1.0, 0.0)
+    RT = R * T_j
+    x = np.asarray(mixture.mole_fraction, dtype=float)
+    bip = mixture.bip
+    rule = thermo.mixing_rule
+
+    def _kij_jet() -> Jet2:
+        if kij is None:
+            k0 = bip.eos_cons + bip.eos_tdep * T
+            k1 = np.array(bip.eos_tdep, dtype=float, copy=True)
+            return Jet2(k0, k1, 0.0)
+        if isinstance(kij, Jet2):
+            return kij
+        return Jet2(np.asarray(kij, dtype=float), 0.0, 0.0)
+
+    if rule == 1:
+        b = float(x @ bi)
+        b_jet = Jet2(b, 0.0, 0.0)
+        k_j = _kij_jet()
+        k_sym = 0.5 * (k_j + k_j.T)
+        aij = jet_sqrt(jet_outer(ai, ai)) * (1.0 - k_sym)
+        a_jet = (x @ aij @ x).as_float()
+        alpha_bar = (2.0 * (aij.v @ x) - a_jet.v * bi / b) / (b * R * T)
+        return a_jet, b_jet, alpha_bar, bi
+
+    if rule not in (2, 3, 4, 5, 6, 7):
+        raise ValueError(f"Unknown mixing_rule {rule!r}; expected 1..7")
+
+    if rule == 5:
+        alphai = ai / (bi * RT)
+        if len(x) == 1 or np.count_nonzero(x > 0) == 1:
+            return (x @ ai).as_float(), Jet2(float(x @ bi), 0.0, 0.0), alphai.v, bi
+        k_j = _kij_jet()
+        k_sym = 0.5 * (k_j + k_j.T)
+        kv = np.array(k_sym.v, dtype=float, copy=True)
+        np.fill_diagonal(kv, 0.0)
+        kd1 = np.array(k_sym.d1, dtype=float, copy=True) if isinstance(k_sym.d1, np.ndarray) else 0.0
+        if isinstance(kd1, np.ndarray):
+            np.fill_diagonal(kd1, 0.0)
+        kd2 = np.array(k_sym.d2, dtype=float, copy=True) if isinstance(k_sym.d2, np.ndarray) else 0.0
+        if isinstance(kd2, np.ndarray):
+            np.fill_diagonal(kd2, 0.0)
+        k_clean = Jet2(kv, kd1, kd2)
+        beta = bi - ai / RT
+        bd1 = beta.d1[:, None] + beta.d1[None, :] if isinstance(beta.d1, np.ndarray) else 0.0
+        bd2 = beta.d2[:, None] + beta.d2[None, :] if isinstance(beta.d2, np.ndarray) else 0.0
+        Bij = 0.5 * Jet2(beta.v[:, None] + beta.v[None, :], bd1, bd2) * (1.0 - k_clean)
+        Qm = (x @ Bij @ x).as_float()
+        g_jet, gamma = _activity_dT(thermo.activity_model, T, x, mixture.components, bip)
+        ln_gamma = np.log(gamma)
+        D = (x @ alphai).as_float() - g_jet / s1
+        denom = 1.0 - D
+        if abs(denom.v) < 1e-14:
+            raise ValueError("Wong-Sandler mixing rule is singular (1 - D == 0)")
+        b_jet = (Qm / denom).as_float()
+        a_jet = (b_jet * D * RT).as_float()
+        alpha_bar = alphai.v - ln_gamma / s1
+        b_bar = (2.0 * (Bij.v @ x) - b_jet.v * (1.0 - alpha_bar)) / denom.v
+        return a_jet, b_jet, alpha_bar, b_bar
+
+    if rule == 6:
+        root_b = np.sqrt(bi)
+        bij = 0.25 * (root_b[:, None] + root_b[None, :]) ** 2
+        b = float(x @ bij @ x)
+        b_bar = 2.0 * (bij @ x) - b
+        g_jet, gamma = _activity_dT(thermo.activity_model, T, x, mixture.components, bip)
+        ln_gamma = np.log(gamma)
+        alphai_v = ai.v / (bi * R * T)
+        q1 = float(Q[0])
+        a_jet = (b * (x @ (ai / bi)) + (b * R / q1) * (T_j * g_jet)).as_float()
+        return a_jet, Jet2(b, 0.0, 0.0), alphai_v + ln_gamma / q1, b_bar
+
+    if rule == 7:
+        b34 = bi ** 0.75
+        bij = (0.5 * (b34[:, None] + b34[None, :])) ** (4.0 / 3.0)
+        b = float(x @ bij @ x)
+        b_bar = 2.0 * (bij @ x) - b
+        g_jet, gamma = _activity_dT(thermo.activity_model, T, x, mixture.components, bip)
+        ln_gamma = np.log(gamma)
+        alphai_v = ai.v / (bi * R * T)
+        q1 = float(Q[0])
+        a_jet = (b * (x @ (ai / bi)) + (b * R / q1) * (T_j * g_jet)).as_float()
+        return a_jet, Jet2(b, 0.0, 0.0), alphai_v + ln_gamma / q1, b_bar
+
+    b = float(x @ bi)
+    g_jet, gamma = _activity_dT(thermo.activity_model, T, x, mixture.components, bip)
+    ln_gamma = np.log(gamma)
+    alphai = ai / (bi * RT)
+
+    if rule == 2:
+        a_jet = (b * (x @ (ai / bi)) - (b * R / s1) * (T_j * g_jet)).as_float()
+        return a_jet, Jet2(b, 0.0, 0.0), alphai.v - ln_gamma / s1, bi
+
+    q1, q2 = float(Q[0]), float(Q[1])
+    ln_b = np.log(b / bi)
+    alphai_v = ai.v / (bi * R * T)
+    rhs = (x @ (q1 * alphai + q2 * (alphai * alphai) + ln_b)).as_float() + g_jet
+    rhs_v = float(x @ (q1 * alphai_v + q2 * alphai_v**2 + ln_b) + g_jet.v)
+    if rule == 3:
+        alpha_j = rhs / q1
+        alpha_v = rhs_v / q1
+    else:
+        disc = q1 * q1 + 4.0 * q2 * rhs
+        alpha_j = (-q1 - jet_sqrt(disc)) / (2.0 * q2) if disc.v > 0.0 else Jet2(-q1 / (2.0 * q2), 0.0, 0.0)
+        alpha_v = (-q1 - np.sqrt(max(q1**2 + 4.0 * q2 * rhs_v, 0.0))) / (2.0 * q2)
+    a_jet = (alpha_j * (b * RT)).as_float()
+    a_jet = Jet2(float(alpha_v) * b * R * T, a_jet.d1, a_jet.d2)
+    alpha_bar = ((q1 * alphai_v + q2 * (alpha_v**2 + alphai_v**2) + ln_gamma + ln_b + bi / b - 1.0)
+                 / (q1 + 2.0 * q2 * alpha_v))
+    return a_jet, Jet2(b, 0.0, 0.0), alpha_bar, bi

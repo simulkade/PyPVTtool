@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.0 (not released)
+
+### Changed
+
+* **Exact analytical / Taylor-jet derivatives in `_cubic.py` and `gamma_phi`** (Phase C item 1):
+  retired the `_DT = 0.1 K` and `_DT = 0.5 K` finite-difference steps in favor of a pure-NumPy
+  2nd-order scalar Taylor jet (`pvttool._jet.Jet2`) and exact `._dT` hooks across:
+  - all built-in activity models (`nrtl`, `wilson`, `uniquac`, all 8 `UNIFAC` variants, `unifac_fv`,
+    and the `UMR-PRU` / `VTPR` `gE` models);
+  - all cubic alpha functions (`soave_alpha`, Mathias–Copeman in `psrk.py`, Twu 1991 in `vtpr.py`),
+    eliminating the Mathias–Copeman $T = T_c$ finite-difference straddling kink;
+  - `ppr78._kij` (also avoiding 3× redundant `|kij| > 1` warnings per `ppr78eos` evaluation);
+  - all 7 mixing rules via `mix_parameters_dT` (including Wong–Sandler `b(T)` via Helmholtz $A^R$);
+  - extended-Antoine `ln Psat` derivatives in `gamma_phi`.
+  Custom user-supplied `activity_model`, `alpha`, `kij`, or overridden `vapor_pressure` callables
+  without `._dT` remain supported via an adaptive central-difference fallback.
+
 ## 0.5.0 (2027-01-01)
 
 Predictive cubic-gE and free-volume activity models, SMILES-first lookup, melting data, and multicomponent

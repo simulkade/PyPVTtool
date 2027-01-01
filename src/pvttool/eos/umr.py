@@ -18,7 +18,15 @@ import dataclasses
 
 import numpy as np
 
-from pvttool.activity.unifac import UnifacError, UnifacParameters, _ln_gamma_sg_res, _setup, unifac_parameters
+from pvttool._jet import Jet2
+from pvttool.activity.unifac import (
+    UnifacError,
+    UnifacParameters,
+    _ln_gamma_sg_res,
+    _ln_gamma_sg_res_dT,
+    _setup,
+    unifac_parameters,
+)
 from pvttool.classes.mixture import Mixture
 from pvttool.classes.thermo_model import ThermoModel
 from pvttool.eos._cubic import PR, critical_constants, evaluate, soave_alpha
@@ -28,6 +36,13 @@ from pvttool.eos.pure import _kappa
 def _ideal(T, x, components, bip=None):
     """The gE model of a single component: none."""
     return 0.0, np.ones(len(x))
+
+
+def _ideal_dT(T, x, components, bip=None):
+    return Jet2(0.0, 0.0, 0.0), np.ones(len(x))
+
+
+_ideal._dT = _ideal_dT
 
 
 def umr_pru_model(variant: "str | UnifacParameters" = "PSRK"):
@@ -57,6 +72,20 @@ def umr_pru_model(variant: "str | UnifacParameters" = "PSRK"):
         x_arr = np.asarray(x, dtype=float)
         ln_g = _ln_gamma_sg_res(_setup(groups, p), float(T), x_arr)
         return float(x_arr @ ln_g), np.exp(ln_g)
+
+    def ge_model_dT(T: float, x: np.ndarray, components: list, bip=None) -> tuple[Jet2, np.ndarray]:
+        groups = []
+        for c in components:
+            g = (getattr(c, "unifac_groups", None) or {}).get(name)
+            if not g:
+                raise UnifacError(f"UMR-PRU ({name}): component {c.name!r} has no groups for it "
+                                  f"(Component.unifac_groups[{name!r}])")
+            groups.append(g)
+        x_arr = np.asarray(x, dtype=float)
+        ln0, ln1, ln2 = _ln_gamma_sg_res_dT(_setup(groups, p), float(T), x_arr)
+        return Jet2(float(x_arr @ ln0), float(x_arr @ ln1), float(x_arr @ ln2)), np.exp(ln0)
+
+    ge_model._dT = ge_model_dT
 
     def eos(
         mixture: Mixture,

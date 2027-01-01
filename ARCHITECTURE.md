@@ -34,6 +34,7 @@ src/pvttool/
 │   └── envelope.py      phase_envelope
 ├── tools.py, auxiliary.py   short helpers
 ├── _constants.py        R and the cubics' critical constants
+├── _jet.py              2nd-order scalar Taylor jets for exact temperature derivatives
 └── data/                puredata.json, identifiers.json (names, SMILES, groups), interactions.json,
                          ppr78.json, the UNIFAC tables, Mathias-Copeman and Twu PR constants
 scripts/                 write the data files; not needed at run time
@@ -47,8 +48,11 @@ scripts/                 write the data files; not needed at run time
   each, so a user's own function works wherever a built-in one does.
 * **One implementation per formula.** A new cubic is a `Cubic` (Ω values, u, w, mixing constants) and
   an alpha function; its fugacities and residual properties come from `_cubic.py`.
-* **Residual properties** take da/dT and d²a/dT² by central differences of the whole mixing rule, so
-  they hold for kij(T) and for any activity model. The flashes skip them (`residual_switch = 0`).
+* **Residual properties** propagate exact 1st and 2nd temperature derivatives via 2nd-order Taylor
+  jets (`_jet.py`) and analytical `._dT` hooks across all built-in alpha functions, mixing rules,
+  E-PPR78 `kij(T)`, activity models and extended-Antoine vapour pressures (falling back to central
+  differences only for custom user-supplied callables without `._dT`). The flashes skip them
+  (`residual_switch = 0`).
 * **Failure is never a plausible number.** A function that reports a flag gives NaN with it, one
   that cannot warns, and invalid input raises `ValueError` (`KeyError` for an unknown name).
 * **An out-of-range temperature in a solver's trial step is a failed step**, but an error at the mixture's own

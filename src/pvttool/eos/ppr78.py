@@ -17,6 +17,7 @@ import warnings
 import numpy as np
 
 from pvttool._constants import R
+from pvttool._jet import Jet2, jet_outer
 from pvttool.classes.mixture import Mixture
 from pvttool.classes.thermo_model import ThermoModel
 from pvttool.eos._cubic import PR, critical_constants, evaluate, soave_alpha
@@ -74,31 +75,59 @@ def _groups(components) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 
 def _kij(components):
-    """``kij(T)`` of the mixture as a function."""
+    """``kij(T)`` of the mixture as a function, with exact ``_dT`` derivatives."""
     Tc = np.array([c.Tc for c in components], dtype=float)
     Pc = np.array([c.Pc for c in components], dtype=float)
     omega = np.array([c.acentric_factor for c in components], dtype=float)
-    alpha = soave_alpha(_kappa("PR78", omega), Tc)
+    m = _kappa("PR78", omega)
+    alpha = soave_alpha(m, Tc)
     X, A, E = _groups(components)
     root_ac, b = np.sqrt(PR.omega_a / Pc) * R * Tc, PR.omega_b * R * Tc / Pc
 
-    def kij(T):
-        if not (math.isfinite(T) and T > 0.0):
-            raise ValueError(f"E-PPR78: temperature must be positive and finite [K] (got {T!r})")
-        M = A * (298.15 / T) ** E
-        XMX = X @ M @ X.T
-        d = np.diag(XMX)
-        groups = d[:, None] + d - 2.0 * XMX       # sum_kl (X_ik - X_jk)(X_il - X_jl) M_kl
-        delta = root_ac * np.sqrt(alpha(T)) / b
-        res = (-0.5 * groups - (delta[:, None] - delta) ** 2) / (2.0 * np.outer(delta, delta))
+    def _warn_kij(T: float, res: np.ndarray) -> None:
         if not np.all(np.isfinite(res)) or np.any(np.abs(res) > 1.0):
             warnings.warn(
                 f"E-PPR78: predicted |kij| exceeds 1.0 at T = {T:.4g} K (max |kij| = {np.nanmax(np.abs(res)):.3g}); "
                 "some group pairs have large temperature exponents and extrapolate poorly far from 298.15 K",
                 RuntimeWarning,
-                stacklevel=2,
+                stacklevel=3,
             )
+
+    def _grp(M: np.ndarray) -> np.ndarray:
+        XMX = X @ M @ X.T
+        d = np.diag(XMX)
+        return d[:, None] + d - 2.0 * XMX       # sum_kl (X_ik - X_jk)(X_il - X_jl) M_kl
+
+    def kij(T):
+        if not (math.isfinite(T) and T > 0.0):
+            raise ValueError(f"E-PPR78: temperature must be positive and finite [K] (got {T!r})")
+        M = A * (298.15 / T) ** E
+        groups = _grp(M)
+        delta = root_ac * np.sqrt(alpha(T)) / b
+        res = (-0.5 * groups - (delta[:, None] - delta) ** 2) / (2.0 * np.outer(delta, delta))
+        _warn_kij(T, res)
         return res
+
+    def kij_dT(T: float) -> Jet2:
+        if not (math.isfinite(T) and T > 0.0):
+            raise ValueError(f"E-PPR78: temperature must be positive and finite [K] (got {T!r})")
+        M0 = A * (298.15 / T) ** E
+        M1 = -E / T * M0
+        M2 = E * (E + 1.0) / (T * T) * M0
+        G = Jet2(_grp(M0), _grp(M1), _grp(M2))
+        r = np.sqrt(T / Tc)
+        u0 = 1.0 + m * (1.0 - r)
+        u1 = -m * r / (2.0 * T)
+        u2 = m * r / (4.0 * T * T)
+        fac = (root_ac / b) * np.where(u0 >= 0.0, 1.0, -1.0)
+        d0, d1, d2 = fac * u0, fac * u1, fac * u2
+        delta = Jet2(d0, d1, d2)
+        diff = Jet2(d0[:, None] - d0, d1[:, None] - d1, d2[:, None] - d2)
+        res = (-0.5 * G - diff * diff) / (2.0 * jet_outer(delta, delta))
+        _warn_kij(T, res.v)
+        return res
+
+    kij._dT = kij_dT
     return kij
 
 

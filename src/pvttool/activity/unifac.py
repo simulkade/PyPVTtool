@@ -48,6 +48,7 @@ from typing import Mapping, Sequence
 import numpy as np
 
 from pvttool._constants import R as R_GAS
+from pvttool._jet import Jet2, jet_log
 
 _DATA = Path(__file__).parent.parent / "data" / "unifac"
 
@@ -326,6 +327,31 @@ def _ln_gamma(s: _Setup, T: float, x: np.ndarray) -> np.ndarray:
     return ln_c + _ln_gamma_residual(s, T, x)
 
 
+def _ln_gamma_dT(s: _Setup, T: float, x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """``ln gamma``, ``d ln gamma / dT`` and ``d2 ln gamma / dT2`` at constant composition."""
+    r0, r1, r2 = _ln_gamma_residual_dT(s, T, x)
+    if s.form == "residual":
+        return r0, r1, r2
+    V = s.r / (x @ s.r)[..., None]
+    F = s.q / (x @ s.q)[..., None]
+    if s.form == "dortmund":
+        r34 = s.r ** 0.75
+        Vp = r34 / (x @ r34)[..., None]
+        ln_c = 1.0 - Vp + np.log(Vp) - 5.0 * s.q * (1.0 - V / F + np.log(V / F))
+    else:
+        ln_c = 1.0 - V + np.log(V) - 5.0 * s.q * (1.0 - V / F + np.log(V / F))
+    return ln_c + r0, r1, r2
+
+
+def _ln_gamma_sg_res_dT(s: _Setup, T: float, x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Staverman-Guggenheim term plus UNIFAC residual, with exact 1st and 2nd T derivatives."""
+    V = s.r / (x @ s.r)[..., None]
+    F = s.q / (x @ s.q)[..., None]
+    ln_sg = -5.0 * s.q * (1.0 - V / F + np.log(V / F))
+    r0, r1, r2 = _ln_gamma_residual_dT(s, T, x)
+    return ln_sg + r0, r1, r2
+
+
 def _dln_gamma_dT(s: _Setup, T: float, x: np.ndarray) -> np.ndarray:
     """d ln gamma / dT [1/K] at constant composition; shapes as in :func:`_ln_gamma`."""
     psi = _psi(s, T)
@@ -337,6 +363,45 @@ def _dln_gamma_dT(s: _Setup, T: float, x: np.ndarray) -> np.ndarray:
         return -s.Q * (dln_S + (theta / S) @ dpsi.T - (theta / S * dln_S) @ psi.T)
 
     return _residual(s, x, dln_Gamma)
+
+
+def _ln_gamma_residual_dT(s: _Setup, T: float, x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Residual ``ln gamma`` and its first two temperature derivatives in one pass."""
+    psi0, psi1, psi2 = _psi_dT(s, T)
+
+    def ln_Gamma_dT(theta: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        S0 = theta @ psi0
+        S1 = theta @ psi1
+        S2 = theta @ psi2
+        lnS1 = S1 / S0
+        lnS2 = S2 / S0 - lnS1 * lnS1
+        w0 = theta / S0
+        w1 = -w0 * lnS1
+        w2 = w0 * (lnS1 * lnS1 - lnS2)
+        g0 = s.Q * (1.0 - np.log(S0) - w0 @ psi0.T)
+        g1 = -s.Q * (lnS1 + w1 @ psi0.T + w0 @ psi1.T)
+        g2 = -s.Q * (lnS2 + w2 @ psi0.T + 2.0 * (w1 @ psi1.T) + w0 @ psi2.T)
+        return g0, g1, g2
+
+    def theta_of(X):
+        t = X * s.Q
+        return t / t.sum(axis=-1, keepdims=True)
+
+    m0, m1, m2 = ln_Gamma_dT(theta_of(x @ s.nu))
+    p0, p1, p2 = ln_Gamma_dT(theta_of(s.nu))
+    return (
+        (s.nu * (m0[..., None, :] - p0)).sum(axis=-1),
+        (s.nu * (m1[..., None, :] - p1)).sum(axis=-1),
+        (s.nu * (m2[..., None, :] - p2)).sum(axis=-1),
+    )
+
+
+def _psi_dT(s: _Setup, T: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """``Psi``, ``dPsi/dT`` and ``d2Psi/dT2`` between subgroups."""
+    psi = _psi(s, T)
+    u1 = s.a / (T * T) - s.c
+    u2 = -2.0 * s.a / (T * T * T)
+    return psi, psi * u1, psi * (u2 + u1 * u1)
 
 
 def _psi(s: _Setup, T: float) -> np.ndarray:
@@ -607,9 +672,22 @@ def unifac_model(variant: "str | UnifacParameters" = "UNIFAC"):
             groups.append(g)
         return unifac_gammas(T, x, groups, p)
 
+    def model_dT(T: float, x: np.ndarray, components: list, bip=None) -> tuple[Jet2, np.ndarray]:
+        groups = []
+        for c in components:
+            g = (getattr(c, "unifac_groups", None) or {}).get(name)
+            if not g:
+                raise UnifacError(f"{name}: component {c.name!r} has no groups for it "
+                                  f"(Component.unifac_groups[{name!r}])")
+            groups.append(g)
+        x_arr = np.asarray(x, dtype=float)
+        ln0, ln1, ln2 = _ln_gamma_dT(_setup(groups, p), float(T), x_arr)
+        return Jet2(float(x_arr @ ln0), float(x_arr @ ln1), float(x_arr @ ln2)), np.exp(ln0)
+
     model.__name__ = f"unifac_{UNIFAC_VARIANTS.get(name, name)}"
     model.__doc__ = f"UNIFAC ({name}) activity model."
     model.variant = name
+    model._dT = model_dT
     return model
 
 
@@ -714,9 +792,63 @@ def unifac_fv_model(variant: "str | UnifacParameters" = "UNIFAC"):
             volumes.append(v)
         return unifac_fv_gammas(T, x, groups, volumes, p)
 
+    def model_dT(T: float, x: np.ndarray, components: list, bip=None) -> tuple[Jet2, np.ndarray]:
+        T_f = float(T)
+        if not (np.isfinite(T_f) and T_f > 0.0):
+            raise ValueError(f"UNIFAC: temperature must be positive and finite [K] (got {T!r})")
+        groups = []
+        Tc_list, w_list, Vc_list = [], [], []
+        for c in components:
+            g = (getattr(c, "unifac_groups", None) or {}).get(name)
+            if not g:
+                raise UnifacError(f"{name} (FV): component {c.name!r} has no groups for it "
+                                  f"(Component.unifac_groups[{name!r}])")
+            tc, w, vc = float(c.Tc), float(c.acentric_factor), float(c.Vc)
+            z = 0.29056 - 0.08775 * w
+            if not (np.isfinite(tc) and np.isfinite(vc) and vc > 0.0 and T_f < tc and np.isfinite(z) and z > 0.0):
+                raise UnifacError(
+                    f"{name} (FV): cannot compute saturated liquid volume for {c.name!r} at T={T!r} K"
+                )
+            groups.append(g)
+            Tc_list.append(tc)
+            w_list.append(w)
+            Vc_list.append(vc)
+        x_arr = np.asarray(x, dtype=float)
+        s = _setup(groups, p)
+        if s.form == "residual":
+            raise UnifacError(
+                f"{name}: UNIFAC-FV requires subgroup volumes R (not a residual-only table)"
+            )
+        Tc = np.array(Tc_list, dtype=float)
+        z = 0.29056 - 0.08775 * np.array(w_list, dtype=float)
+        Vc = np.array(Vc_list, dtype=float)
+        tau = 1.0 - T_f / Tc
+        e = tau ** (2.0 / 7.0)
+        e1 = -(2.0 / 7.0) / Tc * tau ** (-5.0 / 7.0)
+        e2 = -(10.0 / 49.0) / (Tc * Tc) * tau ** (-12.0 / 7.0)
+        lnz = np.log(z)
+        v0 = Vc * (z ** e)
+        v1 = v0 * lnz * e1
+        v2 = v0 * (lnz * e2 + (lnz * e1) ** 2)
+        v_vdw = _VDW_UNIT * s.r
+        v_fv = Jet2(v0 - v_vdw, v1, v2)
+        bad = np.flatnonzero(v_fv.v <= 0.0)
+        if len(bad):
+            detail = ", ".join(
+                f"component {i} (v={v0[i]:.4g} <= v_vdw={v_vdw[i]:.4g} m³/mol)" for i in bad
+            )
+            raise UnifacError(f"{name} (FV): non-positive free volume for {detail}")
+        denom = (x_arr @ v_fv).as_float()
+        V_fv = v_fv / denom
+        ln_c = 1.0 - V_fv + jet_log(V_fv)
+        r0, r1, r2 = _ln_gamma_residual_dT(s, T_f, x_arr)
+        ln0, ln1, ln2 = ln_c.v + r0, ln_c.d1 + r1, ln_c.d2 + r2
+        return Jet2(float(x_arr @ ln0), float(x_arr @ ln1), float(x_arr @ ln2)), np.exp(ln0)
+
     model.__name__ = f"unifac_fv_{UNIFAC_VARIANTS.get(name, name)}"
     model.__doc__ = f"Entropic free-volume UNIFAC ({name}) activity model."
     model.variant = name
+    model._dT = model_dT
     return model
 
 
