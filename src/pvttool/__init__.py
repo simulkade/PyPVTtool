@@ -29,6 +29,7 @@ from pvttool.eos.psrk import (
 from pvttool.activity.nrtl import nrtl
 from pvttool.activity.wilson import wilson
 from pvttool.activity.uniquac import uniquac
+from pvttool.activity.partition import air_water_partition, partition_coefficient
 from pvttool.activity.solubility import (
     BinarySolubility,
     binary_solubility,
@@ -88,6 +89,7 @@ __all__ = [
     "extend_parameters", "UnifacParameters", "Subgroup",
     "UnifacError", "UnknownSubgroup", "MissingInteraction",
     "binary_solubility", "BinarySolubility", "solid_fugacity_ratio",
+    "partition_coefficient", "air_water_partition",
     # Pure-component cubic saturation (vectorised)
     "saturation_pressure", "vaporization_enthalpy", "boiling_temperature",
     # Flash

@@ -1,6 +1,7 @@
 from .nrtl import nrtl
 from .wilson import wilson
 from .uniquac import uniquac
+from .partition import air_water_partition, partition_coefficient
 from .solubility import BinarySolubility, binary_solubility, solid_fugacity_ratio
 from .unifac import (
     UNIFAC_VARIANTS,
@@ -31,4 +32,5 @@ __all__ = [
     "extend_parameters", "UnifacParameters", "Subgroup",
     "UnifacError", "UnknownSubgroup", "MissingInteraction",
     "binary_solubility", "BinarySolubility", "solid_fugacity_ratio",
+    "partition_coefficient", "air_water_partition",
 ]
