@@ -41,36 +41,13 @@ def nrtl(
          + bip.nrtl_tdep2 * T**2
          + bip.nrtl_tdepm1 / T
          + bip.nrtl_tdeplog * np.log(T))
-    alfa = bip.nrtl_alfa
-    N = len(x)
-
-    # Zero diagonal
     np.fill_diagonal(A, 0.0)
+    tau = A / (_R * T)
+    G = np.exp(-bip.nrtl_alfa * tau)     # G_ii = 1
 
-    taw = (A / (_R * T))
-    G = np.exp(-alfa * taw)
-    np.fill_diagonal(G, 0.0)
-
-    if N == 2:
-        t21, t12 = taw[1, 0], taw[0, 1]
-        G21, G12 = G[1, 0], G[0, 1]
-        x1, x2 = x[0], x[1]
-        g_ert = x1 * x2 * (t21 * G21 / (x1 + x2 * G21) + t12 * G12 / (x2 + x1 * G12))
-        gamma = np.array([
-            np.exp(x2**2 * (t21 * (G21 / (x1 + x2 * G21))**2
-                            + t12 * G12 / (x2 + x1 * G12)**2)),
-            np.exp(x1**2 * (t12 * (G12 / (x2 + x1 * G12))**2
-                            + t21 * G21 / (x1 + x2 * G21)**2)),
-        ])
-        return float(g_ert), gamma
-
-    # General N-component case
-    xG = x @ G                           # shape (n,)
-    xGtaw = x @ (G * taw)               # shape (n,)
-    g_ert = float(x @ (xGtaw / xG))
-
-    part1 = xGtaw / xG
-    part2 = (x / xG) @ (G * taw)
-    part3 = (x / xG**2) * (x @ (taw * G)) @ G.T
-    gamma = np.exp(part1 + part2 - part3)
-    return g_ert, gamma
+    # ln gamma_i = C_i/S_i + sum_j x_j G_ij/S_j (tau_ij - C_j/S_j)
+    # with S_j = sum_k x_k G_kj and C_j = sum_k x_k tau_kj G_kj
+    S = x @ G
+    ratio = (x @ (tau * G)) / S
+    ln_gamma = ratio + (tau * G) @ (x / S) - G @ (x * ratio / S)
+    return float(x @ ratio), np.exp(ln_gamma)

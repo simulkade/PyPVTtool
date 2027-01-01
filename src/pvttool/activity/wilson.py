@@ -13,6 +13,11 @@ def wilson(
 ) -> tuple[float, np.ndarray]:
     """Wilson activity coefficient model.
 
+    ``Lambda_ij = wilson_cons[i, j] + wilson_tdep[i, j] * T`` is the dimensionless
+    Wilson parameter itself, not an energy; ``Lambda_ii`` is always 1.  An ideal
+    mixture has every ``Lambda_ij = 1``, so the off-diagonal entries must be set:
+    the zeros a new :class:`~pvttool.BIP` holds do not describe a real mixture.
+
     Parameters
     ----------
     T : float
@@ -32,26 +37,10 @@ def wilson(
     gamma : np.ndarray, shape (n,)
         Activity coefficients.
     """
-    A = bip.wilson_cons + bip.wilson_tdep * T
-    N = len(x)
+    L = bip.wilson_cons + bip.wilson_tdep * T
+    np.fill_diagonal(L, 1.0)
 
-    if N == 2:
-        x1, x2 = x[0], x[1]
-        A12, A21 = A[0, 1], A[1, 0]
-        g_ert = -x1 * np.log(x1 + A12 * x2) - x2 * np.log(x2 + A21 * x1)
-        gamma = np.array([
-            np.exp(-np.log(x1 + A12 * x2)
-                   + x2 * (A12 / (x1 + A12 * x2) - A21 / (A21 * x1 + x2))),
-            np.exp(-np.log(x2 + A21 * x1)
-                   - x1 * (A12 / (x1 + A12 * x2) - A21 / (A21 * x1 + x2))),
-        ])
-        return float(g_ert), gamma
-
-    xA = x @ A                       # shape (n,)  = sum_j x_j A_ji for each i... wait
-    # Actually MATLAB: x*A' = (row vector)*(matrix) which sums over j for each i
-    xAt = x @ A                      # x @ A  where A[i,j] is Lambda_ij
-    g_ert = float(x @ np.log(xAt))
-    part1 = -np.log(xAt) + 1.0
-    part2 = -(x / xAt) @ A
-    gamma = np.exp(part1 + part2)
-    return g_ert, gamma
+    # ln gamma_i = 1 - ln S_i - sum_k x_k Lambda_ki / S_k, S_i = sum_j Lambda_ij x_j
+    S = L @ x
+    ln_gamma = 1.0 - np.log(S) - (x / S) @ L
+    return float(-x @ np.log(S)), np.exp(ln_gamma)

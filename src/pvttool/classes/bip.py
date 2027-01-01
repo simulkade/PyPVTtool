@@ -38,9 +38,10 @@ class BIP:
     nrtl_alfa : np.ndarray, shape (n, n)
         NRTL non-randomness parameter alpha [-].
     wilson_cons : np.ndarray, shape (n, n)
-        Wilson constant interaction parameter [J/mol].
+        Constant part of the Wilson parameter Lambda_ij [-] (not an energy).
     wilson_tdep : np.ndarray, shape (n, n)
-        Wilson temperature-dependent coefficient [J/(mol*K)].
+        Temperature-dependent part of Lambda_ij [1/K]
+        (Lambda_ij = wilson_cons + wilson_tdep * T; Lambda_ii is taken as 1).
     uniquac_cons : np.ndarray, shape (n, n)
         UNIQUAC constant interaction parameter [J/mol].
     uniquac_tdep : np.ndarray, shape (n, n)
