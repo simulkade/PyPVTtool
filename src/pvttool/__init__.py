@@ -4,11 +4,9 @@ Mirrors the MATLAB PVTtool API with Python snake_case naming.
 
 Quick-start example
 -------------------
->>> import numpy as np
 >>> from pvttool import add_components, add_mixture, add_thermo, vle_flash
 >>> comps = add_components(["Methanol", "Water"])
->>> mix = add_mixture(comps, T=350.0, p=101325.0)
->>> mix.mole_fraction = np.array([0.5, 0.5])
+>>> mix = add_mixture(comps, T=350.0, p=101325.0, mole_fraction=[0.5, 0.5])
 >>> y, x, V = vle_flash(mix, add_thermo())
 """
 
@@ -31,8 +29,15 @@ from pvttool.eos.psrk import (
 from pvttool.activity.nrtl import nrtl
 from pvttool.activity.wilson import wilson
 from pvttool.activity.uniquac import uniquac
+from pvttool.activity.solubility import BinarySolubility, binary_solubility
 from pvttool.activity.unifac import (
     UNIFAC_VARIANTS,
+    MissingInteraction,
+    Subgroup,
+    UnifacError,
+    UnifacParameters,
+    UnknownSubgroup,
+    extend_parameters,
     unifac,
     unifac_dortmund,
     unifac_psrk,
@@ -72,6 +77,9 @@ __all__ = [
     "nrtl", "wilson", "uniquac",
     "UNIFAC_VARIANTS", "unifac", "unifac_dortmund", "unifac_psrk", "unifac_model",
     "unifac_gammas", "unifac_parameters", "gamma_infinite", "gamma_infinite_many",
+    "extend_parameters", "UnifacParameters", "Subgroup",
+    "UnifacError", "UnknownSubgroup", "MissingInteraction",
+    "binary_solubility", "BinarySolubility",
     # Pure-component cubic saturation (vectorised)
     "saturation_pressure", "vaporization_enthalpy", "boiling_temperature",
     # Flash
