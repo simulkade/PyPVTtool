@@ -1,0 +1,112 @@
+"""The gamma-phi model: an activity model for the liquid and an ideal gas for the vapour.
+
+It has the form of an equation of state, so the flashes, the bubble and dew points and the stability tests
+work with it.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from pvttool._constants import R
+from pvttool.classes.mixture import Mixture
+from pvttool.classes.thermo_model import ThermoModel
+from pvttool.eos._cubic import PROPERTIES
+from pvttool.volume import saturated_liquid_volume
+
+#: Temperature step [K] of the central differences for the liquid's enthalpy and heat capacity.
+_DT = 0.5
+
+
+class VapourPressureError(ValueError):
+    """A component has no vapour pressure at the temperature."""
+
+
+def _ln_psat(components, T: float) -> np.ndarray:
+    out = []
+    for c in components:
+        if T >= c.Tc:
+            raise VapourPressureError(f"gamma_phi: {c.name} is above its critical temperature ({c.Tc:.5g} K) "
+                                      f"at {T:.5g} K; use an equation of state such as psrkeos")
+        p = c.vapor_pressure(T)
+        if not p > 0.0:
+            raise VapourPressureError(f"gamma_phi: {c.name} has no vapour pressure at {T:.5g} K")
+        out.append(np.log(p))
+    return np.array(out)
+
+
+def _volume(c, T: float) -> float:
+    """Molar volume of the saturated liquid [m³/mol]."""
+    z = 0.29056 - 0.08775 * c.acentric_factor
+    v_c = c.Vc if np.isfinite(c.Vc) else R * c.Tc * z / c.Pc
+    return float(saturated_liquid_volume(c.Tc, c.acentric_factor, T, v_c))
+
+
+def gamma_phi(
+    mixture: Mixture,
+    thermo: ThermoModel,
+) -> tuple[float, float, np.ndarray, float, dict]:
+    """Modified Raoult's law, ``y_i P = x_i gamma_i P_sat,i``, in the form of an equation of state.
+
+    Use it as ``ThermoModel(eos=gamma_phi, activity_model=...)`` with any activity model: ``unifac`` and
+    ``unifac_dortmund`` need no parameters for components of the database, and ``BIP.from_database`` has
+    some for ``nrtl`` and ``uniquac``.  The vapour pressures are the components' own correlations.
+
+    It is for low pressure (up to a few bar) and for components below their critical temperatures.  The
+    vapour is an ideal gas, which is wrong for carboxylic acids (they form dimers), and the effect of pressure on the
+    liquid is left out.  Two liquids are treated as well: :func:`~pvttool.lle_flash` uses the activity model only.
+    There is no critical point, so :func:`~pvttool.phase_envelope` does not apply.
+
+    Parameters
+    ----------
+    mixture : Mixture
+    thermo : ThermoModel
+        Its ``activity_model``, ``phase`` and switches are used.
+
+    Returns
+    -------
+    z_liq, z_vap : float
+        ``P v / R T`` of the liquid (Yamada and Gunn's volumes, additive) and 1.
+    fugacity : np.ndarray, shape (n,)
+        ``gamma_i P_sat,i / P`` of the liquid, or 1.
+    HR : float
+        Enthalpy relative to the ideal gas [J/mol].
+    props : dict
+        As :func:`~pvttool.preos`.  The liquid's ``Cv_R``, ``dP_dT`` and ``dP_dv`` are NaN.
+
+    Raises
+    ------
+    VapourPressureError
+        If a component is at or above its critical temperature, or has no vapour pressure correlation.  It is a
+        ``ValueError``.
+    """
+    T, P = float(mixture.temperature), float(mixture.pressure)
+    x = np.asarray(mixture.mole_fraction, dtype=float)
+    components = mixture.components
+
+    def ln_f(temperature):
+        """``ln(gamma P_sat)``."""
+        if len(components) == 1:
+            return _ln_psat(components, temperature)
+        gamma = thermo.activity_model(temperature, x, components, mixture.bip)[1]
+        return np.log(gamma) + _ln_psat(components, temperature)
+
+    here = ln_f(T)            # for the vapour too, so that the range of the model is the same
+    z_liq = P / (R * T) * float(x @ [_volume(c, T) for c in components])
+    liquid = thermo.phase == 1
+    fugacity = np.zeros(len(x))
+    if thermo.fugacity_switch == 1:
+        fugacity = np.exp(here) / P if liquid else np.ones(len(x))
+    if thermo.residual_switch != 1:
+        props = dict.fromkeys(PROPERTIES, float("nan"))
+    elif not liquid:
+        props = dict.fromkeys(PROPERTIES, 0.0) | {"dP_dT": P / T, "dP_dv": -P**2 / (R * T)}
+    else:
+        up, down = float(x @ ln_f(T + _DT)), float(x @ ln_f(T - _DT))
+        mid = float(x @ here)
+        d1, d2 = (up - down) / (2.0 * _DT), (up - 2.0 * mid + down) / _DT**2
+        HR, GR = -R * T**2 * d1, R * T * (mid - np.log(P))
+        props = {"HR": HR, "SR": (HR - GR) / T, "GR": GR, "VR": R * T * (z_liq - 1.0) / P,
+                 "Cp_R": -R * (2.0 * T * d1 + T**2 * d2),
+                 "Cv_R": float("nan"), "dP_dT": float("nan"), "dP_dv": float("nan")}
+    return z_liq, 1.0, fugacity, props["HR"], props

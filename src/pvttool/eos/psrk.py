@@ -186,15 +186,18 @@ def eos_vapor_pressure(
     Tr = T / component.Tc
     P = component.Pc * 10.0 ** (7.0 / 3.0 * (1.0 + component.acentric_factor) * (1.0 - 1.0 / Tr))
     mix = Mixture(components=[component], temperature=T, pressure=P)
-    # The equation's critical volume (times P / R T), which tells a liquid from a vapour below Tc
-    at_tc = dataclasses.replace(mix, temperature=component.Tc, pressure=component.Pc)
-    v_c = thermo.eos(at_tc, dataclasses.replace(thermo, residual_switch=0))[0] * component.Tc / component.Pc
+    v_c = None
     low, high = 0.0, math.inf
     for _ in range(max_iter):
         mix.pressure = P
         phi_l, phi_v, zl, zv = _phis(mix, thermo)
         if abs(zv - zl) < 1e-9:
             # One root: double or halve P until the two-phase region is bracketed, then bisect.
+            if v_c is None:
+                # The equation's critical volume (times P / R T), which tells a liquid from a vapour below Tc
+                at_tc = dataclasses.replace(mix, temperature=component.Tc, pressure=component.Pc)
+                v_c = (thermo.eos(at_tc, dataclasses.replace(thermo, residual_switch=0))[0]
+                       * component.Tc / component.Pc)
             if zl * T / P < v_c:
                 high = P
             else:

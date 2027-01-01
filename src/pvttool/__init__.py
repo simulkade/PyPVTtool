@@ -20,6 +20,7 @@ from pvttool.eos.pr import preos
 from pvttool.eos.srk import srkeos
 from pvttool.eos.pr78 import pr78eos
 from pvttool.eos.ppr78 import ppr78_kij, ppr78eos
+from pvttool.eos.gamma_phi import gamma_phi
 from pvttool.eos.psrk import (
     psrkeos,
     eos_vapor_pressure,
@@ -81,7 +82,7 @@ __all__ = [
     # Classes
     "Component", "BIP", "Mixture", "ThermoModel", "FlashOptions",
     # EOS
-    "preos", "srkeos", "pr78eos", "psrkeos", "ppr78eos", "ppr78_kij",
+    "preos", "srkeos", "pr78eos", "psrkeos", "ppr78eos", "ppr78_kij", "gamma_phi",
     "eos_vapor_pressure", "fugacity_coefficient_infinite_dilution", "mathias_copeman",
     # Activity models
     "nrtl", "wilson", "uniquac",

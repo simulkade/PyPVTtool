@@ -9,6 +9,7 @@ import numpy as np
 from pvttool._constants import R
 from pvttool.classes.mixture import Mixture
 from pvttool.classes.thermo_model import ThermoModel
+from pvttool.eos.gamma_phi import VapourPressureError
 
 LIQUID, VAPOR, STABLE = 1, 2, 0
 
@@ -64,6 +65,12 @@ class Fluid:
             try:
                 z_liq, z_vap, phi, _, _ = th.eos(m, th)
             except np.linalg.LinAlgError:
+                return np.full(self.n, np.nan), np.nan, np.nan
+            except VapourPressureError:
+                # The model does not reach this temperature.  For a solver's trial temperature that is a
+                # failed step; for the mixture's own, the user has to know.
+                if T == self.T:
+                    raise
                 return np.full(self.n, np.nan), np.nan, np.nan
             ln_phi = np.log(phi[self.active])
         return np.where(np.isfinite(ln_phi), ln_phi, np.nan), z_liq, z_vap
