@@ -14,11 +14,15 @@ src/pvttool/
 │   ├── _cubic.py        the one generic cubic: roots, fugacities, residual properties
 │   ├── pr, pr78, srk    only their constants and alpha functions
 │   ├── psrk.py          PSRK, and helpers that work with any equation of state
+│   ├── umr.py           UMR-PRU: PR78 with the Universal Mixing Rule and UNIFAC
+│   ├── vtpr.py          VTPR: PR78 with Twu alpha, volume translation and residual UNIFAC
 │   ├── ppr78.py         E-PPR78: PR78 with kij(T) from groups
+│   ├── cpa.py           sCPA: SRK with Wertheim hydrogen-bonding association (Kontogeorgis et al.)
+│   ├── pcsaft.py        PC(P)-SAFT and homosegmented GC-PC-SAFT (Gross & Sadowski; Sauer et al.)
 │   ├── gamma_phi.py     an activity model and an ideal gas, in the form of an equation of state
 │   └── pure.py          saturation of many pure components at once (arrays, no Component)
-├── mixing_rules.py      a and b of a mixture, and the partial molar alpha
-├── activity/            nrtl, wilson, uniquac; unifac (six tables); solubility; partition
+├── mixing_rules.py      a, b, alpha_bar and b_bar of a mixture (vdW, HV, MHV1, MHV2, WS, UMR, VTPR)
+├── activity/            nrtl, wilson, uniquac; unifac (eight tables + FV); lle; solubility; partition
 ├── volume.py            saturated liquid volume
 ├── properties.py        total properties of a phase; volume shift
 ├── groups.py            UNIFAC groups and estimated components from SMILES (needs ugropy)
@@ -26,14 +30,17 @@ src/pvttool/
 │   ├── _fluid.py        ln phi and its derivatives, for all routines below
 │   ├── stability.py     Michelsen's tangent-plane test, VLE and LLE
 │   ├── _split.py        the two-phase split behind vle.py and lle.py
+│   ├── vlle.py          three-phase VLLE flash (sequential Michelsen + log-space RR3)
 │   ├── _rachford_rice.py
 │   ├── _curve.py        the saturation equations and their continuation
 │   ├── saturation.py    bubble and dew points
 │   └── envelope.py      phase_envelope
 ├── tools.py, auxiliary.py   short helpers
 ├── _constants.py        R and the cubics' critical constants
+├── _jet.py              2nd-order scalar Taylor jets for exact temperature derivatives
 └── data/                puredata.json, identifiers.json (names, SMILES, groups), interactions.json,
-                         ppr78.json, the UNIFAC tables, Mathias-Copeman constants
+                         ppr78.json, cpa.json, pcsaft.json, gc_pcsaft.json, the UNIFAC tables,
+                         Mathias-Copeman and Twu PR constants
 scripts/                 write the data files; not needed at run time
 ```
 
@@ -45,8 +52,11 @@ scripts/                 write the data files; not needed at run time
   each, so a user's own function works wherever a built-in one does.
 * **One implementation per formula.** A new cubic is a `Cubic` (Ω values, u, w, mixing constants) and
   an alpha function; its fugacities and residual properties come from `_cubic.py`.
-* **Residual properties** take da/dT and d²a/dT² by central differences of the whole mixing rule, so
-  they hold for kij(T) and for any activity model. The flashes skip them (`residual_switch = 0`).
+* **Residual properties** propagate exact 1st and 2nd temperature derivatives via 2nd-order Taylor
+  jets (`_jet.py`) and analytical `._dT` hooks across all built-in alpha functions, mixing rules,
+  E-PPR78 `kij(T)`, activity models and extended-Antoine vapour pressures (falling back to central
+  differences only for custom user-supplied callables without `._dT`). The flashes skip them
+  (`residual_switch = 0`).
 * **Failure is never a plausible number.** A function that reports a flag gives NaN with it, one
   that cannot warns, and invalid input raises `ValueError` (`KeyError` for an unknown name).
 * **An out-of-range temperature in a solver's trial step is a failed step**, but an error at the mixture's own
@@ -60,16 +70,18 @@ scripts/                 write the data files; not needed at run time
 |---|---|
 | Stability | Tangent-plane distance from the feed's lowest-Gibbs root; starts from Wilson's K, 1/K and each near-pure corner (LLE: corners only) |
 | Two-phase flash | Successive substitution with Rachford–Rice solved at each step; accelerated and Newton steps are taken only if they do not raise the Gibbs energy |
+| Three-phase VLLE flash | Sequential Michelsen stability testing (`refs` against existing phases), log-space active-set damped Newton Rachford–Rice (`_solve_rr3`), DEM acceleration and scaled modified-Newton Gibbs minimization |
 | Bubble and dew points | Newton's method from Wilson's K; if it fails, the saturation curve is followed to the given T or P |
 | Phase envelope | Continuation in ln K, ln T, ln P through the critical point (Michelsen 1980) |
-| Pure-component saturation | Newton's method on ln P between the spinodals, bisection outside them |
+| Pure-component saturation | Universal 2-piece degree-16 Chebyshev superancillary initializer in `theta = b R T / a(T)` with closed-form shifted-`y` (`y = Z - B`) cubic roots, Newton's method on ln P between the spinodals, and bisection outside them |
 | Solubility | A scan of the composition for instability, then SLE in ln x or LLE in the two phases' logits; a split must pass the tangent-plane test on the scan, else the convex hull gives the gap |
 | UNIFAC's excess enthalpy | The analytic derivative of ln γ: only Ψ depends on temperature |
 
 ## Data
 
 `puredata.json` stores one list per column. `scripts/repair_puredata.py` corrects the builtin rows and
-`scripts/add_chemicals.py` adds the others; run them in this order. Both can be run again. Sources are in
+`scripts/add_chemicals.py` adds the others; run them in this order. Both take the
+melting data from `scripts/melting.py`, and both can be run again. Sources are in
 the columns `data_source`, `critical_source` and `thermal_source`. Change the scripts, not the JSON.
 
 `scripts/build_identifiers.py` writes `identifiers.json`, `interactions.json` and `ppr78.json`, all by CAS number.

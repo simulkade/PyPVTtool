@@ -139,3 +139,22 @@ def test_uniquac_without_sizes_is_an_error():
     c = [Component.from_critical("a", 500.0, 4e6, 0.3), Component.from_critical("b", 600.0, 4e6, 0.3)]
     with pytest.raises(ValueError, match="UNIQUAC needs r and q"):
         uniquac(300.0, np.array([0.5, 0.5]), c, BIP(2))
+
+
+def test_near_critical_residual_properties_do_not_crash():
+    ethanol = Component.from_database("Ethanol")
+    th = ThermoModel(eos=gamma_phi, activity_model=unifac, phase=1, residual_switch=1)
+    res_1 = gamma_phi(add_mixture([ethanol], ethanol.Tc - 1.0, 1e5), th)[4]
+    res_01 = gamma_phi(add_mixture([ethanol], ethanol.Tc - 0.1, 1e5), th)[4]
+    res_tiny = gamma_phi(add_mixture([ethanol], ethanol.Tc - 1e-4, 1e5), th)[4]
+    for res in (res_1, res_01, res_tiny):
+        assert np.isfinite(res["HR"]) and np.isfinite(res["Cp_R"])
+    assert res_01["HR"] == pytest.approx(res_1["HR"], rel=0.05)
+
+
+def test_bad_diisopropyl_ether_water_nrtl_row_removed():
+    c = add_components(["Diisopropyl ether", "Water"])
+    with pytest.raises(ValueError, match="Diisopropyl Ether/Water"):
+        BIP.from_database(c, "NRTL")
+    bip = BIP.from_database(c, "UNIQUAC")
+    assert np.any(bip.uniquac_cons != 0.0)

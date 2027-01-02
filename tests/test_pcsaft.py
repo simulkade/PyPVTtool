@@ -1,0 +1,536 @@
+"""Tests for PC(P)-SAFT and homosegmented GC-PC-SAFT."""
+
+import dataclasses
+import json
+import math
+from pathlib import Path
+import sys
+import warnings
+
+import numpy as np
+import pytest
+
+import pvttool
+from pvttool import (
+    BIP,
+    PCSAFT_SCHEMES,
+    Component,
+    FlashOptions,
+    Mixture,
+    PCSAFTParameters,
+    ThermoModel,
+    add_components,
+    add_mixture,
+    bubble_pressure,
+    bubble_temperature,
+    dew_pressure,
+    eos_vapor_pressure,
+    fugacity_coefficient_infinite_dilution,
+    gc_pcsaft_bip,
+    gc_pcsaft_component,
+    gc_pcsaft_groups,
+    gc_pcsaft_kij,
+    gc_pcsaft_parameters,
+    gcpcsafteos,
+    lle_flash,
+    pcsaft_model,
+    pcsaft_monomer_fraction,
+    pcsaft_parameters,
+    pcsafteos,
+    phase_envelope,
+    phase_properties,
+    saturated_liquid_volume,
+    stability_lle_test,
+    stability_test,
+    vle_flash,
+)
+from pvttool._constants import R
+from pvttool.eos import pcsaft as mod
+
+_DATA_DIR = Path(pvttool.__file__).parent / "data"
+_PCSAFT_DATA = json.loads((_DATA_DIR / "pcsaft.json").read_text(encoding="utf-8"))["constants"]
+_GC_DATA = json.loads((_DATA_DIR / "gc_pcsaft.json").read_text(encoding="utf-8"))
+
+
+# ---------------------------------------------------------------------------
+# 1. Exact FeOs Helmholtz energy reference benchmarks
+# ---------------------------------------------------------------------------
+
+def _split_nonassoc_terms(T, rho_vec, pars):
+    """Evaluate individual FeOs reference terms separately for unit checks."""
+    t_inv = 1.0 / T
+    d = [pars.sigma[i] * (1.0 - 0.12 * math.exp(-3.0 * pars.eps_k[i] * t_inv)) for i in range(pars.n)]
+    z = [0.0, 0.0, 0.0, 0.0]
+    for i in range(pars.n):
+        rm = rho_vec[i] * pars.m[i]
+        for k in range(4):
+            z[k] += rm * d[i] ** k
+    z = [mod._PI_6 * zk for zk in z]
+    eta = z[3]
+    omz = 1.0 - eta
+    phi_hs = (
+        3.0 * z[1] * z[2] / omz + z[2] ** 3 * mod._bmcs_psi(eta) - z[0] * math.log(omz)
+    ) / mod._PI_6
+    phi_hc = 0.0
+    for i in range(pars.n):
+        g_hs = 1.0 / omz + 1.5 * d[i] * z[2] / omz**2 + 0.5 * (d[i] * z[2]) ** 2 / omz**3
+        phi_hc -= rho_vec[i] * (pars.m[i] - 1.0) * math.log(g_hs)
+    phi_total, _, _, _ = mod._phi_nonassoc(T, rho_vec, pars)
+    phi_disp = phi_total - phi_hs - phi_hc
+    return phi_hs, phi_hc, phi_disp, phi_total
+
+
+def test_feos_benchmark_propane_hc_and_disp():
+    p = PCSAFTParameters(m=2.001829, sigma=3.618353, epsilon_k=208.1101)
+    pars = mod._MixturePars([p], np.zeros((1, 1)), np.zeros((1, 1)), "DQ35")
+    T, v = 250.0, 1000.0
+    _, phi_hc, phi_disp, _ = _split_nonassoc_terms(T, [1.0 / v], pars)
+    assert phi_hc * v == pytest.approx(-0.12402626171926148, rel=1e-10)
+    assert phi_disp * v == pytest.approx(-1.0622531100351962, rel=1e-10)
+
+
+def test_feos_benchmark_dipole_pure_and_ternary():
+    dme = PCSAFTParameters(m=2.2634, sigma=3.2723, epsilon_k=210.29, mu=1.3)
+    acetone = PCSAFTParameters(m=2.7447, sigma=3.2742, epsilon_k=232.99, mu=2.88)
+    butanal = PCSAFTParameters(m=2.8825, sigma=3.4698, epsilon_k=247.09, mu=2.72)
+
+    def _a_dip(params_list, T, v, n_vec):
+        z = np.zeros((len(params_list), len(params_list)))
+        p_full = mod._MixturePars(params_list, z, z, "DQ35")
+        p_np = mod._MixturePars(
+            [PCSAFTParameters(p.m, p.sigma, p.epsilon_k) for p in params_list], z, z, "DQ35"
+        )
+        rho = [ni / v for ni in n_vec]
+        return (mod._phi_nonassoc(T, rho, p_full)[0] - mod._phi_nonassoc(T, rho, p_np)[0]) * v
+
+    assert _a_dip([dme], 350.0, 1000.0, [1.0]) == pytest.approx(-1.40501033595417e-2, rel=1e-6)
+    assert _a_dip([acetone, butanal, dme], 350.0, 1000.0, [1.0, 2.0, 3.0]) == pytest.approx(
+        -1.4126308106201688, rel=1e-10
+    )
+
+
+def test_feos_benchmark_quadrupole_and_dme_co2_mix():
+    co2 = PCSAFTParameters(m=1.5131, sigma=3.1869, epsilon_k=163.333, q=4.4)
+    dme = PCSAFTParameters(m=2.2634, sigma=3.2723, epsilon_k=210.29, mu=1.3)
+    T, v = 350.0, 1000.0
+
+    # Pure CO2
+    z1 = np.zeros((1, 1))
+    p_full = mod._MixturePars([co2], z1, z1, "DQ35")
+    p_np = mod._MixturePars([PCSAFTParameters(co2.m, co2.sigma, co2.epsilon_k)], z1, z1, "DQ35")
+    a_q = (mod._phi_nonassoc(T, [1.0 / v], p_full)[0] - mod._phi_nonassoc(T, [1.0 / v], p_np)[0]) * v
+    assert a_q == pytest.approx(-4.38559558854186e-2, rel=1e-6)
+
+    # DME + CO2 (n=[1, 1], V=1000)
+    z2 = np.zeros((2, 2))
+    rho = [1.0 / v, 1.0 / v]
+    p_d_only = mod._MixturePars([dme, PCSAFTParameters(co2.m, co2.sigma, co2.epsilon_k)], z2, z2, "DQ35")
+    p_q_only = mod._MixturePars([PCSAFTParameters(dme.m, dme.sigma, dme.epsilon_k), co2], z2, z2, "DQ35")
+    p_np2 = mod._MixturePars(
+        [PCSAFTParameters(dme.m, dme.sigma, dme.epsilon_k), PCSAFTParameters(co2.m, co2.sigma, co2.epsilon_k)],
+        z2, z2, "DQ35",
+    )
+    _, _, phi_disp, _ = _split_nonassoc_terms(T, rho, p_np2)
+    a_dp = (mod._phi_nonassoc(T, rho, p_d_only)[0] - mod._phi_nonassoc(T, rho, p_np2)[0]) * v
+    a_qp = (mod._phi_nonassoc(T, rho, p_q_only)[0] - mod._phi_nonassoc(T, rho, p_np2)[0]) * v
+    assert phi_disp * v == pytest.approx(-1.6283622072860044, rel=1e-6)
+    assert a_dp == pytest.approx(-1.35361827881345e-2, rel=1e-6)
+    assert a_qp == pytest.approx(-4.20168059082731e-2, rel=1e-6)
+
+
+# ---------------------------------------------------------------------------
+# 2. Validation, parameter table, and Component.from_pcsaft
+# ---------------------------------------------------------------------------
+
+def test_pcsaft_parameters_validation_and_lookup():
+    assert len(_PCSAFT_DATA) == 105
+    assert pcsaft_parameters("000-00-0") is None
+    for cas in ("74-82-8", "7732-18-5", "67-64-1", "124-38-9", "71-43-2"):
+        c = Component.from_database(cas)
+        assert c.pcsaft is not None
+        assert c.pcsaft == pcsaft_parameters(cas)
+    assert Component.from_database("Water").pcsaft.scheme in PCSAFT_SCHEMES
+    assert Component.from_smiles("O", Tc=648.0).pcsaft is None
+
+    with pytest.raises(ValueError, match="m must be"):
+        PCSAFTParameters(m=0.0, sigma=3.5, epsilon_k=200.0)
+    with pytest.raises(ValueError, match="sigma"):
+        PCSAFTParameters(m=2.0, sigma=-1.0, epsilon_k=200.0)
+    with pytest.raises(ValueError, match="epsilon_k"):
+        PCSAFTParameters(m=2.0, sigma=3.5, epsilon_k=0.0)
+    with pytest.raises(ValueError, match="mu"):
+        PCSAFTParameters(m=2.0, sigma=3.5, epsilon_k=200.0, mu=-0.1)
+    with pytest.raises(ValueError, match="q"):
+        PCSAFTParameters(m=2.0, sigma=3.5, epsilon_k=200.0, q=-0.1)
+    with pytest.raises(ValueError, match="scheme"):
+        PCSAFTParameters(m=2.0, sigma=3.5, epsilon_k=200.0, scheme="BAD")
+    with pytest.raises(ValueError, match="dq_variant"):
+        pcsaft_model(dq_variant="DQ99")
+
+
+def test_state_validation_and_from_pcsaft():
+    p = PCSAFTParameters(m=2.0, sigma=3.6, epsilon_k=210.0)
+    c = Component.from_pcsaft("CustomAlkane", p, MW=0.044)
+    assert math.isnan(c.Tc) and math.isnan(c.Pc) and math.isnan(c.acentric_factor)
+    assert c.pcsaft == p
+    mix = add_mixture([c], T=300.0, p=1e5)
+    th = ThermoModel(eos=pcsafteos)
+    with pytest.raises(ValueError, match="temperature"):
+        pcsafteos(dataclasses.replace(mix, temperature=0.0), th)
+    with pytest.raises(ValueError, match="pressure"):
+        pcsafteos(dataclasses.replace(mix, pressure=-5.0), th)
+
+
+# ---------------------------------------------------------------------------
+# 3. Thermodynamic consistency, Maxwell identities, Gibbs-Duhem & inf. dilution
+# ---------------------------------------------------------------------------
+
+def _consistency_mixtures():
+    m_ch4, m_hex = add_components(["Methane", "n-Hexane"])
+    bip1 = BIP(2)
+    bip1.eos_cons = np.array([[0.0, 0.03], [0.03, 0.0]])
+    bip1.eos_tdep = np.array([[0.0, -5e-5], [-5e-5, 0.0]])
+    yield "nonpolar_kijT", add_mixture([m_ch4, m_hex], T=320.0, p=2e6, mole_fraction=[0.4, 0.6], bip=bip1), pcsafteos
+
+    w, eth, but = add_components(["Water", "Ethanol", "1-Butanol"])
+    yield "associating_ternary", add_mixture([w, eth, but], T=350.0, p=1e6, mole_fraction=[0.5, 0.3, 0.2]), pcsafteos
+
+    ac, dee, ea = add_components(["Acetone", "Diethyl ether", "Ethyl acetate"])
+    yield "dipolar_ternary", add_mixture([ac, dee, ea], T=330.0, p=5e5, mole_fraction=[0.4, 0.35, 0.25]), pcsafteos
+
+    co2, ac = add_components(["Carbon dioxide", "Acetone"])
+    yield "dipolar_quadrupolar", add_mixture([co2, ac], T=310.0, p=3e6, mole_fraction=[0.6, 0.4]), pcsafteos
+
+    yield "dipolar_quadrupolar_DQ44", add_mixture([co2, ac], T=310.0, p=3e6, mole_fraction=[0.6, 0.4]), pcsaft_model(dq_variant="DQ44")
+
+    # GC-PC-SAFT including a multi-OH diol (1,4-butanediol) + toluene
+    diol = gc_pcsaft_component("OCCCCO", name="1,4-Butanediol")
+    tol = gc_pcsaft_component("Cc1ccccc1", name="Toluene")
+    yield "gcpcsaft_diol_toluene", add_mixture([diol, tol], T=380.0, p=2e5, mole_fraction=[0.3, 0.7]), gcpcsafteos
+
+
+@pytest.mark.parametrize("phase", [1, 2], ids=["liquid", "vapor"])
+@pytest.mark.parametrize("name,mix,eos_fn", list(_consistency_mixtures()), ids=lambda v: v if isinstance(v, str) else "")
+def test_residual_and_maxwell_identities(name, mix, eos_fn, phase):
+    th = ThermoModel(eos=eos_fn, phase=phase)
+    T, P = mix.temperature, mix.pressure
+    x = mix.mole_fraction
+
+    def eval_at(t=T, p=P):
+        m = dataclasses.replace(mix, temperature=t, pressure=p)
+        m.mole_fraction, m.bip = mix.mole_fraction, mix.bip
+        zl, zv, phi, _, props = eos_fn(m, th)
+        v = (zl if phase == 1 else zv) * R * t / p
+        return float(x @ np.log(phi)), v, np.log(phi), props
+
+    g0, v0, ln_phi0, pr = eval_at()
+    hT, hP = 0.01, max(10.0, 1e-5 * P)
+    gp, vp, _, pr_Tp = eval_at(t=T + hT)
+    gm, vm, _, pr_Tm = eval_at(t=T - hT)
+    _, v_Pp, _, _ = eval_at(p=P + hP)
+    _, v_Pm, _, _ = eval_at(p=P - hP)
+
+    HR_fd = -R * T**2 * (gp - gm) / (2.0 * hT)
+    Cp_R_fd = (pr_Tp["HR"] - pr_Tm["HR"]) / (2.0 * hT)
+    dv_dT_fd = (vp - vm) / (2.0 * hT)
+    dv_dP_fd = (v_Pp - v_Pm) / (2.0 * hP)
+    Cv_R_fd = Cp_R_fd + R + T * dv_dT_fd**2 / dv_dP_fd
+
+    assert pr["GR"] == pytest.approx(R * T * g0, rel=1e-9, abs=1e-6)
+    assert pr["HR"] == pytest.approx(HR_fd, rel=1e-6, abs=1e-3)
+    assert pr["SR"] == pytest.approx((HR_fd - R * T * g0) / T, rel=1e-6, abs=1e-5)
+    assert pr["Cp_R"] == pytest.approx(Cp_R_fd, rel=1e-5, abs=1e-3)
+    assert pr["Cv_R"] == pytest.approx(Cv_R_fd, rel=1e-5, abs=1e-3)
+
+    # Gibbs-Duhem / chemical potential check
+    n = len(x)
+    eps = 1e-6
+    for i in range(n):
+        xp = x.copy()
+        xp[i] += eps
+        xp /= xp.sum()
+        xm = x.copy()
+        xm[i] -= eps
+        xm /= xm.sum()
+        mp = dataclasses.replace(mix, mole_fraction=xp)
+        mp.bip = mix.bip
+        mm = dataclasses.replace(mix, mole_fraction=xm)
+        mm.bip = mix.bip
+        zl_p, zv_p, phi_p, _, _ = eos_fn(mp, th)
+        zl_m, zv_m, phi_m, _, _ = eos_fn(mm, th)
+        assert np.isfinite(phi_p[i]) and np.isfinite(phi_m[i])
+        g_p = float(xp @ np.log(phi_p))
+        g_m = float(xm @ np.log(phi_m))
+        d_gn = (g_p * (1.0 + eps) - g_m * (1.0 - eps)) / (2.0 * eps)
+        # Check residual identity sum x ln phi_i = G_R / RT (already above) and d(ln phi)/dx consistency
+        sum_x_dlnphi = float(x @ (np.log(phi_p) - np.log(phi_m)) / (2.0 * eps))
+        assert abs(sum_x_dlnphi) < 1e-4, f"{name}: Gibbs-Duhem violated: {sum_x_dlnphi}"
+        _ = d_gn
+
+
+def test_infinite_dilution_dipole_in_quadrupole_and_low_density():
+    co2, ac = add_components(["Carbon dioxide", "Acetone"])
+    th = ThermoModel(eos=pcsafteos, phase=1)
+    m0 = add_mixture([co2, ac], T=310.0, p=3e6, mole_fraction=[1.0, 0.0])
+    m_eps = add_mixture([co2, ac], T=310.0, p=3e6, mole_fraction=[1.0 - 1e-8, 1e-8])
+    phi0 = pcsafteos(m0, th)[2]
+    phi_eps = pcsafteos(m_eps, th)[2]
+    assert np.all(np.isfinite(phi0))
+    assert phi0[1] == pytest.approx(phi_eps[1], rel=1e-5)
+
+    # Also test trace acetone in CO2 via fugacity_coefficient_infinite_dilution
+    phi_inf = fugacity_coefficient_infinite_dilution(ac, [co2], [1.0], 310.0, 3e6, th)
+    assert phi_inf == pytest.approx(phi0[1], rel=1e-12)
+
+    # Ultra-low pressure heavy n-alkane (exercises BMCSL z -> 0 polynomial branch)
+    c20 = gc_pcsaft_component("C" * 20, name="n-Eicosane")
+    m_low = add_mixture([c20], T=300.0, p=1e-10)
+    z_l, z_v, phi_v, _, pr_v = pcsafteos(m_low, ThermoModel(eos=pcsafteos, phase=2))
+    assert z_v == pytest.approx(1.0, rel=1e-9)
+    assert z_l < 1e-11
+    assert np.isfinite(phi_v[0]) and all(math.isfinite(v) for v in pr_v.values())
+
+
+# ---------------------------------------------------------------------------
+# 4. Pure-component accuracy (pcsaft.json vs puredata.json)
+# ---------------------------------------------------------------------------
+
+def test_pure_pcsaft_vapor_pressures_and_liquid_densities():
+    names = ["Methane", "Propane", "n-Hexane", "n-Octane", "Benzene", "Toluene",
+             "Water", "Methanol", "Ethanol", "Acetone", "Carbon dioxide"]
+    for name in names:
+        c = Component.from_database(name)
+        assert c.pcsaft is not None
+        T = max(0.65 * c.Tc, c.psat_T_range[0] + 10.0)
+        if T > 0.85 * c.Tc:
+            T = 0.75 * c.Tc
+        p_ref = c.vapor_pressure(T)
+        p_saft = eos_vapor_pressure(c, T, ThermoModel(eos=pcsafteos))
+        tol_p = 0.09 if name == "Carbon dioxide" else 0.05
+        assert abs(p_saft / p_ref - 1.0) < tol_p, f"{name}: {p_saft:.4g} vs {p_ref:.4g}"
+
+        # Saturated liquid volume check (Gross & Sadowski 2002 2B water is ~8% above real v_liq)
+        if math.isfinite(c.Vc) and c.Vc > 0:
+            mix = add_mixture([c], T=T, p=max(p_saft, 1e5))
+            z_l = pcsafteos(mix, ThermoModel(eos=pcsafteos, phase=1))[0]
+            v_saft = z_l * R * T / mix.pressure
+            v_ref = float(saturated_liquid_volume(c.Tc, c.acentric_factor, T, c.Vc))
+            tol_v = 0.085 if name in ("Water", "Ethanol") else 0.06
+            assert abs(v_saft / v_ref - 1.0) < tol_v, f"{name} v_liq: {v_saft:.4g} vs {v_ref:.4g}"
+
+
+def test_pure_pcsaft_table_wide_check():
+    """Verify no CAS mismatch or unit bug across the 105 pure entries."""
+    bad = []
+    tested = 0
+    for cas, row in _PCSAFT_DATA.items():
+        c = Component.from_database(cas)
+        T = max(0.65 * c.Tc, c.psat_T_range[0] + 5.0)
+        if T >= 0.90 * c.Tc or not math.isfinite(T):
+            continue
+        p_ref = c.vapor_pressure(T)
+        if not (math.isfinite(p_ref) and p_ref > 1.0):
+            continue
+        try:
+            p_saft = eos_vapor_pressure(c, T, ThermoModel(eos=pcsafteos))
+        except ValueError:
+            bad.append((c.name, "no-conv"))
+            continue
+        tested += 1
+        if abs(p_saft / p_ref - 1.0) > 0.15:
+            bad.append((c.name, p_saft / p_ref - 1.0))
+    assert tested >= 90
+    assert len(bad) / tested <= 0.05, f"Too many poor pure fits: {bad}"
+
+
+# ---------------------------------------------------------------------------
+# 5. Homosegmented GC-PC-SAFT & SMARTS fragmentation
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("smiles,expected", [
+    ("CCCCCC", {"CH3": 2, "CH2": 4}),
+    ("CC(C)CC", {"CH3": 3, "CH2": 1, ">CH": 1}),
+    ("CC(C)(C)C", {"CH3": 4, ">C<": 1}),
+    ("C=CCC", {"=CH2": 1, "=CH": 1, "CH2": 1, "CH3": 1}),
+    ("C#CCC", {"C≡CH": 1, "CH2": 1, "CH3": 1}),
+    ("C1CCCC1", {"CH2_pent": 5}),
+    ("C1CCCCC1", {"CH2_hex": 6}),
+    ("c1ccccc1", {"CH_arom": 6}),
+    ("Cc1ccccc1", {"CH3": 1, "C_arom": 1, "CH_arom": 5}),
+    ("CCC=O", {"CH=O": 1, "CH2": 1, "CH3": 1}),
+    ("CC(=O)C", {">C=O": 1, "CH3": 2}),
+    ("COCC", {"OCH3": 1, "CH2": 1, "CH3": 1}),
+    ("CCOCC", {"OCH2": 1, "CH2": 1, "CH3": 2}),
+    ("O=COCC", {"HCOO": 1, "CH2": 1, "CH3": 1}),
+    ("CCOC(=O)C", {"COO": 1, "CH2": 1, "CH3": 2}),
+    ("CCCCO", {"OH": 1, "CH2": 3, "CH3": 1}),
+    ("CCCN", {"NH2": 1, "CH2": 2, "CH3": 1}),
+])
+def test_gc_pcsaft_smarts_fragmentation(smiles, expected):
+    assert gc_pcsaft_groups(smiles) == expected
+
+
+@pytest.mark.parametrize("smiles", [
+    "[C-]#[O+]", "C", "c1ccc2ccccc2c1", "not-a-smiles", "",
+    "CO", "[2H]C([2H])([2H])O", "C[O-]",  # methanol is not an ether's OCH3
+])
+def test_gc_pcsaft_exclusions_and_invalid(smiles):
+    with pytest.raises(ValueError):
+        gc_pcsaft_groups(smiles)
+
+
+def test_gc_pcsaft_groups_keep_ethers_and_isotopes():
+    assert gc_pcsaft_groups("COC") == {"OCH3": 1, "CH3": 1}
+    assert gc_pcsaft_groups("COc1ccccc1") == {"OCH3": 1, "CH_arom": 5, "C_arom": 1}
+    assert gc_pcsaft_groups("[2H]C([2H])([2H])CC") == gc_pcsaft_groups("CCC")
+
+
+def test_gc_pcsaft_groups_check_the_mass(monkeypatch):
+    """FeOs's own OCH3 pattern covers every atom of methanol, but not its hydroxyl hydrogen."""
+    from rdkit import Chem
+
+    pattern = Chem.MolFromSmarts("[$([O][C]);!$([O][C]=O)][CH3]")
+    monkeypatch.setattr(mod, "_compile_smarts_cached", lambda chem: [("OCH3", pattern, 1)])
+    with pytest.raises(ValueError, match="31.03 g/mol, but the molecule 32.04"):
+        gc_pcsaft_groups("CO")
+
+
+def _phi_liquid(names, eos, T=350.0):
+    mix = add_mixture([Component.from_database(n) for n in names], T=T, p=1e5, mole_fraction=[0.5, 0.5])
+    return eos(mix, ThermoModel(eos=eos, phase=1))[2]
+
+
+def test_gcpcsaft_warns_where_the_groups_do_not_cover_a_component():
+    with pytest.warns(RuntimeWarning) as caught:
+        phi = _phi_liquid(["Methanol", "n-Hexane"], gcpcsafteos, T=320.0)
+    text = [str(w.message) for w in caught]
+    assert len(text) == 2 and all("'Methanol'" in t for t in text)
+    assert "Component.pcsaft" in text[0] and "k_ij = 0" in text[1]
+    # Methanol keeps its hydrogen bond: 40.7 with the OCH3 group, 0.63 with PC-SAFT for both
+    assert 0.5 < phi[0] < 0.8
+
+    methanol, hexane = (Component.from_database(n) for n in ("Methanol", "n-Hexane"))
+    with pytest.warns(RuntimeWarning, match="'Methanol'.*k_ij = 0"):
+        assert gc_pcsaft_bip([methanol, hexane]).eos_cons[0, 1] == 0.0
+    # A k_ij of the user's own leaves only the warning about the parameters
+    mix = add_mixture([methanol, hexane], T=320.0, p=1e5, mole_fraction=[0.5, 0.5])
+    mix.bip.eos_cons[0, 1] = mix.bip.eos_cons[1, 0] = 0.02
+    with pytest.warns(RuntimeWarning) as caught:
+        gcpcsafteos(mix, ThermoModel(eos=gcpcsafteos, phase=1))
+    assert len(caught) == 1
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _phi_liquid(["n-Hexane", "n-Decane"], gcpcsafteos)
+        _phi_liquid(["Ethanol", "Water"], pcsafteos)
+
+
+def test_gcpcsaft_without_rdkit_raises(monkeypatch):
+    names = ["n-Hexane", "n-Decane"]
+    expected = _phi_liquid(names, gcpcsafteos)
+    groups = [gc_pcsaft_groups(Component.from_database(n).smiles) for n in names]
+    mod._smiles_gc_groups.cache_clear()
+    monkeypatch.setitem(sys.modules, "rdkit", None)
+    with pytest.raises(ImportError, match="need RDKit"):
+        _phi_liquid(names, gcpcsafteos)
+    # Neither stored groups nor pure-component parameters need it
+    comps = [Component.from_database(n) for n in names]
+    for c, g in zip(comps, groups):
+        c.unifac_groups["GC-PC-SAFT"] = g
+    mix = add_mixture(comps, T=350.0, p=1e5, mole_fraction=[0.5, 0.5])
+    np.testing.assert_allclose(gcpcsafteos(mix, ThermoModel(eos=gcpcsafteos, phase=1))[2], expected, rtol=1e-12)
+    assert np.all(np.isfinite(_phi_liquid(names, pcsafteos)))
+
+
+def test_gc_pcsaft_kij_combining_rule_matches_feos():
+    """Matches FeOs parameters.rs::utils::test_kij."""
+    propane = {"CH3": 2, "CH2": 1}
+    ethanol = {"CH3": 1, "CH2": 1, "OH": 1}
+    kij = gc_pcsaft_kij(propane, ethanol, binary_overrides={("CH3", "OH"): -0.2, ("CH2", "OH"): -0.1})
+    assert kij == pytest.approx(-0.5 / 9.0, rel=1e-14)
+    # Check Rehner 2023 binary table loaded
+    assert len(_GC_DATA["binary"]) == 134
+    bip = gc_pcsaft_bip([gc_pcsaft_component("CCCCCC"), gc_pcsaft_component("Cc1ccccc1")])
+    assert bip.eos_cons[0, 1] != 0.0 and bip.eos_cons[0, 1] == bip.eos_cons[1, 0]
+
+
+@pytest.mark.parametrize("name", [
+    "n-Hexane", "n-Decane", "Toluene", "Acetone", "Ethyl acetate",
+    "Diethyl ether", "1-Butanol", "1-Octanol",
+])
+def test_gc_pcsaft_smiles_only_vapor_pressure_and_density(name):
+    ref = Component.from_database(name)
+    gc = gc_pcsaft_component(ref.smiles, name=f"GC-{name}")
+    assert math.isnan(gc.Tc) and math.isnan(gc.Pc) and math.isnan(gc.acentric_factor)
+    T = max(0.65 * ref.Tc, ref.psat_T_range[0] + 10.0)
+    if T > 0.85 * ref.Tc:
+        T = 0.75 * ref.Tc
+    p_ref = ref.vapor_pressure(T)
+    p_gc = eos_vapor_pressure(gc, T, ThermoModel(eos=gcpcsafteos))
+    assert abs(p_gc / p_ref - 1.0) < 0.25, f"{name}: p_gc={p_gc:.4g} vs p_ref={p_ref:.4g}"
+
+    mix = add_mixture([gc], T=T, p=max(p_gc, 1e5))
+    z_l = gcpcsafteos(mix, ThermoModel(eos=gcpcsafteos, phase=1))[0]
+    v_gc = z_l * R * T / mix.pressure
+    v_ref = float(saturated_liquid_volume(ref.Tc, ref.acentric_factor, T, ref.Vc))
+    assert abs(v_gc / v_ref - 1.0) < 0.12, f"{name} v_liq: {v_gc:.4g} vs {v_ref:.4g}"
+
+
+# ---------------------------------------------------------------------------
+# 6. Phase equilibria, critical-constant-free flashes, and monomer fraction
+# ---------------------------------------------------------------------------
+
+def test_flash_and_envelope_without_critical_constants():
+    c1 = gc_pcsaft_component("CCCCCC", name="Hexane-GC")
+    c2 = gc_pcsaft_component("Cc1ccccc1", name="Toluene-GC")
+    mix = add_mixture([c1, c2], T=360.0, p=101325.0, mole_fraction=[0.5, 0.5])
+    th = ThermoModel(eos=gcpcsafteos)
+
+    p_bub, y_bub, ok_bub = bubble_pressure(mix, th)
+    assert ok_bub and 1e4 < p_bub < 5e5 and y_bub[0] > y_bub[1]
+
+    t_bub, y_t, ok_tb = bubble_temperature(mix, th)
+    assert ok_tb and 330.0 < t_bub < 400.0 and y_t[0] > y_t[1]
+
+    p_dew, x_dew, ok_dew = dew_pressure(mix, th)
+    assert ok_dew and p_dew < p_bub and x_dew[1] > x_dew[0]
+
+    # Pure boiling temperature without critical constants
+    t_boil, y1, ok1 = bubble_temperature(add_mixture([c1], T=300.0, p=101325.0), th)
+    assert ok1 and t_boil == pytest.approx(341.9, abs=3.0) and y1[0] == pytest.approx(1.0)
+
+    # Stability & VLE flash inside two-phase region
+    mix2 = add_mixture([c1, c2], T=360.0, p=0.5 * (p_bub + p_dew), mole_fraction=[0.5, 0.5])
+    flags, _, _, _ = stability_test(mix2, th)
+    assert 2 in flags
+    y, x, V = vle_flash(mix2, th, FlashOptions())
+    assert 0.0 < V < 1.0
+    assert np.allclose(x * (1.0 - V) + y * V, [0.5, 0.5], atol=1e-6)
+
+    # Phase envelope
+    env = phase_envelope(mix, th)
+    assert env.complete and env.critical_point is not None and len(env.temperature) > 10
+
+
+def test_lle_and_monomer_fraction():
+    w, hex_c = add_components(["Water", "n-Hexane"])
+    mix = add_mixture([w, hex_c], T=298.15, p=101325.0, mole_fraction=[0.5, 0.5])
+    th = ThermoModel(eos=pcsafteos)
+    flags, _, _, _ = stability_lle_test(mix, th)
+    assert 2 in flags
+    x1, x2, beta = lle_flash(mix, th, FlashOptions())
+    assert 0.0 < beta < 1.0
+    assert max(x1[0], x2[0]) > 0.99 and min(x1[0], x2[0]) < 0.05
+
+    # Monomer fraction: strongly bonded in liquid water, nearly 1.0 in dilute vapor
+    wm_l = add_mixture([w], T=298.15, p=101325.0)
+    wm_v = add_mixture([w], T=500.0, p=1000.0)
+    xm_l = pcsaft_monomer_fraction(wm_l, ThermoModel(eos=pcsafteos, phase=1))
+    xm_v = pcsaft_monomer_fraction(wm_v, ThermoModel(eos=pcsafteos, phase=2))
+    assert xm_l[0] < 0.2
+    assert xm_v[0] > 0.99
+
+    # Phase properties on pure liquid water (Gross & Sadowski 2002 2B gives ~922 kg/m^3 at 298 K)
+    pp = phase_properties(wm_l, ThermoModel(eos=pcsafteos, phase=1))
+    assert pp.density == pytest.approx(922.0, rel=0.01)
+    assert math.isfinite(pp.Cp) and math.isfinite(pp.speed_of_sound)

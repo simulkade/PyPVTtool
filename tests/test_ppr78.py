@@ -11,6 +11,7 @@ from pvttool.classes.component import _identifiers
 TH = ThermoModel(eos=ppr78eos)
 
 
+@pytest.mark.slow
 def test_kij_against_thermo():
     table = pytest.importorskip("thermo.group_contribution.ppr78")
     cas = [k for k, r in _identifiers().items() if "E-PPR78" in r["groups"]]
@@ -90,3 +91,26 @@ def test_a_single_component_needs_no_groups():
     c = add_components(["Ethanol"])
     a = bubble_pressure(add_mixture(c, 350.0, 1e5), TH)[0]
     assert a == pytest.approx(bubble_pressure(add_mixture(c, 350.0, 1e5), ThermoModel(eos=pr78eos))[0], rel=1e-9)
+
+
+def test_extreme_kij_warns():
+    pair = add_components(["2-Methylpropane", "2-Butyne"])
+    with pytest.warns(RuntimeWarning, match=r"\|kij\| exceeds 1\.0"):
+        k = ppr78_kij(pair, 400.0)
+    assert abs(k[0, 1]) > 1.0
+
+
+@pytest.mark.parametrize("T", [0.0, -50.0, np.nan, np.inf])
+def test_non_positive_temperature_raises(T):
+    pair = add_components(["Methane", "Ethane"])
+    with pytest.raises(ValueError, match="temperature must be positive"):
+        ppr78_kij(pair, T)
+
+
+def test_zero_A_nonzero_B_guard(monkeypatch):
+    from pvttool.eos import ppr78
+
+    monkeypatch.setattr(ppr78, "_table", lambda: (frozenset({"CH4", "CO2"}), {("CH4", "CO2"): (0.0, 12.0), ("CO2", "CH4"): (0.0, 12.0)}))
+    pair = add_components(["Methane", "Carbon dioxide"])
+    with pytest.raises(ValueError, match="A=0, B=12.0"):
+        ppr78._groups(pair)

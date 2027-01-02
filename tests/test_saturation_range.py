@@ -23,6 +23,7 @@ def _constants(comps):
     return (np.array([getattr(c, k) for c in comps]) for k in ("Tc", "Pc", "acentric_factor"))
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("eos", MODELS)
 @pytest.mark.parametrize("Tr", [0.3, 0.4, 0.5, 0.7, 0.9, 0.99, 0.995, 0.999, 0.9999])
 def test_every_component_converges(database, eos, Tr):
@@ -33,6 +34,7 @@ def test_every_component_converges(database, eos, Tr):
     assert np.all((p > 0) & (p < Pc))
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("eos", MODELS)
 @pytest.mark.parametrize("Tr", [0.3, 0.999, 0.9999])
 def test_the_scalar_route_agrees(database, eos, Tr):

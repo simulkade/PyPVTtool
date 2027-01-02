@@ -27,11 +27,41 @@ from pvttool.eos.psrk import (
     fugacity_coefficient_infinite_dilution,
     mathias_copeman,
 )
+from pvttool.eos.umr import umr_pru_model, umrprueos
+from pvttool.eos.vtpr import twu_pr, vtpr_model, vtpreos
+from pvttool.eos.cpa import (
+    CPA_SCHEMES,
+    CPAParameters,
+    cpa_model,
+    cpa_monomer_fraction,
+    cpa_parameters,
+    cpaeos,
+)
+from pvttool.eos.pcsaft import (
+    PCSAFT_SCHEMES,
+    PCSAFTParameters,
+    gc_pcsaft_bip,
+    gc_pcsaft_component,
+    gc_pcsaft_groups,
+    gc_pcsaft_kij,
+    gc_pcsaft_parameters,
+    gcpcsafteos,
+    pcsaft_model,
+    pcsaft_monomer_fraction,
+    pcsaft_parameters,
+    pcsafteos,
+)
 
 from pvttool.activity.nrtl import nrtl
 from pvttool.activity.wilson import wilson
 from pvttool.activity.uniquac import uniquac
 from pvttool.activity.partition import air_water_partition, partition_coefficient
+from pvttool.activity.lle import (
+    ActivityLLEResult,
+    SolidSolubility,
+    activity_lle_flash,
+    solid_solubility,
+)
 from pvttool.activity.solubility import (
     BinarySolubility,
     binary_solubility,
@@ -47,6 +77,10 @@ from pvttool.activity.unifac import (
     extend_parameters,
     unifac,
     unifac_dortmund,
+    unifac_nist,
+    unifac_fv,
+    unifac_fv_gammas,
+    unifac_fv_model,
     unifac_psrk,
     unifac_model,
     unifac_gammas,
@@ -67,6 +101,7 @@ from pvttool.properties import PhaseProperties, phase_properties, volume_shift
 
 from pvttool.flash.vle import vle_flash, vle_flash_negative
 from pvttool.flash.lle import lle_flash
+from pvttool.flash.vlle import VLLEResult, vlle_flash
 from pvttool.flash.saturation import (
     bubble_pressure,
     bubble_temperature,
@@ -83,16 +118,25 @@ __all__ = [
     # Classes
     "Component", "BIP", "Mixture", "ThermoModel", "FlashOptions",
     # EOS
-    "preos", "srkeos", "pr78eos", "psrkeos", "ppr78eos", "ppr78_kij", "gamma_phi",
+    "preos", "srkeos", "pr78eos", "psrkeos", "umrprueos", "umr_pru_model",
+    "vtpreos", "vtpr_model", "twu_pr", "ppr78eos", "ppr78_kij", "gamma_phi",
+    "CPA_SCHEMES", "CPAParameters", "cpa_parameters", "cpa_model", "cpaeos",
+    "cpa_monomer_fraction",
+    "PCSAFT_SCHEMES", "PCSAFTParameters", "pcsaft_parameters", "pcsaft_model",
+    "pcsafteos", "gcpcsafteos", "pcsaft_monomer_fraction",
+    "gc_pcsaft_groups", "gc_pcsaft_parameters", "gc_pcsaft_kij", "gc_pcsaft_bip",
+    "gc_pcsaft_component",
     "eos_vapor_pressure", "fugacity_coefficient_infinite_dilution", "mathias_copeman",
     # Activity models
     "nrtl", "wilson", "uniquac",
-    "UNIFAC_VARIANTS", "unifac", "unifac_dortmund", "unifac_psrk", "unifac_model",
+    "UNIFAC_VARIANTS", "unifac", "unifac_dortmund", "unifac_nist", "unifac_psrk", "unifac_model",
+    "unifac_fv", "unifac_fv_gammas", "unifac_fv_model",
     "unifac_gammas", "unifac_parameters", "gamma_infinite", "gamma_infinite_many",
     "unifac_excess_enthalpy", "excess_enthalpy_infinite", "excess_enthalpy_infinite_many",
     "extend_parameters", "UnifacParameters", "Subgroup",
     "UnifacError", "UnknownSubgroup", "MissingInteraction",
     "binary_solubility", "BinarySolubility", "solid_fugacity_ratio",
+    "activity_lle_flash", "ActivityLLEResult", "solid_solubility", "SolidSolubility",
     "partition_coefficient", "air_water_partition",
     # Pure-component cubic saturation (vectorised)
     "saturation_pressure", "vaporization_enthalpy", "boiling_temperature",
@@ -100,7 +144,7 @@ __all__ = [
     # Total properties
     "phase_properties", "PhaseProperties", "volume_shift",
     # Flash
-    "vle_flash", "vle_flash_negative", "lle_flash",
+    "vle_flash", "vle_flash_negative", "lle_flash", "vlle_flash", "VLLEResult",
     "bubble_pressure", "bubble_temperature",
     "dew_pressure", "dew_temperature",
     "phase_envelope", "PhaseEnvelope",

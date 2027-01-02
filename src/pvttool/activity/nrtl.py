@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 from pvttool._constants import R
+from pvttool._jet import Jet2, jet_exp
 
 
 def nrtl(
@@ -35,6 +36,7 @@ def nrtl(
     gamma : np.ndarray, shape (n,)
         Activity coefficients.
     """
+    x = np.asarray(x, dtype=float)
     A = (bip.nrtl_cons
          + bip.nrtl_tdep * T
          + bip.nrtl_tdep2 * T**2
@@ -50,3 +52,46 @@ def nrtl(
     ratio = (x @ (tau * G)) / S
     ln_gamma = ratio + (tau * G) @ (x / S) - G @ (x * ratio / S)
     return float(x @ ratio), np.exp(ln_gamma)
+
+
+def _nrtl_dT(
+    T: float,
+    x: np.ndarray,
+    components: list,
+    bip,
+) -> tuple[Jet2, np.ndarray]:
+    x = np.asarray(x, dtype=float)
+    T = float(T)
+    A0 = np.array(
+        bip.nrtl_cons
+        + bip.nrtl_tdep * T
+        + bip.nrtl_tdep2 * T**2
+        + bip.nrtl_tdepm1 / T
+        + bip.nrtl_tdeplog * np.log(T),
+        dtype=float,
+        copy=True,
+    )
+    A1 = np.array(
+        bip.nrtl_tdep + 2.0 * bip.nrtl_tdep2 * T - bip.nrtl_tdepm1 / T**2 + bip.nrtl_tdeplog / T,
+        dtype=float,
+        copy=True,
+    )
+    A2 = np.array(
+        2.0 * bip.nrtl_tdep2 + 2.0 * bip.nrtl_tdepm1 / T**3 - bip.nrtl_tdeplog / T**2,
+        dtype=float,
+        copy=True,
+    )
+    np.fill_diagonal(A0, 0.0)
+    np.fill_diagonal(A1, 0.0)
+    np.fill_diagonal(A2, 0.0)
+    tau = Jet2(A0, A1, A2) / (R * Jet2(T, 1.0, 0.0))
+    G = jet_exp(-bip.nrtl_alfa * tau)
+    S = x @ G
+    tG = tau * G
+    ratio = (x @ tG) / S
+    g_jet = (x @ ratio).as_float()
+    ln_gamma = ratio.v + tG.v @ (x / S.v) - G.v @ (x * ratio.v / S.v)
+    return g_jet, np.exp(ln_gamma)
+
+
+nrtl._dT = _nrtl_dT

@@ -19,7 +19,7 @@ uv pip install -e ".[dev,groups]"   # editable install with what the tests need
 pip install -e ".[dev,groups]"
 ```
 
-Requirements: Python ≥ 3.12, NumPy ≥ 1.26, SciPy ≥ 1.12. Optional extras:
+Requirements: Python ≥ 3.13, NumPy ≥ 1.26, SciPy ≥ 1.12. Optional extras:
 
 | Extra | Adds | For |
 |---|---|---|
@@ -86,7 +86,7 @@ All classes are importable directly from `pvttool`.
 
 | Class | Purpose | Constructor |
 |---|---|---|
-| `Component` | Pure-component thermodynamic properties | `Component.from_database("Methane")`, or `Component.from_critical(name, Tc, Pc, acentric_factor)` for a compound that is not in the database |
+| `Component` | Pure-component thermodynamic properties | `Component.from_database("Methane")`, `Component.from_smiles("CCO")`, or `Component.from_critical(name, Tc, Pc, acentric_factor)` for a compound that is not in the database |
 | `BIP` | Binary interaction parameter matrices | `BIP(n)` — initialises all matrices to zero for `n` components |
 | `Mixture` | Multicomponent mixture at T, P | `Mixture(components, temperature, pressure, mole_fraction=None, bip=None)` |
 | `ThermoModel` | EOS + mixing rule + activity model selection | `ThermoModel()` — then override attributes |
@@ -100,9 +100,9 @@ equimolar. Values assigned to `mix.mole_fraction` later are not checked.
 
 | Attribute | Default | Options |
 |---|---|---|
-| `eos` | `preos` | `preos`, `srkeos`, `pr78eos`, `psrkeos`, `ppr78eos`, `gamma_phi` |
-| `activity_model` | `nrtl` | `nrtl`, `wilson`, `uniquac`, `unifac`, `unifac_dortmund`, `unifac_psrk`, `unifac_model(variant)` |
-| `mixing_rule` | `1` | 1 = van der Waals, 2 = Huron–Vidal, 3 = MHV1, 4 = MHV2 |
+| `eos` | `preos` | `preos`, `srkeos`, `pr78eos`, `psrkeos`, `umrprueos`, `umr_pru_model(variant)`, `vtpreos`, `vtpr_model(variant)`, `ppr78eos`, `cpaeos`, `cpa_model(...)`, `pcsafteos`, `gcpcsafteos`, `pcsaft_model(...)`, `gamma_phi` |
+| `activity_model` | `nrtl` | `nrtl`, `wilson`, `uniquac`, `unifac`, `unifac_dortmund`, `unifac_nist`, `unifac_psrk`, `unifac_fv`, `unifac_model(variant)`, `unifac_fv_model(variant)` |
+| `mixing_rule` | `1` | 1 = van der Waals, 2 = Huron–Vidal, 3 = MHV1, 4 = MHV2, 5 = Wong–Sandler, 6 = UMR, 7 = VTPR |
 | `phase` | `1` | 1 = liquid Z-root, 2 = vapor Z-root |
 | `fugacity_switch` | `1` | 1 = compute fugacity, 0 = skip |
 | `residual_switch` | `1` | 1 = compute residual properties, 0 = skip (they are NaN); flashes skip them |
@@ -169,6 +169,7 @@ All BIP attributes: `eos_cons`, `eos_tdep`, `nrtl_cons`, `nrtl_tdep`, `nrtl_tdep
 | `vle_flash(mix, thermo, opts)` | VLE flash, vapor fraction ∈ [0, 1]; a single phase gives 0 (liquid) or 1 (vapor). Warns if it does not converge |
 | `vle_flash_negative(mix, thermo, opts)` | VLE flash, vapor fraction also outside [0, 1]; NaN and a warning if there are no two phases |
 | `lle_flash(mix, thermo, opts)` | LLE flash (two liquid phases), started from the phases the stability test finds |
+| `vlle_flash(mix, thermo, opts)` | Three-phase VLLE flash handling `"L"`, `"V"`, `"VL"`, `"LL"`, and `"VLL"`; returns a `VLLEResult`. At most two liquids: where a third would form, it warns and sets `converged=False` |
 | `bubble_pressure(mix, thermo, opts)` | Bubble-point pressure at fixed T; returns `(P_bub, y, flag)` |
 | `bubble_temperature(mix, thermo, opts)` | Bubble-point temperature at fixed P; returns `(T_bub, y, flag)` |
 | `dew_pressure(mix, thermo, opts)` | Dew-point pressure at fixed T; returns `(P_dew, x, flag)` |
@@ -198,8 +199,14 @@ is a dict of residual properties.
 | `srkeos` | Soave–Redlich–Kwong (1972) |
 | `pr78eos` | Peng–Robinson with 1978 alpha correction (better for ω > 0.491) |
 | `psrkeos` | PSRK: SRK + Mathias–Copeman alpha + MHV1 (q1 = −0.64663) + UNIFAC (PSRK table) |
+| `umrprueos` | UMR-PRU: PR78 + quadratic covolume + Universal Mixing Rule + SG/UNIFAC residual (`umr_pru_model(variant)` for other tables) |
 | `ppr78eos` | E-PPR78: `pr78eos` with kij(T) predicted from groups; `ppr78_kij(comps, T)` gives the kij |
+| `cpaeos` | sCPA: SRK + Wertheim hydrogen-bonding association (`cpa_model(combining_rule=..., cross_assoc=...)`) |
+| `pcsafteos`, `gcpcsafteos` | PC(P)-SAFT and homosegmented GC-PC-SAFT (Sauer et al. 2014; Rehner et al. 2023; `pcsaft_model(...)`) |
 | `gamma_phi` | Not an equation of state, but used as one: `thermo.activity_model` for the liquid, an ideal gas for the vapor |
+
+`gcpcsafteos` finds the groups from `Component.smiles` with RDKit (`pip install 'pvttool[groups]'`). A component that the
+groups do not cover (water, methanol) takes its own PC-SAFT parameters, with a `RuntimeWarning`.
 
 `gamma_phi` is for low pressure, and for components below their critical temperatures (else a `ValueError`). Its ideal
 gas is wrong for carboxylic acids. `ppr78eos` raises a `ValueError` for a component without groups, or a pair of groups without
@@ -289,6 +296,7 @@ All share the signature `g_ert, gamma = model(T, x, components, bip)`.
 | `wilson` | Wilson model |
 | `uniquac` | Universal Quasi-Chemical |
 | `unifac`, `unifac_dortmund`, `unifac_psrk`, `unifac_model(variant)` | UNIFAC group contribution: reads `Component.unifac_groups[variant]` |
+| `unifac_fv`, `unifac_fv_gammas`, `unifac_fv_model(variant)` | Entropic free-volume UNIFAC (Elbro et al. 1990) for size-asymmetric mixtures; with the tables `"UNIFAC"`, `"UNIFAC-LLE"`, `"UNIFAC 2.0"` and `"PSRK"` only |
 
 **UNIFAC** (`pvttool.activity.unifac`) has six parameter tables (`UNIFAC_VARIANTS`),
 each with its references (`unifac_parameters(variant).references`): `"UNIFAC"`
@@ -344,7 +352,7 @@ c = estimate_component("CCCOCCO", "2-propoxyethanol", Tb=424.5)
 ### Solubility
 
 `binary_solubility(T, solute, solvent, variant="UNIFAC", ln_f=0.0, bip=None)` gives the solubility of a solute
-in a solvent, from a UNIFAC table and subgroups, or from any activity model and components. For a solid,
+in a solvent, from a UNIFAC table and components or subgroups, or from any activity model and components. For a solid,
 `ln_f` < 0 is ln of its solid/liquid fugacity ratio at T, which `solid_fugacity_ratio(T, Tm, dH_fus, dCp=0)`
 gives; for a liquid it is 0. The result is a `BinarySolubility`:
 
@@ -380,7 +388,14 @@ binary_solubility(298.15, butanol, water, nrtl, bip=bip)    # state "lle"
 ```
 
 If a model predicts three liquids (NRTL with a large α can), the result is the gap nearest to the pure
-solvent.
+solvent. For database components, `Component.Tm` and `Component.dH_fus` are given where known (184 of the 487 `dH_fus` are estimates), and
+`Component.solid_fugacity_ratio(T)` computes `ln_f`. For multicomponent liquid–liquid equilibrium, use
+`activity_lle_flash(T, z, components, model, bip)`. It solves for two liquids; where a third would form, it warns and
+returns `converged=False`.
+
+`solid_solubility(T, solute, solvents, x_solvent, model=...)` gives the solubility in a mixed solvent: the solute's
+mole fraction `x1` where, as it is added, the solid (`state` `"sle"`) or a second liquid (`"lle"`) first appears. If
+the solvents do not mix with each other (`"slle"`), `x1` is the overall fraction at which both liquids are saturated.
 
 ### Partition coefficients
 
@@ -412,6 +427,8 @@ K_oa = 1 / air_water_partition(298.15, g_o, v_o, 12690.0)   # K_ow = K_oa K_aw
 | 2 | Huron–Vidal (HV) | Requires activity model |
 | 3 | Modified HV-1 (MHV1) | Requires activity model (PSRK: its own q1) |
 | 4 | Modified HV-2 (MHV2) | Requires activity model |
+| 5 | Wong–Sandler (WS) | Requires activity model and `kij`; matches quadratic second virial coefficient |
+| 6 | Universal Mixing Rule (UMR) | Requires activity model; uses quadratic covolume `b_ij` |
 
 ### Convenience functions
 
@@ -490,6 +507,8 @@ only for gaps:
 | Enthalpy of vaporization | Perry DIPPR-106 (exact) → VDI PPDS (fit) → MK CSP (est.) |
 | Ideal-gas Cp | Poling (exact) → TRC (fit) → Lastovka-Shaw (est.) |
 | Liquid Cp | Perry DIPPR-100/114 (exact) → Zabransky (fit) → Rowlinson-Poling (est.) |
+| Melting temperature | CRC → calorimetric triple point → median of other sources; none if only an estimate exists |
+| Enthalpy of fusion | CRC → Joback (est.; median error 24 %) |
 
 When a source is not already in the toolbox's equation form, its correlation is
 sampled and least-squares fitted to that form (polynomials for Cp; log-linear for

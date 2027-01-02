@@ -27,6 +27,8 @@ _REFERENCE = {
     "PSRK": [1.22683706182, 1.43313731415, 30.5483211702],
     "UNIFAC 2.0": [1.19664725963, 1.43227338121, 29.1836080311],
     "Dortmund 2.0": [1.18177457233, 1.38260009477, 29.8222675053],
+    "NIST": [1.30304247635, 1.38406765838, 27.4881200727],
+    "VTPR": [1.53060669909, 1.48727211704, 26.0306601337],
     "UNIFAC-LLE": [0.979603393288, 1.43691837051, 24.3289498969],
 }
 
@@ -43,8 +45,13 @@ def test_against_thermo(variant):
 def test_every_table_has_its_references(variant):
     p = unifac_parameters(variant)
     assert p.references and p.subgroups and p.interactions
-    assert p.form in ("original", "dortmund")
-    assert p.form == ("dortmund" if variant.startswith("Dortmund") else "original")
+    assert p.form in ("original", "dortmund", "residual")
+    expected_form = (
+        "residual" if variant == "VTPR"
+        else "dortmund" if variant.startswith("Dortmund") or variant == "NIST"
+        else "original"
+    )
+    assert p.form == expected_form
 
 
 def test_pure_component_is_ideal():
@@ -219,3 +226,66 @@ def test_lle_numbers_keep_each_subgroups_size():
     pytest.importorskip("ugropy")
     with pytest.raises(NoGroups, match="CH3NH2"):
         unifac_groups("CN", "UNIFAC-LLE")
+
+
+@pytest.mark.parametrize("bad_groups", [[{}, {16: 1}], [{1: -1}, {16: 1}], [{4: 1}, {16: 1}]])
+def test_invalid_groups_raise_unifac_error(bad_groups):
+    from pvttool.activity.unifac import UnifacError
+
+    with pytest.raises(UnifacError):
+        unifac_gammas(298.15, [0.5, 0.5], bad_groups)
+
+
+@pytest.mark.parametrize("T", [0.0, -10.0, np.nan, np.inf])
+def test_invalid_temperature_raises_value_error(T):
+    from pvttool.activity.unifac import gamma_infinite_many, unifac_excess_enthalpy
+
+    groups = [{1: 1, 2: 1, 14: 1}, {16: 1}]
+    with pytest.raises(ValueError, match="temperature must be positive"):
+        unifac_gammas(T, [0.5, 0.5], groups)
+    with pytest.raises(ValueError, match="temperature must be positive"):
+        unifac_excess_enthalpy(T, [0.5, 0.5], groups)
+    with pytest.raises(ValueError, match="temperature must be positive"):
+        gamma_infinite_many(T, [], [{16: 1}])
+
+
+def test_nist_ccl4_and_chlorobenzene_main_groups():
+    """Verify upstream thermo main-group collisions (52=CCl4->24, 53=ACCl->25) are fixed."""
+    from pvttool import unifac_nist
+
+    p = unifac_parameters("NIST")
+    assert p.subgroups[52].main == 24 and p.main_groups[24] == "CCl4"
+    assert p.subgroups[53].main == 25 and p.main_groups[25] == "ACCl"
+    assert p.main_groups[52] == "ACS" and p.main_groups[53] == "Epoxy"
+
+    ccl4 = Component.from_database("Carbon tetrachloride")
+    chlorobenzene = Component.from_database("Chlorobenzene")
+    heptane = Component.from_database("n-Heptane")
+    for other, expected in ((ccl4, (1.0358, 1.0208)), (chlorobenzene, (1.2171, 1.1131))):
+        g_ert, gamma = unifac_nist(323.15, np.array([0.5, 0.5]), [other, heptane], None)
+        np.testing.assert_allclose(gamma, expected, rtol=1e-3)
+        assert g_ert == pytest.approx(float(0.5 * np.sum(np.log(gamma))), rel=1e-12)
+
+
+def test_nist_and_vtpr_groups_from_smiles():
+    pytest.importorskip("ugropy")
+    from pvttool.groups import NoGroups, unifac_groups
+
+    assert unifac_groups("CCO", "NIST") == {1: 1, 2: 1, 14: 1}
+    assert unifac_groups("CSC", "NIST") == {1: 1, 134: 1}
+    # Dortmund 201 (-S-S-) collides with NIST 201 (c-CH=CH) and must be rejected
+    with pytest.raises(NoGroups):
+        unifac_groups("CSSC", "NIST")
+
+    assert unifac_groups("CCO", "VTPR") == {1: 1, 2: 1, 14: 1}
+    assert unifac_groups("C", "VTPR") == {307: 1}
+    assert unifac_groups("O=C=O", "VTPR") == {306: 1}
+    assert unifac_groups("N#N", "VTPR") == {304: 1}
+    assert unifac_groups("C=C", "VTPR") == {250: 1}
+
+
+def test_unifac_fv_rejects_residual_only_vtpr():
+    from pvttool.activity.unifac import UnifacError, unifac_fv_gammas
+
+    with pytest.raises(UnifacError, match="requires subgroup volumes R"):
+        unifac_fv_gammas(298.15, [0.5, 0.5], [{1: 1, 2: 1, 14: 1}, {16: 1}], [58.5e-6, 18.0e-6], "VTPR")

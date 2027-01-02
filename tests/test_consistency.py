@@ -12,7 +12,8 @@ import numpy as np
 import pytest
 
 from pvttool import (
-    ThermoModel, add_components, add_mixture, nrtl, pr78eos, preos, psrkeos, srkeos, unifac,
+    ThermoModel, add_components, add_mixture, cpaeos, nrtl, pcsafteos, pr78eos, preos, psrkeos,
+    srkeos, umrprueos, unifac, vtpreos,
 )
 from pvttool._constants import R
 
@@ -24,7 +25,7 @@ X = np.array([0.35, 0.65])
 def _mixture(kij=0.0, kij_t=0.0):
     comps = add_components(["Benzene", "Water"])
     for c, g in zip(comps, ({9: 6}, {16: 1})):
-        c.unifac_groups = {"UNIFAC": g, "PSRK": g}
+        c.unifac_groups = {"UNIFAC": g, "PSRK": g, "VTPR": g}
     mix = add_mixture(comps, T=T, p=P)
     mix.mole_fraction = X
     off = np.array([[0.0, 1.0], [1.0, 0.0]])
@@ -41,8 +42,14 @@ CASES = {f"{e}-{name}": (ThermoModel(eos=f, mixing_rule=rule, activity_model=ge)
              ("vdW", 1, nrtl, (0.0, 0.0)), ("vdW kij", 1, nrtl, (0.2, 0.0)),
              ("vdW kij(T)", 1, nrtl, (-0.3, 1e-3)), ("HV", 2, nrtl, (0.0, 0.0)),
              ("MHV1", 3, nrtl, (0.0, 0.0)), ("MHV2", 4, nrtl, (0.0, 0.0)),
-             ("MHV1 UNIFAC", 3, unifac, (0.0, 0.0)))}
+             ("MHV1 UNIFAC", 3, unifac, (0.0, 0.0)),
+             ("WS kij", 5, nrtl, (0.2, 0.0)),
+             ("WS kij(T)", 5, nrtl, (-0.1, 5e-4)))}
 CASES["PSRK"] = (ThermoModel(eos=psrkeos), (0.0, 0.0))
+CASES["UMR-PRU"] = (ThermoModel(eos=umrprueos), (0.0, 0.0))
+CASES["VTPR"] = (ThermoModel(eos=vtpreos), (0.0, 0.0))
+CASES["CPA"] = (ThermoModel(eos=cpaeos), (0.0, 0.0))
+CASES["PC-SAFT"] = (ThermoModel(eos=pcsafteos), (0.0, 0.0))
 
 
 def _state(thermo, mix, t=T, p=P):
@@ -107,7 +114,10 @@ def test_switches(case):
 
 def test_flashes_skip_the_residual_properties():
     """The iterations need only fugacity coefficients."""
-    from pvttool import bubble_pressure, eos_vapor_pressure, stability_lle_test, stability_test, vle_flash
+    from pvttool import (
+        bubble_pressure, eos_vapor_pressure, stability_lle_test, stability_test, vle_flash,
+        vlle_flash,
+    )
 
     seen = []
 
@@ -116,7 +126,7 @@ def test_flashes_skip_the_residual_properties():
         return preos(mixture, thermo)
 
     mix, th = _mixture(kij=0.2), ThermoModel(eos=spy)
-    for f in (vle_flash, bubble_pressure, stability_test, stability_lle_test):
+    for f in (vle_flash, vlle_flash, bubble_pressure, stability_test, stability_lle_test):
         f(mix, th)
     eos_vapor_pressure(mix.components[0], 350.0, th)
     assert seen and set(seen) == {0}

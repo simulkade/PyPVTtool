@@ -30,6 +30,7 @@ from pathlib import Path
 
 import numpy as np
 
+from pvttool._jet import Jet2
 from pvttool.classes.mixture import Mixture
 from pvttool.classes.thermo_model import ThermoModel
 from pvttool.eos._cubic import SRK, critical_constants, evaluate
@@ -97,11 +98,29 @@ def _mathias_copeman_alpha(Tc: np.ndarray, C: np.ndarray):
     """The Mathias-Copeman alpha function with constants ``C`` (n, 3).
 
     Below the critical temperature ``sqrt(alpha) = 1 + c1 s + c2 s^2 + c3 s^3``
-    with ``s = 1 - sqrt(T / Tc)``; above it, ``1 + c1 s``."""
+    with ``s = 1 - sqrt(T / Tc)``; above it, ``1 + c1 s``.
+    """
+    c1, c2, c3 = C[:, 0], C[:, 1], C[:, 2]
+
     def alpha(T):
         s = 1.0 - np.sqrt(T / Tc)
-        higher = np.where(T < Tc, (C[:, 1] + C[:, 2] * s) * s**2, 0.0)
-        return (1.0 + C[:, 0] * s + higher) ** 2
+        higher = np.where(T < Tc, (c2 + c3 * s) * s**2, 0.0)
+        return (1.0 + c1 * s + higher) ** 2
+
+    def alpha_dT(T: float) -> Jet2:
+        sub = T < Tc
+        r = np.sqrt(T / Tc)
+        s = 1.0 - r
+        s1 = -r / (2.0 * T)
+        s2 = r / (4.0 * T * T)
+        u = 1.0 + c1 * s + np.where(sub, (c2 + c3 * s) * s**2, 0.0)
+        us = c1 + np.where(sub, (2.0 * c2 + 3.0 * c3 * s) * s, 0.0)
+        uss = np.where(sub, 2.0 * c2 + 6.0 * c3 * s, 0.0)
+        u1 = us * s1
+        u2 = uss * s1**2 + us * s2
+        return Jet2(u * u, 2.0 * u * u1, 2.0 * (u1 * u1 + u * u2))
+
+    alpha._dT = alpha_dT
     return alpha
 
 
@@ -149,6 +168,13 @@ def _ideal(T, x, components, bip=None):
     return 0.0, np.ones(len(x))
 
 
+def _ideal_dT(T, x, components, bip=None):
+    return Jet2(0.0, 0.0, 0.0), np.ones(len(x))
+
+
+_ideal._dT = _ideal_dT
+
+
 def _phis(mixture: Mixture, thermo: ThermoModel) -> tuple[np.ndarray, np.ndarray, float, float]:
     """Liquid and vapour fugacity coefficients and roots at the mixture's state."""
     tl = dataclasses.replace(thermo, phase=1, fugacity_switch=1, residual_switch=0)
@@ -180,6 +206,8 @@ def eos_vapor_pressure(
     """
     if T <= 0:
         raise ValueError(f"{component.name}: T = {T} K is not positive")
+    if thermo is not None and hasattr(thermo.eos, "_pure_vapor_pressure"):
+        return float(thermo.eos._pure_vapor_pressure(component, T, tol=tol, max_iter=max_iter))
     if T >= component.Tc:
         raise ValueError(f"{component.name}: T = {T} K is not below Tc = {component.Tc} K")
     thermo = thermo or ThermoModel(eos=psrkeos)

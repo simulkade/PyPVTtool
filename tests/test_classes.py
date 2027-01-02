@@ -140,3 +140,46 @@ def test_replace_keeps_the_composition_and_bip():
 def test_normalize():
     assert normalize([1, 3]) == pytest.approx([0.25, 0.75])
     assert normalize(np.array([2.0, 2.0])) == pytest.approx([0.5, 0.5])
+
+
+def test_cp_ig_1_guards_zero_and_large_arguments():
+    from pvttool.classes.component import _cp_ig_1
+
+    assert _cp_ig_1(300.0, [20786.0, 0.0, 0.0, 0.0, 0.0]) == pytest.approx(20.786)
+    assert _cp_ig_1(300.0, [20786.0, 1000.0, 0.0, 500.0, 0.0]) == pytest.approx(21.786)
+    assert _cp_ig_1(1.0, [20786.0, 1000.0, 1000.0, 500.0, 1000.0]) == pytest.approx(20.786)
+
+
+def test_cp_liq_2_returns_nan_at_and_above_tc():
+    ch4 = Component.from_database("Methane")
+    assert ch4.cp_liq_eq_num == 2
+    assert np.isnan(ch4.cp_liq(ch4.Tc))
+    assert np.isnan(ch4.cp_liq(ch4.Tc + 10.0))
+
+
+def test_from_critical_accepts_vc_tm_dhfus_smiles():
+    c = Component.from_critical("Dummy", 500.0, 4e6, 0.25, Vc=2.5e-4, Tm=280.0, dH_fus=12000.0, smiles="CCCC")
+    assert c.Vc == pytest.approx(2.5e-4)
+    assert c.Zc == pytest.approx(4e6 * 2.5e-4 / (8.31446261815324 * 500.0))
+    assert c.Tm == 280.0 and c.dH_fus == 12000.0 and c.smiles == "CCCC"
+
+
+def test_from_smiles_database_lookup_and_overrides():
+    # Exact DB hit.
+    eth = Component.from_smiles("CCO")
+    assert eth.name == "Ethanol" and eth.cas == "64-17-5"
+
+    # Override Tm / dH_fus on a DB hit.
+    eth2 = Component.from_smiles("CCO", Tm=160.0, dH_fus=5000.0)
+    assert eth2.name == "Ethanol" and eth2.Tm == 160.0 and eth2.dH_fus == 5000.0
+
+    # Non-canonical SMILES resolved when rdkit is installed.
+    pytest.importorskip("rdkit")
+    assert Component.from_smiles("OCC").name == "Ethanol"
+
+    with pytest.raises(ValueError, match="empty"):
+        Component.from_smiles("  ")
+    with pytest.raises(ValueError, match="invalid SMILES"):
+        Component.from_smiles("not-a-smiles")
+    with pytest.raises(KeyError, match="not found"):
+        Component.from_smiles("CCCOCCO", estimate=False)

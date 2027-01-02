@@ -126,3 +126,16 @@ def test_start_pressure_and_absent_components():
 def test_a_single_component_has_no_envelope():
     with pytest.raises(ValueError, match="single component"):
         phase_envelope(_mixture(["Methane"], [1.0]), add_thermo())
+
+
+def test_gamma_phi_is_rejected_cleanly():
+    import warnings
+    from pvttool import ThermoModel, gamma_phi, unifac
+
+    mix = _mixture(["Ethanol", "Water"], [0.5, 0.5])
+    th = ThermoModel(eos=gamma_phi, activity_model=unifac)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(ValueError, match="gamma_phi"):
+            phase_envelope(mix, th)
+    assert not caught

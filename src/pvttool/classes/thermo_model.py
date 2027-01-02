@@ -19,7 +19,7 @@ class ThermoModel:
         Activity coefficient model (default: nrtl).  Signature:
         ``(T, x, components, bip) -> (g_ert, gamma)``.
     mixing_rule : int
-        1 = van der Waals, 2 = Huron-Vidal, 3 = MHV1, 4 = MHV2.
+        1 = van der Waals, 2 = Huron-Vidal, 3 = MHV1, 4 = MHV2, 5 = Wong-Sandler, 6 = UMR, 7 = VTPR.
     phase : int
         Which Z-root to use: 1 = liquid (smallest), 2 = vapor (largest).
     fugacity_switch : int

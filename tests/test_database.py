@@ -11,9 +11,13 @@ import numpy as np
 import pytest
 
 import pvttool
-from pvttool import Component, add_components, eos_vapor_pressure, mathias_copeman
+from pvttool import (
+    Component, add_components, cpa_parameters, eos_vapor_pressure, mathias_copeman,
+    pcsaft_parameters, twu_pr,
+)
 from pvttool._constants import R
 from pvttool.eos.psrk import POOR_MATHIAS_COPEMAN
+from pvttool.eos.vtpr import POOR_TWU_PR
 
 ROOT = Path(pvttool.__file__).parent
 DB = json.loads((ROOT / "data" / "puredata.json").read_text())
@@ -77,6 +81,61 @@ def test_mathias_copeman_constants_are_set():
     assert Component.from_database("Air").mathias_copeman is None
 
 
+def test_twu_pr_constants_are_set():
+    b = Component.from_database("Benzene")
+    t = twu_pr("71-43-2")
+    assert t is not None and b.twu_pr == t[:3] and b.volume_translation == t[3]
+    assert Component.from_database("Air").twu_pr is None
+    assert Component.from_database("1,2-Propylene glycol").twu_pr is None
+
+
+def test_cpa_parameters_are_set():
+    assert Component.from_database("Water").cpa == cpa_parameters("7732-18-5")
+    assert Component.from_database("Methane").cpa is None
+
+
+def test_pcsaft_parameters_are_set():
+    assert Component.from_database("Water").pcsaft == pcsaft_parameters("7732-18-5")
+    assert Component.from_database("Methane").pcsaft == pcsaft_parameters("74-82-8")
+    assert Component.from_database("Air").pcsaft is None
+
+
+@pytest.mark.slow
+def test_poor_twu_pr_constants_are_not_set(database):
+    """Poor: more than 20 % off the database's vapour pressure, and worse than PR78's Soave alpha."""
+    from pvttool import ThermoModel
+    from pvttool.eos._cubic import PR, critical_constants, evaluate, soave_alpha
+    from pvttool.eos.pure import _kappa
+
+    poor = set()
+    for c in database:
+        params = twu_pr(c.cas)
+        if params is None:
+            assert c.twu_pr is None and c.volume_translation is None
+            continue
+        T = max(0.6 * c.Tc, c.psat_T_range[0])
+        if T >= 0.95 * c.Tc:
+            continue
+        L, M, N, _ = params
+
+        def eos_twu(mix, th, L=L, M=M, N=N):
+            Tc, _, _ = critical_constants(mix)
+            return evaluate(mix, th, PR, lambda temp: (temp / Tc) ** (N * (M - 1.0)) * np.exp(L * (1.0 - (temp / Tc) ** (N * M))))
+
+        def eos_pr78(mix, th):
+            Tc, _, w = critical_constants(mix)
+            return evaluate(mix, th, PR, soave_alpha(_kappa("PR78", w), Tc))
+
+        p_db = c.vapor_pressure(T)
+        err_twu = abs(eos_vapor_pressure(c, T, ThermoModel(eos=eos_twu)) / p_db - 1.0)
+        err_soave = abs(eos_vapor_pressure(c, T, ThermoModel(eos=eos_pr78)) / p_db - 1.0)
+        if err_twu > max(0.2, err_soave):
+            poor.add(c.cas)
+        assert c.twu_pr == (None if c.cas in poor else params[:3]), c.name
+    assert poor == POOR_TWU_PR
+
+
+@pytest.mark.slow
 def test_poor_mathias_copeman_constants_are_not_set(database):
     """Poor: more than 20 % off the database's vapour pressure, and worse than Soave's alpha function."""
     poor = set()
@@ -206,9 +265,10 @@ def test_enthalpy_of_vaporization_away_from_the_boiling_point(name, Tr, rel):
     assert c.dh_vap(Tr * c.Tc) == pytest.approx(_clapeyron(c, Tr * c.Tc), rel=rel)
 
 
-def test_the_repair_script_finds_nothing_left_to_repair(capsys):
+def test_the_repair_script_finds_nothing_left_to_repair(monkeypatch):
     pytest.importorskip("chemicals")
     script = Path(__file__).parent.parent / "scripts" / "repair_puredata.py"
+    monkeypatch.syspath_prepend(str(script.parent))  # as when it is run; it imports melting.py
     repair = runpy.run_path(str(script))
     db = repair["Database"](json.loads(json.dumps(DB)))
     for f in repair["REPAIRS"]:
@@ -227,9 +287,11 @@ def test_other_names_identify_one_component(database):
     from pvttool.classes.component import _identifiers
 
     own = {c.name.lower() for c in database}
+    formulas = {c.formula.strip().lower() for c in database}
     others = [n for r in _identifiers().values() for n in r["names"]]
     assert len(set(others)) == len(others)
     assert not own & set(others)
+    assert not formulas & set(others)
 
 
 def test_an_unknown_name_suggests_similar_ones():
@@ -253,8 +315,11 @@ def test_groups_describe_the_molecule(database):
             if variant != "E-PPR78":
                 assert set(groups) <= set(unifac_parameters(variant).subgroups), (c.name, variant)
     water = Component.from_database("Water")
-    assert set(water.unifac_groups) == {"UNIFAC", "UNIFAC 2.0", "UNIFAC-LLE", "Dortmund", "Dortmund 2.0", "PSRK",
-                                        "E-PPR78"}
+    assert set(water.unifac_groups) == {"UNIFAC", "UNIFAC 2.0", "UNIFAC-LLE", "Dortmund", "Dortmund 2.0",
+                                        "NIST", "VTPR", "PSRK", "E-PPR78"}
+    ids = json.loads((ROOT / "data" / "identifiers.json").read_text())["components"]
+    assert sum("NIST" in r["groups"] for r in ids.values()) >= 400
+    assert sum("VTPR" in r["groups"] for r in ids.values()) >= 340
     octane = Component.from_database("n-Octane").unifac_groups
     assert octane["UNIFAC"] == octane["Dortmund 2.0"] == {1: 2, 2: 6}
     assert octane["E-PPR78"] == {"CH3": 2, "CH2": 6}
@@ -277,3 +342,63 @@ def test_psrk_from_names_alone():
 def test_critical_volume_of_hydrazine():
     c = Component.from_database("Hydrazine")
     assert c.Vc == pytest.approx(96.1e-6) and c.Zc == pytest.approx(0.261, abs=1e-3)
+
+
+@pytest.mark.parametrize("name, tm, hfus", [
+    ("Water", 273.15, 6010.0),
+    ("Benzene", 278.65, 9870.0),
+    ("Naphthalene", 353.35, 19010.0),
+    ("Phenol", 314.15, 11510.0),
+])
+def test_melting_properties_in_database(name, tm, hfus):
+    c = Component.from_database(name)
+    assert c.Tm == pytest.approx(tm, abs=0.5)
+    assert c.dH_fus == pytest.approx(hfus, rel=0.05)
+
+
+#: Solids that reach 1 atm below their melting point
+SUBLIMES = {"Carbon dioxide", "Acetylene", "Sulfur Hexafluoride", "Dodecafluorocyclohexane", "Hexachloroethane",
+            "Silane, Tetrafluoro-"}
+
+
+def test_melting_below_boiling(database):
+    """The margin is for the error of the boiling temperature, from the cubic's vapour pressure."""
+    Tb = pvttool.boiling_temperature(*(np.array([getattr(c, k) for c in database])
+                                       for k in ("Tc", "Pc", "acentric_factor")))
+    above = {c.name for c, t in zip(database, Tb) if c.Tm >= t}
+    assert above <= SUBLIMES
+    assert all(c.Tm < c.Tc for c in database if not math.isnan(c.Tm))
+
+
+@pytest.mark.parametrize("name, tm", [  # triple points by adiabatic calorimetry
+    ("Hydrogen chloride", 159.06), ("3-Methylpentane", 110.25), ("2-Methylpropane", 113.55), ("2-Butanol", 184.70),
+    ("Perfluorohexane", 187.46), ("Hexadecafluoroheptane", 221.87), ("Benzaldehyde", 216.02),
+    ("Cyclohexanethiol", 189.63), ("sec-Butyl mercaptan", 133.02), ("Methyl isopropyl ether", 127.93),
+    ("Trans-Piperylene", 185.71),
+])
+def test_melting_temperature_is_the_triple_point(name, tm):
+    assert Component.from_database(name).Tm == pytest.approx(tm, abs=0.6)
+
+
+@pytest.mark.parametrize("name", ["Vinylacetylene", "Ethyl isopropyl ether", "Ethyl isopropyl ketone", "2-Heptanol",
+                                  "2-Methyloctanoic Acid", "Terephthalic Acid", "Helium-4"])
+def test_no_melting_temperature_without_a_credible_source(name):
+    c = Component.from_database(name)
+    assert math.isnan(c.Tm) and math.isnan(c.solid_fugacity_ratio(0.3 * c.Tc))
+
+
+def test_melting_data_have_a_source():
+    for name, tm, dh, source in zip(NAMES, DB["Tm"], DB["dH_fus"], DB["thermal_source"]):
+        keys = [s.split(":")[0] for s in source.split()]
+        assert (keys.count("Tm"), keys.count("Hfus")) == (tm is not None, dh is not None), name
+        assert "Tm:Joback" not in source
+
+
+def test_component_solid_fugacity_ratio():
+    from pvttool import solid_fugacity_ratio
+
+    nap = Component.from_database("Naphthalene")
+    assert nap.solid_fugacity_ratio(298.15) == pytest.approx(
+        float(solid_fugacity_ratio(298.15, nap.Tm, nap.dH_fus)), rel=1e-12
+    )
+    assert nap.solid_fugacity_ratio(nap.Tm + 10.0) == 0.0

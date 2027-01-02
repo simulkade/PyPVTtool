@@ -1,11 +1,11 @@
 [project]
 name = "pvttool"
-version = "0.4.0"
+version = "0.6.0"
 description = "Phase equilibria and thermodynamic properties by cubic equations of state and UNIFAC"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.12"
+requires-python = ">=3.13"
 dependencies = [
     "numpy>=1.26",
     "scipy>=1.12",
@@ -28,3 +28,8 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pvttool"]
+
+[tool.pytest.ini_options]
+markers = [
+    "slow: wide parameter sweeps and full-database / example checks (deselect with '-m \"not slow\"')",
+]

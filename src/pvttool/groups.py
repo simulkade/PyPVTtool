@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import functools
 import math
+import warnings
 
 import numpy as np
 
@@ -37,8 +38,63 @@ _UGROPY_MODEL = {
     "UNIFAC-LLE": "unifac",
     "Dortmund": "dortmund",
     "Dortmund 2.0": "dortmund",
+    "NIST": "dortmund",
+    "VTPR": "dortmund",
     "PSRK": "psrk",
 }
+
+#: Single-group VTPR gases/halocarbons not covered by Dortmund (RDKit canonical SMILES and common variants).
+_VTPR_SINGLE_GROUPS: dict[str, int] = {
+    "C": 307,                # CH4
+    "C=C": 250,              # H2C=CH2
+    "C=C=C": 97,             # Allene
+    "N": 300,                # NH3
+    "[C-]#[O+]": 301,        # CO
+    "[H][H]": 302,           # H2
+    "[HH]": 302,             # H2
+    "S": 303,                # H2S
+    "N#N": 304,              # N2
+    "[Ar]": 305,             # Ar
+    "O=C=O": 306,            # CO2
+    "O=O": 308,              # O2
+    "[2H][2H]": 309,         # D2
+    "O=S=O": 310,            # SO2
+    "[N-]=[N+]=O": 312,      # N2O
+    "N#[N+][O-]": 312,       # N2O
+    "[He]": 314,             # He
+    "[Ne]": 315,             # Ne
+    "Cl": 319,               # HCl
+    "[Hg]": 345,             # Hg
+    "FCF": 140,              # CF2H2
+    "FC(F)(Cl)Cl": 143,      # CF2Cl2
+    "FC(F)(F)F": 146,        # CF4
+    "FC(F)(F)Br": 148,       # CF3Br
+}
+
+
+@functools.lru_cache(maxsize=None)
+def _dortmund_to_nist() -> dict[int, int]:
+    """``{Dortmund subgroup number: NIST subgroup number}`` for unambiguous mappings.
+
+    Dortmund IDs ``1..114`` match NIST directly where present (all except 91 and 108);
+    aliphatic sulfides (122..124) map to NIST 134..136.  Dortmund IDs >= 119 collide with
+    unrelated NIST groups and are intentionally excluded.
+    """
+    nist = unifac_parameters("NIST").subgroups
+    out = {k: k for k in range(1, 115) if k in nist}
+    out.update({122: 134, 123: 135, 124: 136})
+    return out
+
+
+def _canonical_smiles(smiles: str) -> str:
+    try:
+        from rdkit import Chem
+    except ImportError:
+        return smiles.strip()
+    mol = Chem.MolFromSmiles(smiles)
+    if mol is None:
+        return smiles.strip()
+    return Chem.MolToSmiles(mol, canonical=True)
 
 
 #: Original UNIFAC subgroups whose name does not identify them in the LLE table: ``CHO`` is
@@ -113,6 +169,15 @@ def _solver(model_name: str):
             for atom in self.universe:
                 problem += pulp.lpSum(x[i] for i, (_, atoms) in enumerate(fragments)
                                       if atom in atoms) == 1
+            if not_valid_solutions:
+                opt = int(np.sum(np.array(not_valid_solutions[0], dtype=int)))
+                if not self.search_nonoptimal:
+                    problem += pulp.lpSum(x[i] for i in range(len(fragments))) == opt
+                for solution in not_valid_solutions:
+                    problem += (
+                        pulp.lpSum(x[i] * solution[i] for i in range(len(fragments)))
+                        <= sum(solution) - 1
+                    )
             stats = problem.solve(pulp.getSolver("COIN_CMD", msg=False, gapRel=0.0, gapAbs=0.0))
             if not stats.has_solution:
                 return None
@@ -124,17 +189,31 @@ def _solver(model_name: str):
 
 
 @functools.lru_cache(maxsize=4096)
-def _groups(smiles: str, variant: str) -> tuple:
+def _raw_groups(smiles: str, model_name: str) -> tuple[tuple[int, int], ...]:
     ug = _ugropy()
-    name = _UGROPY_MODEL[variant]
-    model = getattr(ug, name)
+    model = getattr(ug, model_name)
     try:
-        result = model.get_groups(smiles, "smiles", solver=_solver(name))
+        result = model.get_groups(smiles, "smiles", solver=_solver(model_name))
     except Exception as e:  # rdkit cannot read it, or ugropy fails on it
-        raise NoGroups(f"{variant}: ugropy cannot fragment {smiles!r} ({e})") from e
+        raise NoGroups(f"ugropy cannot fragment {smiles!r} ({e})") from e
     numbers = dict(result.subgroups_num or {})
     if not numbers:
-        raise NoGroups(f"{variant}: the subgroups do not cover {smiles!r}")
+        raise NoGroups(f"the subgroups do not cover {smiles!r}")
+    return tuple(sorted((int(k), int(v)) for k, v in numbers.items()))
+
+
+@functools.lru_cache(maxsize=4096)
+def _groups(smiles: str, variant: str) -> tuple:
+    if variant == "VTPR":
+        key = _canonical_smiles(smiles)
+        sg = _VTPR_SINGLE_GROUPS.get(key) or _VTPR_SINGLE_GROUPS.get(smiles.strip())
+        if sg is not None:
+            return ((sg, 1),)
+    name = _UGROPY_MODEL[variant]
+    try:
+        numbers = dict(_raw_groups(smiles, name))
+    except NoGroups as e:
+        raise NoGroups(f"{variant}: {e}") from e
     if variant == "UNIFAC-LLE":
         lle = _lle_numbers()
         lacking = [unifac_parameters("UNIFAC").subgroups[int(k)].name
@@ -143,6 +222,23 @@ def _groups(smiles: str, variant: str) -> tuple:
             raise NoGroups(f"{variant}: {smiles!r} has subgroups the LLE table lacks "
                            f"({', '.join(lacking)})")
         numbers = {lle[int(k)]: n for k, n in numbers.items()}
+    elif variant == "NIST":
+        mapping = _dortmund_to_nist()
+        dort = unifac_parameters("Dortmund").subgroups
+        lacking = [dort[int(k)].name if int(k) in dort else str(k)
+                   for k in numbers if int(k) not in mapping]
+        if lacking:
+            raise NoGroups(f"{variant}: {smiles!r} has subgroups without an unambiguous NIST mapping "
+                           f"({', '.join(lacking)})")
+        numbers = {mapping[int(k)]: n for k, n in numbers.items()}
+    elif variant == "VTPR":
+        vtpr = unifac_parameters("VTPR").subgroups
+        dort = unifac_parameters("Dortmund").subgroups
+        lacking = [dort[int(k)].name if int(k) in dort else str(k)
+                   for k in numbers if int(k) not in vtpr]
+        if lacking:
+            raise NoGroups(f"{variant}: {smiles!r} has subgroups the VTPR table lacks "
+                           f"({', '.join(lacking)})")
     return tuple(sorted((int(k), int(v)) for k, v in numbers.items()))
 
 
@@ -174,7 +270,14 @@ def unifac_groups(smiles: str, variant: str = "UNIFAC") -> dict[int, int]:
     return dict(_groups(smiles, variant))
 
 
-def estimate_component(smiles: str, name: str | None = None, Tb: float | None = None) -> Component:
+def estimate_component(
+    smiles: str,
+    name: str | None = None,
+    Tb: float | None = None,
+    *,
+    Tm: float | None = None,
+    dH_fus: float | None = None,
+) -> Component:
     """A component that is not in the database, with properties estimated from its structure.
 
     Joback and Reid's group contributions (Chem. Eng. Commun. 57 (1987) 233-243) give Tc, Pc, Vc, the
@@ -208,6 +311,10 @@ def estimate_component(smiles: str, name: str | None = None, Tb: float | None = 
         The component's name (default: the SMILES).
     Tb : float, optional
         Measured normal boiling point [K] (default: Joback and Reid's estimate).
+    Tm : float, optional
+        Measured melting temperature [K] (default: NaN).
+    dH_fus : float, optional
+        Measured enthalpy of fusion at ``Tm`` [J/mol] (default: NaN).
 
     Returns
     -------
@@ -217,12 +324,27 @@ def estimate_component(smiles: str, name: str | None = None, Tb: float | None = 
 
     Raises
     ------
+    ValueError
+        If ``Tb`` is given and is not a positive, finite temperature [K].
     NoGroups
-        If the method's groups do not cover the molecule, or it is too large for the method: Tc no longer
-        exceeds Tb by a plausible ratio.
+        If the method's groups do not cover the molecule, or it lies outside the method's plausible
+        domain (e.g. past the parabolic turnaround of Joback's ``Tc`` formula, implausible ``Zc`` or
+        ``omega``).
     ImportError
         If ugropy is not installed.
     """
+    if Tb is not None:
+        Tb = float(Tb)
+        if not (math.isfinite(Tb) and Tb > 0.0):
+            raise ValueError(f"estimate_component: Tb must be a positive finite temperature [K] (got {Tb!r})")
+    if Tm is not None:
+        Tm = float(Tm)
+        if not (math.isfinite(Tm) and Tm > 0.0):
+            raise ValueError(f"estimate_component: Tm must be a positive finite temperature [K] (got {Tm!r})")
+    if dH_fus is not None:
+        dH_fus = float(dH_fus)
+        if not (math.isfinite(dH_fus) and dH_fus >= 0.0):
+            raise ValueError(f"estimate_component: dH_fus must be a non-negative finite enthalpy [J/mol] (got {dH_fus!r})")
     ug = _ugropy()
     try:
         with np.errstate(invalid="ignore"):
@@ -231,17 +353,41 @@ def estimate_component(smiles: str, name: str | None = None, Tb: float | None = 
         raise NoGroups(f"Joback: ugropy cannot fragment {smiles!r} ({e})") from e
     if not j.subgroups:
         raise NoGroups(f"Joback: the groups do not cover {smiles!r}")
-    Tb = float(Tb or j.normal_boiling_point.magnitude)
-    Tc, Pc = float(j.critical_temperature.magnitude), float(j.critical_pressure.magnitude) * 1e5
-    if not 0.4 < Tb / Tc < 0.9:
-        raise NoGroups(f"Joback: no plausible critical temperature for {smiles!r} (Tb = {Tb:.4g} K, "
+    Tb_val = float(j.normal_boiling_point.magnitude) if Tb is None else Tb
+    if not (math.isfinite(Tb_val) and Tb_val > 0.0):
+        raise NoGroups(f"Joback: no plausible boiling point for {smiles!r} (Tb = {Tb_val:.4g} K)")
+    contrib = ug.joback.properties_contributions["Tc"]
+    sum_dt = float(sum(count * contrib.loc[g] for g, count in j.subgroups.items()))
+    Tc = float(j.critical_temperature.magnitude)
+    Pc = float(j.critical_pressure.magnitude) * 1e5
+    Vc = float(j.critical_volume.magnitude) * 1e-6
+    Zc = Pc * Vc / (R * Tc)
+    if sum_dt > 0.4825:
+        raise NoGroups(f"Joback: no plausible critical temperature for {smiles!r} "
+                       f"(sum(dT) = {sum_dt:.4g} exceeds 0.4825 turnaround limit)")
+    if not (math.isfinite(Tc) and Tc > 0.0 and 0.4 < Tb_val / Tc < 0.9):
+        raise NoGroups(f"Joback: no plausible critical temperature for {smiles!r} (Tb = {Tb_val:.4g} K, "
                        f"Tc = {Tc:.4g} K)")
+    if not (math.isfinite(Pc) and Pc > 0.0):
+        raise NoGroups(f"Joback: no plausible critical pressure for {smiles!r} (Pc = {Pc:.4g} Pa)")
+    if math.isfinite(Vc) and (Vc <= 0.0 or not 0.12 <= Zc <= 0.36):
+        raise NoGroups(f"Joback: no plausible critical compressibility for {smiles!r} "
+                       f"(Vc = {Vc:.4g} m3/mol, Zc = {Zc:.4g})")
 
     # Lee and Kesler: ln(P/Pc) = a0 - a1/Tr - a2 ln Tr + a3 Tr^6, each a = f0 + omega f1
     f0, f1 = (5.92714, 6.09648, 1.28862, 0.169347), (15.2518, 15.6875, 13.4721, 0.43577)
-    terms = (1.0, -Tc / Tb, -math.log(Tb / Tc), (Tb / Tc) ** 6)
+    terms = (1.0, -Tc / Tb_val, -math.log(Tb_val / Tc), (Tb_val / Tc) ** 6)
     omega = ((math.log(P_ATM / Pc) - sum(f * t for f, t in zip(f0, terms)))
              / sum(f * t for f, t in zip(f1, terms)))
+    if not (math.isfinite(omega) and -0.4 <= omega <= 2.5):
+        raise NoGroups(f"Joback: no plausible acentric factor for {smiles!r} (omega = {omega:.4g})")
+    if omega > 1.0 or sum_dt > 0.40:
+        warnings.warn(
+            f"estimate_component: {smiles!r} is near the upper size limit of Joback's method "
+            f"(sum(dT)={sum_dt:.3f}, omega={omega:.3f}); critical and vapour-pressure estimates may be inaccurate",
+            UserWarning,
+            stacklevel=2,
+        )
     a = [x + omega * y for x, y in zip(f0, f1)]
     psat = [math.log(Pc) + a[0] + a[2] * math.log(Tc), -a[1] * Tc, -a[2], a[3] / Tc**6, 6.0]
 
@@ -249,11 +395,15 @@ def estimate_component(smiles: str, name: str | None = None, Tb: float | None = 
         name or smiles, Tc, Pc, omega, MW=float(j.molecular_weight.magnitude) / 1e3,
         formula=_formula(j.molecule))
     c.smiles = smiles
-    c.Vc = float(j.critical_volume.magnitude) * 1e-6
-    c.Zc = Pc * c.Vc / (R * Tc)
+    c.Vc = Vc
+    c.Zc = Zc
+    if Tm is not None:
+        c.Tm = Tm
+    if dH_fus is not None:
+        c.dH_fus = dH_fus
     c.psat_coefs, c.psat_T_range = psat, [0.5 * Tc, Tc]
     dh = float(j.vaporization_enthalpy.magnitude) * 1e3
-    c.dh_vap_coefs, c.dh_vap_T_range = [1e3 * dh / (1.0 - Tb / Tc) ** 0.38, 0.38, 0.0, 0.0], [0.5 * Tc, Tc]
+    c.dh_vap_coefs, c.dh_vap_T_range = [1e3 * dh / (1.0 - Tb_val / Tc) ** 0.38, 0.38, 0.0, 0.0], [0.5 * Tc, Tc]
     cp = [float(v) for v in j.heat_capacity_ideal_gas_params]
     if cp:
         c.cp_ig_coefs, c.cp_ig_T_range = [1e3 * v for v in cp] + [0.0], [280.0, 1100.0]

@@ -39,6 +39,7 @@ def test_readme_code_runs(i):
     exec(compile(README[i], f"README.md, block {i}", "exec"), {})
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("script", sorted((ROOT / "examples").glob("*.py")), ids=lambda p: p.stem)
 def test_example_runs(script, tmp_path):
     done = subprocess.run([sys.executable, script], cwd=tmp_path, capture_output=True, text=True,

@@ -234,15 +234,16 @@ def _pure(fluid, thermo, free) -> float:
             return eos_vapor_pressure(component, fluid.T, thermo)
         except ValueError:
             return float("nan")
-    if fluid.P >= component.Pc:
+    Tc = float(fluid.Tc[0])
+    Pc = float(fluid.Pc[0])
+    if fluid.P >= Pc:
         return float("nan")
 
     def excess(T):
         return np.log(eos_vapor_pressure(component, T, thermo) / fluid.P)
 
-    Tc = component.Tc
     try:
-        low = Tc / (1.0 + np.log(component.Pc / fluid.P) / fluid.wilson[0])
+        low = Tc / (1.0 + np.log(Pc / fluid.P) / fluid.wilson[0])
         while excess(low) > 0.0:
             low *= 0.9
         high = 0.5 * (low + Tc)

@@ -26,11 +26,27 @@ from pathlib import Path
 
 DATA = Path(__file__).parent.parent / "src" / "pvttool" / "data"
 
-#: Groups that neither source gives: gases whose SMILES ugropy cannot read.
+#: Groups that neither source gives: gases/halocarbons whose SMILES ugropy cannot read.
 BY_HAND = {
-    "1333-74-0": {"PSRK": {113: 1}},        # hydrogen
-    "10024-97-2": {"PSRK": {123: 1}},       # nitrous oxide
-    "75-73-0": {"PSRK": {147: 1}},          # tetrafluoromethane
+    "74-82-8": {"VTPR": {307: 1}},          # methane
+    "74-85-1": {"VTPR": {250: 1}},          # ethylene
+    "463-49-0": {"VTPR": {97: 1}},          # allene
+    "7664-41-7": {"VTPR": {300: 1}},        # ammonia
+    "630-08-0": {"VTPR": {301: 1}},         # carbon monoxide
+    "1333-74-0": {"PSRK": {113: 1}, "VTPR": {302: 1}},  # hydrogen
+    "7783-06-4": {"VTPR": {303: 1}},        # hydrogen sulfide
+    "7727-37-9": {"VTPR": {304: 1}},        # nitrogen
+    "7440-37-1": {"VTPR": {305: 1}},        # argon
+    "124-38-9": {"VTPR": {306: 1}},         # carbon dioxide
+    "7782-44-7": {"VTPR": {308: 1}},        # oxygen
+    "7446-09-5": {"VTPR": {310: 1}},        # sulfur dioxide
+    "10024-97-2": {"PSRK": {123: 1}, "VTPR": {312: 1}}, # nitrous oxide
+    "7440-59-7": {"VTPR": {314: 1}},        # helium
+    "7440-01-9": {"VTPR": {315: 1}},        # neon
+    "7647-01-0": {"VTPR": {319: 1}},        # hydrogen chloride
+    "75-10-5": {"VTPR": {140: 1}},          # difluoromethane
+    "75-71-8": {"VTPR": {143: 1}},          # dichlorodifluoromethane
+    "75-73-0": {"PSRK": {147: 1}, "VTPR": {146: 1}},    # tetrafluoromethane
 }
 #: E-PPR78 groups that the fragmentation does not find, because of how the SMILES is written.
 PPR78_BY_HAND = {
@@ -70,8 +86,8 @@ def component(cas: str) -> tuple[str, dict]:
     from rdkit import RDLogger
     from thermo import unifac as ddbst
 
-    from pvttool.activity.unifac import UnifacError
-    from pvttool.groups import unifac_groups
+    from pvttool.activity.unifac import UnifacError, unifac_parameters
+    from pvttool.groups import _dortmund_to_nist, unifac_groups
 
     RDLogger.DisableLog("rdApp.*")
     ddbst.load_group_assignments_DDBST()
@@ -82,6 +98,23 @@ def component(cas: str) -> tuple[str, dict]:
     groups = {}
     for variant in ("UNIFAC", "UNIFAC-LLE", "Dortmund", "PSRK"):
         g = BY_HAND.get(cas, {}).get(variant) or published.get(variant, {}).get(meta.InChI_key)
+        if not g:
+            try:
+                g = unifac_groups(meta.smiles, variant)
+            except UnifacError:
+                continue
+        groups[variant] = {str(k): int(v) for k, v in sorted(g.items())}
+    dort = groups.get("Dortmund")
+    nist_map = _dortmund_to_nist()
+    vtpr_sgs = unifac_parameters("VTPR").subgroups
+    for variant in ("NIST", "VTPR"):
+        g = BY_HAND.get(cas, {}).get(variant)
+        if not g and dort:
+            dort_int = {int(k): v for k, v in dort.items()}
+            if variant == "NIST" and all(k in nist_map for k in dort_int):
+                g = {nist_map[k]: v for k, v in dort_int.items()}
+            elif variant == "VTPR" and all(k in vtpr_sgs for k in dort_int):
+                g = dort_int
         if not g:
             try:
                 g = unifac_groups(meta.smiles, variant)
@@ -99,14 +132,15 @@ def identifiers() -> dict:
     cas = [c for c in db["cas"] if c]
     with ProcessPoolExecutor(max_workers=10) as pool:
         records = dict(pool.map(component, cas, chunksize=8))
-    # A name that two components share, or that is another's own name, identifies neither
+    # A name that two components share, or that is another's own name or a formula, identifies neither
     own = {n.strip().lower(): c for n, c in zip(db["component_name"], db["cas"])}
+    formulas = {f.strip().lower() for f in db["component_formula"]}
     count: dict[str, int] = {}
     for r in records.values():
         for n in r["names"]:
             count[n] = count.get(n, 0) + 1
     for c, r in records.items():
-        r["names"] = [n for n in r["names"] if count[n] == 1 and n not in own]
+        r["names"] = [n for n in r["names"] if count[n] == 1 and n not in own and n not in formulas]
     return {"sources": ["chemicals (PubChem)", "DDBST group assignments (thermo)", "ugropy"],
             "components": records}
 
@@ -138,6 +172,12 @@ def interactions() -> dict:
     return out
 
 
+#: Rows that pass single-model checks but disagree badly with the other model and LLE data.
+KNOWN_BAD_INTERACTIONS = {
+    ("NRTL", "108-20-3 7732-18-5"): "disagrees with UNIQUAC and LLE data (gE/RT = 0.32 vs 0.87)",
+}
+
+
 def _implausible(model: str, rows: dict) -> dict[str, str]:
     """Rows that cannot be right, and why: an NRTL alpha outside 0.05 to 1 (ChemSep's methanol/DMF has 9.2, a
     shifted column), or an activity coefficient at infinite dilution outside 1e-3 to 1e5 at 350 K."""
@@ -148,6 +188,9 @@ def _implausible(model: str, rows: dict) -> dict[str, str]:
 
     out = {}
     for key, row in rows.items():
+        if (model, key) in KNOWN_BAD_INTERACTIONS:
+            out[key] = KNOWN_BAD_INTERACTIONS[(model, key)]
+            continue
         if model == "NRTL" and not 0.05 <= row[2] <= 1.0:
             out[key] = f"alpha = {row[2]}"
             continue
@@ -193,7 +236,7 @@ def main() -> None:
     records = table["components"].values()
     print(len(records), "components; with groups:",
           {v: sum(v in r["groups"] for r in records)
-           for v in ("UNIFAC", "UNIFAC-LLE", "Dortmund", "PSRK", "E-PPR78")})
+           for v in ("UNIFAC", "UNIFAC-LLE", "Dortmund", "NIST", "VTPR", "PSRK", "E-PPR78")})
 
 
 if __name__ == "__main__":

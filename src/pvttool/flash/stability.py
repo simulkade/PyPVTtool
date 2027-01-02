@@ -31,12 +31,19 @@ class Trial:
 
 
 def run_trial(fluid: Fluid, d: np.ndarray, Z_feed: float, ln_Y: np.ndarray, phase: int,
-              options: FlashOptions) -> Trial:
+              options: FlashOptions,
+              refs: list[tuple[np.ndarray, float]] | None = None,
+              tpd_min: float = TPD_MIN) -> Trial:
     """Minimise the tangent-plane distance from ``ln_Y``.
 
     Successive substitution; after ten steps, Newton's method in the variables 2 sqrt(Y), with the
     absolute values of the Hessian's eigenvalues, so that it goes downhill and finds no saddle
-    points.  Near a critical point substitution alone takes hundreds of steps."""
+    points.  Near a critical point substitution alone takes hundreds of steps.
+
+    If ``refs`` is supplied, it lists ``(ln_x, Z)`` pairs for already-existing phases; convergence
+    to any reference phase counts as trivial.  The tangent-plane distance at such a phase is not 0 but
+    as large as the error of the equilibrium between them, which ``tpd_min``, the distance below which
+    the trial counts as unstable, has to allow for."""
     def residual(u):
         w = np.exp(u)
         ln_phi, Z, _ = fluid.ln_phi(w, phase)
@@ -46,12 +53,16 @@ def run_trial(fluid: Fluid, d: np.ndarray, Z_feed: float, ln_Y: np.ndarray, phas
         """Michelsen's modified tangent-plane distance, for mole numbers."""
         return 1.0 - float(np.exp(u) @ (r + 1.0))
 
+    ref_list = [(fluid.ln_z, Z_feed)] if refs is None else refs
     r, Z = residual(ln_Y)
     converged = False
     for j in range(options.max_iteration):
         converged = float(r @ r) <= options.convergence_max_error
-        trivial = (float(np.sum((ln_Y - fluid.ln_z) ** 2)) <= options.trivial_solution_max_error
-                   and abs(np.log(Z / Z_feed)) < 1e-2)
+        trivial = any(
+            float(np.sum((ln_Y - ref_ln_x) ** 2)) <= options.trivial_solution_max_error
+            and abs(np.log(Z / ref_Z)) < 1e-2
+            for ref_ln_x, ref_Z in ref_list
+        )
         if converged or trivial:
             converged = True
             break
@@ -83,7 +94,7 @@ def run_trial(fluid: Fluid, d: np.ndarray, Z_feed: float, ln_Y: np.ndarray, phas
     S = float(np.exp(ln_Y).sum())
     w = np.exp(ln_Y) / S
     tpd = float(w @ (-r)) - np.log(S)
-    status = 2 if tpd < TPD_MIN else 1 if converged else 3
+    status = 2 if tpd < tpd_min else 1 if converged else 3
     return Trial(ln_Y, S, tpd, status)
 
 

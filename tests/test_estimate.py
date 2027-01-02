@@ -29,6 +29,7 @@ def test_butanone_in_water():
     assert gamma_infinite(298.15, unifac_groups("CCC(=O)C"), [{16: 1}]) == pytest.approx(32.0, rel=0.01)
 
 
+@pytest.mark.slow
 def test_unifac_groups_gives_the_groups_of_the_database():
     """The database has DDBST's published assignments.  Three Dortmund ones of ring ethers differ in all of it:
     ethylene oxide, paraldehyde and 1,4-dioxane."""
@@ -82,3 +83,71 @@ def test_molecules_the_method_does_not_cover():
         estimate_component("not a smiles")
     with pytest.raises(NoGroups, match="plausible"):
         estimate_component("C" * 90)
+
+
+@pytest.mark.parametrize("Tb", [0.0, -100.0, np.nan, np.inf])
+def test_invalid_boiling_point_raises_value_error(Tb):
+    with pytest.raises(ValueError, match="Tb must be a positive finite temperature"):
+        estimate_component("CCCCCCC", Tb=Tb)
+
+
+@pytest.mark.parametrize("n", [30, 40, 60])
+def test_large_alkanes_past_joback_turnaround_raise_no_groups(n):
+    with pytest.raises(NoGroups, match="plausible"):
+        estimate_component("C" * n)
+
+
+def test_tiebreak_supports_multiple_solutions():
+    import ugropy
+    from pvttool.groups import _solver
+
+    result = ugropy.unifac.get_groups(
+        "CCC(=O)C", "smiles", solver=_solver("unifac"), search_multiple_solutions=True
+    )
+    assert len(result) == 2
+    assert result[0].subgroups_num == {1: 1, 2: 1, 18: 1}
+    assert result[1].subgroups_num == {1: 2, 19: 1}
+
+
+def test_raw_groups_caches_by_ugropy_model():
+    from pvttool.groups import _groups, _raw_groups
+
+    _groups.cache_clear()
+    _raw_groups.cache_clear()
+    for variant in ("UNIFAC", "UNIFAC 2.0", "UNIFAC-LLE"):
+        try:
+            unifac_groups("CCCOCCO", variant)
+        except NoGroups:
+            pass
+    info = _raw_groups.cache_info()
+    assert info.misses == 1 and info.hits == 2
+    for variant in ("Dortmund", "Dortmund 2.0"):
+        unifac_groups("CCCOCCO", variant)
+    info = _raw_groups.cache_info()
+    assert info.misses == 2 and info.hits == 3
+
+
+def test_from_smiles_fallback_and_external_constants():
+    # Fallback to estimate_component with Tm / dH_fus passed through.
+    c = Component.from_smiles("CCCOCCO", name="2-propoxyethanol", Tb=424.5, Tm=200.0, dH_fus=9000.0)
+    assert c.name == "2-propoxyethanol" and c.Tm == 200.0 and c.dH_fus == 9000.0
+    assert "UNIFAC" in c.unifac_groups
+
+    # External critical constants bypass Joback (e.g. C30, which Joback rejects).
+    c30 = Component.from_smiles(
+        "C" * 30, name="n-triacontane",
+        Tc=843.0, Pc=8.0e5, acentric_factor=1.28, Tm=339.0, dH_fus=69000.0,
+    )
+    assert c30.name == "n-triacontane" and c30.Tc == 843.0 and c30.Tm == 339.0 and c30.dH_fus == 69000.0
+    assert c30.unifac_groups["UNIFAC"] == {1: 2, 2: 28}
+
+    # The average molar mass, not that of the lightest isotopes (DDT: 351.91)
+    ddt = Component.from_smiles("Clc1ccc(cc1)C(c1ccc(Cl)cc1)C(Cl)(Cl)Cl", Tc=830.0, Pc=2.2e6, acentric_factor=0.6)
+    assert ddt.MW == pytest.approx(0.35449, abs=1e-5)
+
+
+def test_estimate_component_validates_tm_and_dh_fus():
+    with pytest.raises(ValueError, match="Tm"):
+        estimate_component("CCCCCCC", Tm=-10.0)
+    with pytest.raises(ValueError, match="dH_fus"):
+        estimate_component("CCCCCCC", dH_fus=-100.0)

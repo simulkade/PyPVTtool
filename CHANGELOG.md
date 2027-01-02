@@ -1,6 +1,189 @@
 # Changelog
 
-## 0.4.0 (not released)
+## 0.6.0 (2027-01-02)
+
+### Added
+
+* **Three-phase VLLE flash (`vlle_flash`, `VLLEResult`)** in `pvttool.flash.vlle` (Phase C item 4):
+  sequential Michelsen (1982) stability testing and Gibbs-monotone multiphase splitting handling
+  all five phase states (`"L"`, `"V"`, `"VL"`, `"LL"`, and `"VLL"`). Uses a log-space active-set
+  damped Newton multiphase Rachford–Rice solver (`_solve_rr3`), scaled modified-Newton Gibbs-energy
+  minimization, dominant-eigenvalue acceleration, tight near-pure corner starts, and canonical liquid
+  phase ordering. Works with any EOS including `gamma_phi`, `psrkeos`, `umrprueos`, `vtpreos`,
+  `cpaeos`, `pcsafteos`, and `gcpcsafteos`. Added an optional backward-compatible `refs` parameter
+  to `stability.run_trial` for testing 2-phase equilibria against a third phase.
+
+* **Fast pure-cubic saturation initializers (`pvttool.eos.pure`)** (Phase C item 4): replaced
+  `np.linalg.eigvals` companion-matrix root finding with a cancellation-free closed-form
+  shifted-variable (`y = Z - B > 0`) Cardano/trigonometric root solver using Vieta deflation (avoiding
+  tiny-`B` discriminant cancellation while preserving overflowed-row isolation), and replaced the
+  Wilson initial guess with a universal 2-piece degree-16 Chebyshev superancillary in
+  `theta = b R T / a(T)` (max error `2.7e-8` for `PR`/`PR78`, `5.3e-8` for `SRK`), keeping `_solve`
+  and `_roots` signatures unchanged and giving an about 10× speedup on large pure-component batches.
+
+* **PC(P)-SAFT and homosegmented GC-PC-SAFT equation of state (`pcsafteos`, `gcpcsafteos`,
+  `pcsaft_model`, `PCSAFTParameters`, `PCSAFT_SCHEMES`, `pcsaft_parameters`,
+  `pcsaft_monomer_fraction`, `gc_pcsaft_groups`, `gc_pcsaft_parameters`, `gc_pcsaft_kij`,
+  `gc_pcsaft_bip`, `gc_pcsaft_component`, `Component.from_pcsaft`)** in `pvttool.eos.pcsaft`
+  (Phase C item 3): pure-Python NumPy/SciPy implementation of BMCSL hard-sphere (with removable
+  singularity series for low density), hard-chain, dispersion (with symmetric `k_ij(T)`),
+  Wertheim association (reusing the Michelsen 2006 solver from `cpa.py`), dipolar (Gross &
+  Vrabec 2006), quadrupolar (Gross 2005), and dipole–quadrupole (`DQ35`/`DQ44`, Vrabec & Gross
+  2008) contributions with exact forward-mode/hyper-dual derivatives (including infinite-dilution
+  limits). Ships 105 published pure-component parameter sets in `data/pcsaft.json` (auto-loaded
+  onto `Component.pcsaft`), plus 22 homosegmented Sauer, Stavrou & Gross (2014) groups with
+  lazy-RDKit SMARTS fragmentation and 134 Rehner et al. (2023) binary group `k_ij` pairs in
+  `data/gc_pcsaft.json`. Built-in `eos_vapor_pressure`, `Fluid`, and `saturation` hooks estimate
+  EOS critical constants and pure vapor pressures so critical-constant-free GC-PC-SAFT
+  components work across all flash and phase-envelope routines.
+
+* **Simplified CPA equation of state (`cpaeos`, `cpa_model`, `CPAParameters`, `CPA_SCHEMES`,
+  `cpa_parameters`, `cpa_monomer_fraction`)** in `pvttool.eos.cpa` (Phase C item 2):
+  SRK physical term combined with Wertheim's association term using the simplified radial
+  distribution function (`g = 1 / (1 - 1.9 eta)`), Michelsen & Hendriks (2001) / Michelsen (2006)
+  modified-Newton association solver, safeguarded volume root solver in `xi = b / v`, CR-1 and ECR
+  combining rules with optional `cross_assoc` overrides, exact analytical/Taylor-jet temperature
+  derivatives, and 14 published pure-component sCPA parameter sets in `data/cpa.json` (water,
+  C1–C6/C8/C10 alcohols, ethylene glycol, acetic acid, propionic acid, and CO₂), auto-loaded onto
+  `Component.cpa` (non-associating components fall back to SRK).
+
+### Fixed
+
+* **Wong–Sandler (`mixing_rule = 5`) where a component has `x = 0`**: the fugacity coefficient of the absent component
+  was that of a pure fluid, without its activity coefficient. `fugacity_coefficient_infinite_dilution` was therefore
+  wrong by a factor of 5 to 18 (acetone in water at 350 K: 0.53 instead of 9.4).
+* **`solid_solubility` could return a solute-rich liquid instead of the solubility**, up to 180 times too high
+  (n-octadecane in methanol at 300 K: 0.895 instead of 0.0050). It now gives the first composition, from the solvent's
+  side, at which the solid or a second liquid appears.
+* **CPA parameters of 2-propanol, 1-hexanol, 1-octanol and 1-decanol** were not those of a published table. They are now
+  from Folas (PhD thesis, DTU, 2006, Table 1.4: 2-propanol, 1-octanol) and Oliveira et al. (Fluid Phase Equilib. 267
+  (2008) 83, Table 2: 1-hexanol, 1-decanol), with the `Tc` used in each fit. The largest vapour-pressure error for
+  1-hexanol falls from 12.5 % to 2.5 %, and for 2-propanol from 8.1 % to 0.3 % (Tr 0.55–0.85).
+* **`gcpcsafteos` without RDKit** used the pure-component PC-SAFT parameters without saying so. It now raises an
+  `ImportError`, unless the components have `unifac_groups["GC-PC-SAFT"]`. With RDKit, a component that the groups do
+  not cover (water, acetic acid) still takes its `Component.pcsaft`, now with a `RuntimeWarning`; so do its pairs that
+  are left at `k_ij = 0`, also in `gc_pcsaft_bip`. `pcsafteos` does not need RDKit for a component with its own
+  parameters.
+* **Methanol in GC-PC-SAFT** was taken for an ether's OCH3 group, without a hydrogen bond (in n-hexane at 320 K, x = 0.5:
+  φ = 40.7 instead of about 0.6). The groups no longer cover it. `gc_pcsaft_groups` also compares the mass of the groups
+  with that of the molecule, and raises a `ValueError` where they differ.
+* **`Component.from_smiles` with given critical constants** set `MW` to the mass of the lightest isotopes instead of the
+  average molar mass (DDT: 351.91 instead of 354.49 g/mol).
+* **UNIFAC-FV with the Dortmund, Dortmund 2.0 and NIST tables** gave wrong free volumes, because their `R` are fitted and
+  not van der Waals volumes. `unifac_fv_model` and `unifac_fv_gammas` now raise a `UnifacError` for them.
+* **`activity_lle_flash` and `vlle_flash` where three liquids form** (nitromethane, n-hexane and water, for example)
+  returned two of them with `converged = True`. Neither solves for three liquids; both now test the two against a third,
+  and return them with a `RuntimeWarning` and `converged = False`.
+* **`vlle_flash` reported some correct two-phase results as not converged**: it took one of the two phases, which are
+  equal in fugacity only to `FlashOptions.accuracy`, for a third one. The test now allows for the error of the split.
+* **Melting data.** `Tm` came from the first source at hand, often an unchecked collection, and some values were impossible:
+  vinylacetylene 476 K (its `Tc` is 454 K), 2-heptanol 354 K, hydrogen chloride 204 K instead of 159 K. It now comes from
+  the CRC Handbook or a calorimetric triple point where there is one; 40 compounds change by more than 3 K
+  (3-methylpentane: 155 to 110 K, oxalic acid: 375 to 463 K, perfluorohexane: 226 to 187 K). **17 compounds now have no
+  `Tm`**, so their `solid_fugacity_ratio` is NaN at every temperature: for 11 it was Joback's estimate, for 5
+  (vinylacetylene, ethyl isopropyl ether, ethyl isopropyl ketone, 2-heptanol, terephthalic acid) no source is credible,
+  and helium is not solid at 1 atm.
+* **Estimated enthalpies of fusion are marked.** 184 of the 487 `dH_fus` are Joback's estimates (median error 24 %, one in
+  five over 50 %), which was not stated. The `thermal_source` column now gives the source of each `Tm` and `dH_fus`
+  (`Hfus:Joback(est)`).
+
+### Changed
+
+* **Python 3.13** or newer is required.
+* **`solid_solubility` states.** `"lle"` is now also the result for a solid, where a second liquid appears before the
+  solid does; `lle` then holds both liquids at that point (`beta = 0`). `"slle"` is only for a mixed solvent that is
+  itself two liquids, and `x1` is then the overall composition at which both are saturated with the solid. `"fail"`
+  (with a `RuntimeWarning`) is new: no solution was found, or a liquid solute was given with solvents that do not mix.
+  For a liquid solute `x1` is the composition at which the liquid splits, not that of an equimolar feed's lean phase.
+  One solvent is solved by `binary_solubility`.
+* `binary_solubility` takes `Component` objects with a UNIFAC table, as well as subgroups.
+* `activity_lle_flash` solves the split once from each distinct trial phase: 3 times faster on average, with the same
+  results.
+* **Exact analytical / Taylor-jet derivatives in `_cubic.py` and `gamma_phi`** (Phase C item 1):
+  retired the `_DT = 0.1 K` and `_DT = 0.5 K` finite-difference steps in favor of a pure-NumPy
+  2nd-order scalar Taylor jet (`pvttool._jet.Jet2`) and exact `._dT` hooks across:
+  - all built-in activity models (`nrtl`, `wilson`, `uniquac`, all 8 `UNIFAC` variants, `unifac_fv`,
+    and the `UMR-PRU` / `VTPR` `gE` models);
+  - all cubic alpha functions (`soave_alpha`, Mathias–Copeman in `psrk.py`, Twu 1991 in `vtpr.py`),
+    eliminating the Mathias–Copeman $T = T_c$ finite-difference straddling kink;
+  - `ppr78._kij` (also avoiding 3× redundant `|kij| > 1` warnings per `ppr78eos` evaluation);
+  - all 7 mixing rules via `mix_parameters_dT` (including Wong–Sandler `b(T)` via Helmholtz $A^R$);
+  - extended-Antoine `ln Psat` derivatives in `gamma_phi`.
+  Custom user-supplied `activity_model`, `alpha`, `kij`, or overridden `vapor_pressure` callables
+  without `._dT` remain supported via an adaptive central-difference fallback.
+
+## 0.5.0 (2027-01-01)
+
+Predictive cubic-gE and free-volume activity models, SMILES-first lookup, melting data, and multicomponent
+activity LLE / co-solvent solid solubility.
+
+### Added
+
+* **Wong–Sandler mixing rule (`mixing_rule = 5`)** in `pvttool.mixing_rules`: combines exact quadratic
+  low-pressure second-virial composition dependence with high-pressure `gE` matching. `mix_parameters` now
+  returns `(a, b, alpha_bar, b_bar)` and `eos._cubic.evaluate` handles non-linear and temperature-dependent
+  `b(T, x)` via the Helmholtz residual energy `A^R(T, V)`.
+* **UMR-PRU equation of state (`umrprueos`, `umr_pru_model`)** in `pvttool.eos.umr`: Peng–Robinson (1978)
+  with the Universal Mixing Rule (`mixing_rule = 6`, `q1 = -0.53`), quadratic covolume `b_ij`, and
+  Staverman–Guggenheim + UNIFAC residual `gE` (default table `"PSRK"`).
+* **VTPR equation of state (`vtpreos`, `vtpr_model`, `twu_pr`)** in `pvttool.eos.vtpr`: Volume-Translated
+  Peng–Robinson with the Twu (1991) alpha function and Péneloux-type volume translation (`vtpr_twu.json`,
+  Pina-Martinez et al. 2019; 22 poor rows excluded via `POOR_TWU_PR`, falling back to PR78 Soave and
+  Yamada–Gunn shift), the VTPR mixing rule (`mixing_rule = 7`, `q1 = -0.53087`, `b_ij = ((b_i^3/4 + b_j^3/4)/2)^4/3`),
+  and the residual-only `"VTPR"` UNIFAC table (`form="residual"`). Added optional `volume_shift` support to
+  `eos._cubic.evaluate` and `twu_pr` / `volume_translation` fields to `Component`.
+* **Modified UNIFAC (NIST) (`"NIST"`, `unifac_nist`)**: added the 2015 NIST-evaluated modified UNIFAC table
+  (`data/unifac/nist.json`, fixing `thermo`'s main-group collisions for `CCl4` -> 24 and `ACCl` -> 25),
+  group assignments in `identifiers.json` (413 components; 348 for `"VTPR"` including gases), and SMILES
+  mapping in `pvttool.groups`.
+* **Entropic free-volume UNIFAC (`unifac_fv`, `unifac_fv_gammas`, `unifac_fv_model`)** in
+  `pvttool.activity.unifac`: Elbro–Fredenslund–Rasmussen free-volume combinatorial correction using
+  `v_i - 15.17e-6 * r_i` and `saturated_liquid_volume`.
+* **Melting data in `puredata.json`**: added `Tm` (505 components) and `dH_fus` (487 components) via
+  `scripts/repair_puredata.py` and `scripts/add_chemicals.py`. Added `Component.Tm`, `Component.dH_fus`,
+  and `Component.solid_fugacity_ratio(T, dCp=0.0)`.
+* **SMILES-first component resolution (`Component.from_smiles`)**: checks `identifiers.json` by exact
+  SMILES (and RDKit canonical SMILES when `rdkit` is installed), supports overrides and externally supplied
+  `(Tc, Pc, acentric_factor, Vc, Tm, dH_fus, MW)`, and falls back to `estimate_component`. Extended
+  `Component.from_critical` (`Vc`, `Tm`, `dH_fus`, `smiles`) and `estimate_component` (`Tm`, `dH_fus`).
+* **Multicomponent `activity_lle_flash` and co-solvent `solid_solubility`** in `pvttool.activity.lle`:
+  Michelsen TPD stability testing and Gibbs-monotone two-phase split for arbitrary activity models or UNIFAC
+  tables, reporting infinite-dilution `gamma1`/`gamma2` for trace (`z_i = 0`) components, plus co-solvent SLE
+  with SLLE detection.
+
+## 0.4.1 (2027-01-01)
+
+Correctness, validation and hygiene fixes from Round-2 auditing.
+
+### Fixed
+
+* **`estimate_component` (`pvttool.groups`)**: validates that `Tb` (if supplied) is positive and finite
+  (`ValueError`), rejects molecules past the parabolic turnaround of Joback's `Tc` formula (`sum(dT) > 0.4825`)
+  as well as implausible `Tc`, `Pc`, `Zc` (when `Vc` is finite) and Lee–Kesler `omega` (`NoGroups`), and warns
+  near the upper size limit (`omega > 1.0` or `sum(dT) > 0.40`).
+* **`TieBreak` and MILP caching (`pvttool.groups`)**: `TieBreak.solve_one_problem` now enforces
+  `not_valid_solutions` exclusion constraints (preventing an infinite loop when `search_multiple_solutions=True`).
+  Raw ugropy fragmentations are now cached by `(smiles, model_name)` so `UNIFAC`, `UNIFAC 2.0`, `UNIFAC-LLE`
+  share one solve and `Dortmund` / `Dortmund 2.0` share one solve.
+* **`ppr78eos` / `ppr78_kij`**: validates `T > 0` and finite, guards `A == 0` in the interaction table, and emits
+  a `RuntimeWarning` when predicted `|kij| > 1.0` (e.g. alkyne/alkene pairs extrapolated far from 298.15 K).
+* **`gamma_phi`**: uses a narrowed central or backward temperature difference near `Tc` so liquid residual
+  properties no longer raise `VapourPressureError` at `T = Tc - 0.1 K`; documents the low-`Tr` assumption for
+  liquid `HR` and `Cp_R`.
+* **`phase_envelope` and `volume_shift`**: raise a clear `ValueError` for `gamma_phi`, and `volume_shift`
+  raises `ValueError` when a component lacks a positive finite `Vc`.
+* **Core edge cases**: `wilson` accepts Python lists for `x`; `unifac` rejects empty/negative groups,
+  non-positive `r` or `q`, and non-positive/non-finite `T` (including in `gamma_infinite_many` and
+  `excess_enthalpy_infinite_many`); `_cp_ig_1` guards `c2 = 0`, `c4 = 0` and overflow; DIPPR-114 `_cp_liq_2`
+  returns `NaN` at or above `Tc`; `solid_fugacity_ratio` warns when constant-`dCp` extrapolation gives
+  `ln(f_S / f_L) > 0` below `Tm`.
+* **Database metadata**: removed formula-clashing synonyms (including shadowed `c3h6` and `c6h15n`) from
+  `identifiers.json`, and removed the faulty `Diisopropyl Ether / Water` NRTL row (`108-20-3 7732-18-5`) from
+  `interactions.json`. Updated `scripts/build_identifiers.py` to keep both filtered.
+* **Tests**: added `@pytest.mark.slow` marker for wide sweeps and full-database/example tests, plus regression
+  tests for all fixes above.
+
+## 0.4.0 (2027-01-01)
 
 The models work from the components' names, and give total properties. One correction changes results: see below.
 

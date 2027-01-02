@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Callable, Mapping
+import warnings
 
 import numpy as np
 from scipy.optimize import brentq, minimize_scalar, root
@@ -29,7 +30,7 @@ from scipy.special import expit
 
 from pvttool._constants import R
 
-from .unifac import _ln_gamma, _setup
+from .unifac import _ln_gamma, _setup, component_groups
 
 #: The composition grid the binary is scanned on: log-spaced in x1 up to 0.5 and in
 #: x2 = 1 − x1 beyond, so both dilute ends are resolved, and every 0.01 between, where the
@@ -69,6 +70,8 @@ def solid_fugacity_ratio(T, Tm, dH_fus, dCp=0.0) -> np.ndarray:
         for rigid organic molecules: ``56.5 * Tm``.
     dCp : array_like, optional
         Heat capacity of the liquid less that of the solid [J/(mol K)], taken as constant.
+        A very large constant ``dCp`` (e.g. ``dCp > dH_fus / Tm``) can yield an unphysical
+        positive ``ln(f_S / f_L)`` below ``Tm``; a ``RuntimeWarning`` is emitted in that case.
 
     Returns
     -------
@@ -87,7 +90,15 @@ def solid_fugacity_ratio(T, Tm, dH_fus, dCp=0.0) -> np.ndarray:
         raise ValueError("solid_fugacity_ratio: dH_fus must not be negative")
     r = Tm / T
     ln_f = -dH_fus / (R * Tm) * (r - 1.0) + dCp / R * (r - 1.0 - np.log(r))
-    return np.where(T >= Tm, 0.0, ln_f)
+    out = np.where(T >= Tm, 0.0, ln_f)
+    if np.any((T < Tm) & (out > 0.0)):
+        warnings.warn(
+            "solid_fugacity_ratio: constant-dCp extrapolation gave ln(f_S/f_L) > 0 below Tm "
+            "(dCp is too large for this temperature; e.g. dCp > dH_fus / Tm)",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+    return out
 
 
 def _ln_a(ln_gamma, x1, x2=None):
@@ -247,8 +258,7 @@ def binary_solubility(T: float, solute, solvent, variant="UNIFAC", ln_f: float =
     T : float
         Temperature [K].
     solute, solvent : mapping or Component
-        Subgroups ``{number: count}`` in the UNIFAC table's numbering; for an activity model,
-        the components it takes.
+        Components, or for a UNIFAC table also subgroups ``{number: count}`` in its numbering.
     variant : str, UnifacParameters or callable
         The UNIFAC table, or an activity model ``(T, x, components, bip) -> (g_ert, gamma)``
         such as :func:`~pvttool.nrtl`, :func:`~pvttool.uniquac` or a function of your own.
@@ -274,7 +284,7 @@ def binary_solubility(T: float, solute, solvent, variant="UNIFAC", ln_f: float =
     if callable(variant):
         ln_gamma = _of_model(variant, T, [solute, solvent], bip)
     else:
-        s = _setup([solute, solvent], variant)
+        s = _setup(component_groups([solute, solvent], variant), variant)
         ln_gamma = lambda x: _ln_gamma(s, T, x)  # noqa: E731
     ln_a1, ln_a2 = _ln_a(ln_gamma, _GRID)
     if not (np.all(np.isfinite(ln_a1)) and np.all(np.isfinite(ln_a2))):
