@@ -141,6 +141,10 @@ def test_from_smiles_fallback_and_external_constants():
     assert c30.name == "n-triacontane" and c30.Tc == 843.0 and c30.Tm == 339.0 and c30.dH_fus == 69000.0
     assert c30.unifac_groups["UNIFAC"] == {1: 2, 2: 28}
 
+    # The average molar mass, not that of the lightest isotopes (DDT: 351.91)
+    ddt = Component.from_smiles("Clc1ccc(cc1)C(c1ccc(Cl)cc1)C(Cl)(Cl)Cl", Tc=830.0, Pc=2.2e6, acentric_factor=0.6)
+    assert ddt.MW == pytest.approx(0.35449, abs=1e-5)
+
 
 def test_estimate_component_validates_tm_and_dh_fus():
     with pytest.raises(ValueError, match="Tm"):

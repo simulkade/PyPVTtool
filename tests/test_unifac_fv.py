@@ -11,6 +11,7 @@ from pvttool import (
     add_mixture,
     binary_solubility,
     bubble_pressure,
+    extend_parameters,
     gamma_phi,
     saturated_liquid_volume,
     unifac_fv,
@@ -79,6 +80,22 @@ def test_unifac_fv_integrates_with_gamma_phi_and_binary_solubility():
     sol = binary_solubility(298.15, tol, water, unifac_fv)
     assert sol.state == "lle" and 0.0 < sol.x1 < sol.x1_rich < 1.0
 
-    # Dortmund's fitted R(H2O) = 1.7334 exceeds Bondi's volume at 298 K, so the guard raises cleanly.
-    with pytest.raises(UnifacError, match="non-positive free volume"):
-        unifac_fv_model("Dortmund")(298.15, np.array([0.5, 0.5]), [tol, water])
+
+@pytest.mark.parametrize("variant", ["Dortmund", "Dortmund 2.0", "NIST", "VTPR"])
+def test_unifac_fv_rejects_tables_without_van_der_waals_volumes(variant):
+    """Dortmund's n-hexane has r = 3.795, against 4.50 from van der Waals volumes: a wrong free volume."""
+    comps, T, _, vols = _hexane_hexadecane()
+    groups = [c.unifac_groups[variant] for c in comps]
+    for table in (variant, extend_parameters(variant)):
+        with pytest.raises(UnifacError, match="van der Waals"):
+            unifac_fv_model(table)
+        with pytest.raises(UnifacError, match="van der Waals"):
+            unifac_fv_gammas(T, [0.5, 0.5], groups, vols, table)
+
+
+@pytest.mark.parametrize("variant", ["UNIFAC", "UNIFAC-LLE", "UNIFAC 2.0", "PSRK"])
+def test_unifac_fv_accepts_original_tables(variant):
+    comps, T, groups, vols = _hexane_hexadecane()
+    x = np.array([0.5, 0.5])
+    expected = unifac_fv_gammas(T, x, groups, vols)[1]
+    np.testing.assert_allclose(unifac_fv_model(extend_parameters(variant, variant=variant))(T, x, comps)[1], expected)

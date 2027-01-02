@@ -289,3 +289,31 @@ def test_lle_matches_butanol_water():
     res = vlle_flash(mix, ThermoModel(eos=psrkeos))
     assert res.state == "LL" and res.n_phases == 2 and res.converged
     assert sorted([res.liquid1[0], res.liquid2[0]]) == pytest.approx([0.0230, 0.4463], abs=1e-4)
+
+
+@pytest.mark.parametrize("names, eos, T, p, z", [
+    (["Methane", "n-Butane", "n-Decane"], psrkeos, 290.5312434917843, 1736989.8426745497,
+     [0.3827123, 0.61288256, 0.00440514]),
+    (["Water", "n-Hexane", "Methane"], psrkeos, 324.9800067446478, 58737.20954315918,
+     [0.41390382, 0.04187642, 0.54421975]),
+    (["Water", "n-Hexane", "Methane"], umrprueos, 309.9649478406342, 132610.3721305999,
+     [0.29276931, 0.02913824, 0.67809244]),
+])
+def test_an_existing_phase_is_not_taken_for_a_third(names, eos, T, p, z):
+    """The two phases differ in ln f by up to ``accuracy``, which is more than the -1e-9 of TPD_MIN."""
+    mix, thermo = add_mixture(add_components(names), T=T, p=p, mole_fraction=z), ThermoModel(eos=eos)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = vlle_flash(mix, thermo)
+    assert res.state == "VL" and res.converged
+    exact = vlle_flash(mix, thermo, FlashOptions(accuracy=1e-10))
+    assert exact.converged and exact.beta_v == pytest.approx(res.beta_v, abs=1e-5)
+
+
+@pytest.mark.parametrize("eos", [gamma_phi, psrkeos])
+def test_a_third_liquid_is_reported(eos):
+    comps = add_components(["Nitromethane", "n-Hexane", "Water"])
+    thermo = ThermoModel(eos=eos, activity_model=unifac_dortmund) if eos is gamma_phi else ThermoModel(eos=eos)
+    with pytest.warns(RuntimeWarning, match="unstable against a third liquid"):
+        res = vlle_flash(add_mixture(comps, T=300.0, p=2e5, mole_fraction=[0.34, 0.33, 0.33]), thermo)
+    assert res.state == "LL" and not res.converged

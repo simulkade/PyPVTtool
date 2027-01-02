@@ -4,6 +4,8 @@ import dataclasses
 import json
 import math
 from pathlib import Path
+import sys
+import warnings
 
 import numpy as np
 import pytest
@@ -368,10 +370,76 @@ def test_gc_pcsaft_smarts_fragmentation(smiles, expected):
     assert gc_pcsaft_groups(smiles) == expected
 
 
-@pytest.mark.parametrize("smiles", ["[C-]#[O+]", "C", "c1ccc2ccccc2c1", "not-a-smiles", ""])
+@pytest.mark.parametrize("smiles", [
+    "[C-]#[O+]", "C", "c1ccc2ccccc2c1", "not-a-smiles", "",
+    "CO", "[2H]C([2H])([2H])O", "C[O-]",  # methanol is not an ether's OCH3
+])
 def test_gc_pcsaft_exclusions_and_invalid(smiles):
     with pytest.raises(ValueError):
         gc_pcsaft_groups(smiles)
+
+
+def test_gc_pcsaft_groups_keep_ethers_and_isotopes():
+    assert gc_pcsaft_groups("COC") == {"OCH3": 1, "CH3": 1}
+    assert gc_pcsaft_groups("COc1ccccc1") == {"OCH3": 1, "CH_arom": 5, "C_arom": 1}
+    assert gc_pcsaft_groups("[2H]C([2H])([2H])CC") == gc_pcsaft_groups("CCC")
+
+
+def test_gc_pcsaft_groups_check_the_mass(monkeypatch):
+    """FeOs's own OCH3 pattern covers every atom of methanol, but not its hydroxyl hydrogen."""
+    from rdkit import Chem
+
+    pattern = Chem.MolFromSmarts("[$([O][C]);!$([O][C]=O)][CH3]")
+    monkeypatch.setattr(mod, "_compile_smarts_cached", lambda chem: [("OCH3", pattern, 1)])
+    with pytest.raises(ValueError, match="31.03 g/mol, but the molecule 32.04"):
+        gc_pcsaft_groups("CO")
+
+
+def _phi_liquid(names, eos, T=350.0):
+    mix = add_mixture([Component.from_database(n) for n in names], T=T, p=1e5, mole_fraction=[0.5, 0.5])
+    return eos(mix, ThermoModel(eos=eos, phase=1))[2]
+
+
+def test_gcpcsaft_warns_where_the_groups_do_not_cover_a_component():
+    with pytest.warns(RuntimeWarning) as caught:
+        phi = _phi_liquid(["Methanol", "n-Hexane"], gcpcsafteos, T=320.0)
+    text = [str(w.message) for w in caught]
+    assert len(text) == 2 and all("'Methanol'" in t for t in text)
+    assert "Component.pcsaft" in text[0] and "k_ij = 0" in text[1]
+    # Methanol keeps its hydrogen bond: 40.7 with the OCH3 group, 0.63 with PC-SAFT for both
+    assert 0.5 < phi[0] < 0.8
+
+    methanol, hexane = (Component.from_database(n) for n in ("Methanol", "n-Hexane"))
+    with pytest.warns(RuntimeWarning, match="'Methanol'.*k_ij = 0"):
+        assert gc_pcsaft_bip([methanol, hexane]).eos_cons[0, 1] == 0.0
+    # A k_ij of the user's own leaves only the warning about the parameters
+    mix = add_mixture([methanol, hexane], T=320.0, p=1e5, mole_fraction=[0.5, 0.5])
+    mix.bip.eos_cons[0, 1] = mix.bip.eos_cons[1, 0] = 0.02
+    with pytest.warns(RuntimeWarning) as caught:
+        gcpcsafteos(mix, ThermoModel(eos=gcpcsafteos, phase=1))
+    assert len(caught) == 1
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _phi_liquid(["n-Hexane", "n-Decane"], gcpcsafteos)
+        _phi_liquid(["Ethanol", "Water"], pcsafteos)
+
+
+def test_gcpcsaft_without_rdkit_raises(monkeypatch):
+    names = ["n-Hexane", "n-Decane"]
+    expected = _phi_liquid(names, gcpcsafteos)
+    groups = [gc_pcsaft_groups(Component.from_database(n).smiles) for n in names]
+    mod._smiles_gc_groups.cache_clear()
+    monkeypatch.setitem(sys.modules, "rdkit", None)
+    with pytest.raises(ImportError, match="need RDKit"):
+        _phi_liquid(names, gcpcsafteos)
+    # Neither stored groups nor pure-component parameters need it
+    comps = [Component.from_database(n) for n in names]
+    for c, g in zip(comps, groups):
+        c.unifac_groups["GC-PC-SAFT"] = g
+    mix = add_mixture(comps, T=350.0, p=1e5, mole_fraction=[0.5, 0.5])
+    np.testing.assert_allclose(gcpcsafteos(mix, ThermoModel(eos=gcpcsafteos, phase=1))[2], expected, rtol=1e-12)
+    assert np.all(np.isfinite(_phi_liquid(names, pcsafteos)))
 
 
 def test_gc_pcsaft_kij_combining_rule_matches_feos():

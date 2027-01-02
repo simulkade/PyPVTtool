@@ -74,7 +74,7 @@ def mix_parameters(mixture, thermo, ai, bi, s1, Q, kij=None) -> tuple[float, flo
     if rule == 5:
         # Wong-Sandler mixing rule (Wong and Sandler 1992).
         alphai = ai / (bi * R * T)
-        if len(x) == 1 or np.count_nonzero(x > 0) == 1:
+        if len(x) == 1:
             return float(x @ ai), float(x @ bi), alphai, bi
         k = (bip.eos_cons + bip.eos_tdep * T) if kij is None else np.asarray(kij, dtype=float)
         k_sym = 0.5 * (k + k.T)
@@ -197,7 +197,7 @@ def mix_parameters_dT(
 
     if rule == 5:
         alphai = ai / (bi * RT)
-        if len(x) == 1 or np.count_nonzero(x > 0) == 1:
+        if len(x) == 1:
             return (x @ ai).as_float(), Jet2(float(x @ bi), 0.0, 0.0), alphai.v, bi
         k_j = _kij_jet()
         k_sym = 0.5 * (k_j + k_j.T)

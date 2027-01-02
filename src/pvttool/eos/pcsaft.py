@@ -26,6 +26,7 @@ import json
 import math
 from pathlib import Path
 from typing import Any, Callable
+import warnings
 
 import numpy as np
 from scipy.optimize import brentq
@@ -533,10 +534,15 @@ def gc_pcsaft_groups(smiles: str) -> dict[str, int]:
     ImportError
         If RDKit is not installed.
     ValueError
-        If ``smiles`` is invalid, empty, exceeds a group's ``max`` limit, or contains
-        atoms not covered by the 22 published homosegmented groups.
+        If ``smiles`` is invalid, empty, exceeds a group's ``max`` limit, contains
+        atoms not covered by the 22 published homosegmented groups, or has another mass
+        than the groups found.
     """
-    from rdkit import Chem
+    try:
+        from rdkit import Chem
+    except ImportError as e:
+        raise ImportError("GC-PC-SAFT groups from SMILES need RDKit: pip install 'pvttool[groups]' "
+                          "(or set Component.unifac_groups['GC-PC-SAFT'])") from e
 
     if not isinstance(smiles, str) or not smiles.strip():
         raise ValueError("gc_pcsaft_groups: smiles must be a non-empty string")
@@ -575,6 +581,16 @@ def gc_pcsaft_groups(smiles: str) -> dict[str, int]:
             f"gc_pcsaft_groups: {smiles!r} is not covered by the 22 Sauer et al. (2014) "
             f"groups; uncovered atoms: {', '.join(uncovered)}"
         )
+
+    # The patterns do not check every hydrogen.  Masses by element, so that isotope labels do not matter.
+    pt = Chem.GetPeriodicTable()
+    mass = sum(pt.GetAtomicWeight(a.GetAtomicNum()) + a.GetTotalNumHs() * pt.GetAtomicWeight(1)
+               for a in mol.GetAtoms())
+    table = _gc_table()["groups"]
+    mass_groups = sum(n * table[gid]["molarweight"] for gid, n in counts.items())
+    if abs(mass_groups - mass) > 0.1:
+        raise ValueError(f"gc_pcsaft_groups: the groups of {smiles!r}, {counts}, have a mass of "
+                         f"{mass_groups:.2f} g/mol, but the molecule {mass:.2f} g/mol")
     return counts
 
 
@@ -706,33 +722,55 @@ def gc_pcsaft_kij(
     return num / den if den > 0.0 else 0.0
 
 
-def _component_gc_groups(comp, allow_smiles: bool = True) -> dict[str, float] | None:
-    ug = getattr(comp, "unifac_groups", None) or {}
-    if "GC-PC-SAFT" in ug and ug["GC-PC-SAFT"]:
-        return {k: float(v) for k, v in ug["GC-PC-SAFT"].items()}
-    if allow_smiles:
+@functools.lru_cache(maxsize=1024)
+def _smiles_gc_groups(smiles: str) -> dict[str, int] | None:
+    """:func:`gc_pcsaft_groups`, or ``None`` for a molecule that the groups do not cover."""
+    try:
+        return gc_pcsaft_groups(smiles)
+    except ValueError:
+        return None
+
+
+def _component_gc_groups(comp) -> dict[str, float] | None:
+    """The groups stored on ``comp``, else those of its SMILES; ``None`` if the groups do not cover it.
+
+    Raises ``ImportError`` if they have to come from the SMILES and RDKit is not installed.
+    """
+    groups = (getattr(comp, "unifac_groups", None) or {}).get("GC-PC-SAFT")
+    if not groups:
         smi = getattr(comp, "smiles", "") or ""
-        if smi:
-            try:
-                return {k: float(v) for k, v in gc_pcsaft_groups(smi).items()}
-            except (ImportError, ValueError):
-                return None
-    return None
+        groups = _smiles_gc_groups(smi) if smi else None
+    return {k: float(v) for k, v in groups.items()} if groups else None
+
+
+def _fill_gc_kij(components: list, k0: np.ndarray, k1: np.ndarray) -> None:
+    """Set the pairs of ``k0`` that have no ``k_ij`` (0 in ``k0`` and ``k1``) to the group values, in place."""
+    groups = [_component_gc_groups(c) for c in components]
+    missing = set()
+    for i in range(len(components)):
+        for j in range(i + 1, len(components)):
+            if k0[i, j] != 0.0 or k1[i, j] != 0.0:
+                continue
+            if groups[i] is None or groups[j] is None:
+                missing.update(k for k in (i, j) if groups[k] is None)
+                continue
+            k0[i, j] = k0[j, i] = gc_pcsaft_kij(groups[i], groups[j])
+    for k in sorted(missing):
+        warnings.warn(
+            f"GC-PC-SAFT: the groups do not cover {getattr(components[k], 'name', components[k])!r}; "
+            "k_ij = 0 is used for its pairs without a value in the BIP",
+            RuntimeWarning,
+            stacklevel=3,
+        )
 
 
 def gc_pcsaft_bip(components: list) -> BIP:
-    """Build a :class:`~pvttool.BIP` populated with Rehner et al. (2023) ``k_ij`` values."""
-    n = len(components)
-    bip = BIP(n)
-    groups = [_component_gc_groups(c) for c in components]
-    for i in range(n):
-        if groups[i] is None:
-            continue
-        for j in range(i + 1, n):
-            if groups[j] is None:
-                continue
-            kij = gc_pcsaft_kij(groups[i], groups[j])
-            bip.eos_cons[i, j] = bip.eos_cons[j, i] = kij
+    """Build a :class:`~pvttool.BIP` populated with Rehner et al. (2023) ``k_ij`` values.
+
+    The pairs of a component that the groups do not cover stay 0, with a ``RuntimeWarning``.
+    """
+    bip = BIP(len(components))
+    _fill_gc_kij(components, bip.eos_cons, bip.eos_tdep)
     return bip
 
 
@@ -1567,18 +1605,21 @@ def _solve_roots_eta(P_spec: float, T: float, x: np.ndarray, pars: _MixturePars)
 # ---------------------------------------------------------------------------
 
 def _resolve_component_params(comp, prefer_gc: bool, use_gc_fallback: bool) -> PCSAFTParameters:
-    gc_groups = _component_gc_groups(comp, allow_smiles=True)
     pure_p = getattr(comp, "pcsaft", None)
-    if prefer_gc:
+    if pure_p is not None and not prefer_gc:
+        return pure_p
+    if prefer_gc or use_gc_fallback:
+        gc_groups = _component_gc_groups(comp)
         if gc_groups is not None:
             return gc_pcsaft_parameters(gc_groups)
-        if pure_p is not None:
-            return pure_p
-    else:
-        if pure_p is not None:
-            return pure_p
-        if use_gc_fallback and gc_groups is not None:
-            return gc_pcsaft_parameters(gc_groups)
+    if pure_p is not None:
+        warnings.warn(
+            f"GC-PC-SAFT: the groups do not cover {getattr(comp, 'name', comp)!r}; "
+            "its own PC-SAFT parameters (Component.pcsaft) are used",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+        return pure_p
     raise ValueError(
         f"PC-SAFT: component {getattr(comp, 'name', comp)!r} has no PC-SAFT parameters "
         f"(and cannot be fragmented by GC-PC-SAFT)"
@@ -1803,17 +1844,7 @@ def _evaluate_pcsaft(
     k0 = 0.5 * (bip.eos_cons + bip.eos_cons.T)
     k1 = 0.5 * (bip.eos_tdep + bip.eos_tdep.T)
     if use_gc_kij and n > 1:
-        k0 = k0.copy()
-        groups = [_component_gc_groups(c) for c in components]
-        for i in range(n):
-            if groups[i] is None:
-                continue
-            for j in range(i + 1, n):
-                if groups[j] is None:
-                    continue
-                if k0[i, j] == 0.0 and k1[i, j] == 0.0:
-                    kij = gc_pcsaft_kij(groups[i], groups[j])
-                    k0[i, j] = k0[j, i] = kij
+        _fill_gc_kij(components, k0, k1)
 
     pars = _MixturePars(params_list, k0, k1, dq_variant, components=components, cross_assoc=cross_assoc)
     z_liq, z_vap, rho_liq, rho_vap = _solve_roots_eta(P_spec, T, x, pars)
@@ -1908,14 +1939,22 @@ def pcsaft_model(
     ----------
     prefer_gc : bool
         If True, prefer GC-PC-SAFT group parameters over pure-component ``Component.pcsaft``.
+        A component that the groups do not cover (water, methanol) takes the latter, with a
+        ``RuntimeWarning``.
     use_gc_fallback : bool
         If True (default), fall back to GC-PC-SAFT groups/SMILES when ``Component.pcsaft`` is None.
     use_gc_kij : bool
         If True, fill zero ``bip.eos_cons`` entries with Rehner et al. (2023) group ``k_ij``.
+        Entries of a component that the groups do not cover stay 0, with a ``RuntimeWarning``.
     dq_variant : {"DQ35", "DQ44"}
         Dipole–quadrupole combining rule variant (default ``"DQ35"``).
     cross_assoc : dict, optional
         Optional per-pair overrides ``{(key_i, key_j): (epsilon_k_ab, kappa_ab)}``.
+
+    Notes
+    -----
+    Groups are read from ``Component.unifac_groups["GC-PC-SAFT"]``, else found from ``Component.smiles``
+    by RDKit.  Where they are needed and RDKit is not installed, the equation raises an ``ImportError``.
     """
     if dq_variant not in ("DQ35", "DQ44"):
         raise ValueError(f"pcsaft_model: unknown dq_variant {dq_variant!r}; expected 'DQ35' or 'DQ44'")

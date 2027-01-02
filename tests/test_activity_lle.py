@@ -87,6 +87,19 @@ def test_ternary_lle_isoactivity_mass_balance_and_tie_line_invariance(names, z):
     assert res2.beta == pytest.approx(0.75, abs=1e-6)
 
 
+@pytest.mark.parametrize("names, T, model", [
+    (["Nitromethane", "n-Hexane", "Water"], 312.9, "Dortmund"),
+    (["Acetonitrile", "n-Hexane", "Water"], 298.15, "Dortmund"),
+])
+def test_two_of_three_liquids_are_not_reported_as_converged(names, T, model):
+    comps = add_components(names)
+    with pytest.warns(RuntimeWarning, match="unstable against a third"):
+        res = activity_lle_flash(T, [0.34, 0.33, 0.33], comps, model)
+    assert res.split and not res.converged
+    # the two liquids are in equilibrium; they are only not the whole answer
+    np.testing.assert_allclose(res.x1 * res.gamma1, res.x2 * res.gamma2, rtol=1e-7)
+
+
 def test_ternary_lle_nrtl():
     comps = add_components(["Water", "Ethanol", "n-Hexane"])
     bip = BIP(3)
@@ -111,18 +124,11 @@ def test_trace_component_gets_infinite_dilution_gammas():
     assert res.gamma1[2] != pytest.approx(res.gamma2[2], rel=0.1)
 
 
-def test_solid_solubility_pure_and_cosolvent():
+def test_solid_solubility_rises_with_cosolvent():
     nap = Component.from_database("Naphthalene")
     water = Component.from_database("Water")
     eth = Component.from_database("Ethanol")
     T = 298.15
-
-    # Matches binary_solubility for pure solvent.
-    bs = binary_solubility(T, nap.unifac_groups["UNIFAC"], water.unifac_groups["UNIFAC"], "UNIFAC",
-                           ln_f=nap.solid_fugacity_ratio(T))
-    ss = solid_solubility(T, nap, water, model="UNIFAC")
-    assert ss.state == "sle" and ss.lle is None
-    assert ss.x1 == pytest.approx(bs.x1, rel=1e-6)
 
     # Monotonically increases with Ethanol co-solvent fraction.
     sols = [solid_solubility(T, nap, [water, eth], [1.0 - f, f], model="UNIFAC").x1
@@ -137,6 +143,71 @@ def test_solid_solubility_validation_and_slle():
     with pytest.raises(ValueError, match="ln_f"):
         solid_solubility(298.15, nap.unifac_groups["UNIFAC"], water.unifac_groups["UNIFAC"])
 
-    # Naphthalene in an immiscible Water/1-Octanol mixture triggers SLLE.
-    ss = solid_solubility(298.15, nap, [water, octanol], [0.5, 0.5], model="UNIFAC-LLE")
-    assert ss.state == "slle" and ss.lle is not None and ss.lle.split
+
+#: Solids whose activity reaches the solid's only in a solute-rich liquid, or there as well.
+SEVERAL_ROOTS = [
+    ("n-Octadecane", "Methanol", 300.0, "lle", 0.00498),
+    ("Biphenyl", "Ethylene Glycol", 340.0, "lle", 0.00656),
+    ("1,4-Dichlorobenzene", "Water", 320.0, "lle", 0.00600),
+    ("p-Cresol", "Water", 300.0, "lle", 0.0167),
+    ("n-Octadecane", "Ethanol", 300.0, "sle", 0.0235),
+    ("Naphthalene", "Water", 298.15, "sle", 2.1785e-6),
+]
+
+
+@pytest.mark.parametrize("solute, solvent, T, state, x1", SEVERAL_ROOTS)
+def test_solid_solubility_is_the_solvent_rich_one(solute, solvent, T, state, x1):
+    solid, liquid, other = add_components([solute, solvent, "Acetone"])
+    ref = binary_solubility(T, solid, liquid, ln_f=solid.solid_fugacity_ratio(T))
+    assert ref.x1 == pytest.approx(x1, rel=3e-3)
+    # the mixed-solvent solver, with none of its second solvent, is independent of binary_solubility
+    for r in (solid_solubility(T, solid, liquid), solid_solubility(T, solid, [liquid, other], [1.0, 0.0])):
+        assert r.state == ref.state == state
+        assert r.x1 == r.liquid[0] == pytest.approx(ref.x1, rel=1e-7)
+        if state == "lle":
+            assert r.lle.x2[0] == pytest.approx(ref.x1_rich, rel=1e-6)
+            keep = r.liquid > 0.0
+            np.testing.assert_allclose((r.lle.x1 * r.lle.gamma1)[keep], (r.lle.x2 * r.lle.gamma2)[keep], rtol=1e-7)
+
+
+def test_solid_solubility_in_a_mixed_solvent_stops_at_the_second_liquid():
+    T = 300.0
+    comps = add_components(["n-Octadecane", "Methanol", "Ethanol"])
+    r = solid_solubility(T, comps[0], comps[1:], [0.5, 0.5])
+    assert r.state == "lle" and r.lle.beta == 0.0
+    np.testing.assert_allclose(r.lle.x1 * r.lle.gamma1, r.lle.x2 * r.lle.gamma2, rtol=1e-7)
+    assert np.log(r.lle.x1[0] * r.lle.gamma1[0]) < comps[0].solid_fugacity_ratio(T)
+
+    def splits(factor):
+        x1 = factor * r.x1
+        return activity_lle_flash(T, [x1, 0.5 * (1 - x1), 0.5 * (1 - x1)], comps).split
+
+    assert not splits(0.99) and splits(1.01)
+
+
+def test_solid_solubility_of_a_liquid_solute():
+    hexane, acetone, water, ethanol, octanol = add_components(
+        ["n-Hexane", "Acetone", "Water", "Ethanol", "1-Octanol"])
+    r = solid_solubility(298.15, hexane, [water, ethanol], [0.5, 0.5], ln_f=0.0)
+    assert r.state == "lle" and r.lle.x2[0] > 0.9
+    assert solid_solubility(298.15, acetone, [water, ethanol], [0.5, 0.5], ln_f=0.0).state == "miscible"
+    with pytest.warns(RuntimeWarning, match="solvents do not mix"):
+        r = solid_solubility(298.15, hexane, [water, octanol], [0.5, 0.5], ln_f=0.0)
+    assert r.state == "fail" and np.isnan(r.x1)
+
+
+def test_solid_solubility_finds_a_gap_away_from_both_ends():
+    # two liquids only between x1 = 0.21 and 0.37
+    tetradecane, aniline, octanol = add_components(["n-Tetradecane", "Aniline", "1-Octanol"])
+    r = solid_solubility(359.09, tetradecane, [aniline, octanol], [0.8844, 0.1156], ln_f=0.0, model="Dortmund")
+    assert r.state == "lle" and r.x1 == pytest.approx(0.205, abs=0.01)
+
+
+def test_solid_solubility_in_solvents_that_do_not_mix():
+    T = 298.15
+    nap, water, octanol = add_components(["Naphthalene", "Water", "1-Octanol"])
+    r = solid_solubility(T, nap, [water, octanol], [0.5, 0.5], model="UNIFAC-LLE")
+    assert r.state == "slle" and 0.0 < r.lle.beta < 1.0
+    np.testing.assert_allclose((1 - r.lle.beta) * r.lle.x1 + r.lle.beta * r.lle.x2, r.liquid, atol=1e-10)
+    for x, gamma in ((r.lle.x1, r.lle.gamma1), (r.lle.x2, r.lle.gamma2)):    # both are saturated
+        assert np.log(x[0] * gamma[0]) == pytest.approx(nap.solid_fugacity_ratio(T), abs=1e-8)

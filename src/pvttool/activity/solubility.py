@@ -30,7 +30,7 @@ from scipy.special import expit
 
 from pvttool._constants import R
 
-from .unifac import _ln_gamma, _setup
+from .unifac import _ln_gamma, _setup, component_groups
 
 #: The composition grid the binary is scanned on: log-spaced in x1 up to 0.5 and in
 #: x2 = 1 − x1 beyond, so both dilute ends are resolved, and every 0.01 between, where the
@@ -258,8 +258,7 @@ def binary_solubility(T: float, solute, solvent, variant="UNIFAC", ln_f: float =
     T : float
         Temperature [K].
     solute, solvent : mapping or Component
-        Subgroups ``{number: count}`` in the UNIFAC table's numbering; for an activity model,
-        the components it takes.
+        Components, or for a UNIFAC table also subgroups ``{number: count}`` in its numbering.
     variant : str, UnifacParameters or callable
         The UNIFAC table, or an activity model ``(T, x, components, bip) -> (g_ert, gamma)``
         such as :func:`~pvttool.nrtl`, :func:`~pvttool.uniquac` or a function of your own.
@@ -285,7 +284,7 @@ def binary_solubility(T: float, solute, solvent, variant="UNIFAC", ln_f: float =
     if callable(variant):
         ln_gamma = _of_model(variant, T, [solute, solvent], bip)
     else:
-        s = _setup([solute, solvent], variant)
+        s = _setup(component_groups([solute, solvent], variant), variant)
         ln_gamma = lambda x: _ln_gamma(s, T, x)  # noqa: E731
     ln_a1, ln_a2 = _ln_a(ln_gamma, _GRID)
     if not (np.all(np.isfinite(ln_a1)) and np.all(np.isfinite(ln_a2))):

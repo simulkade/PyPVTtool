@@ -296,7 +296,8 @@ class Component:
     # PC(P)-SAFT parameters, for pcsafteos; set from the CAS number where published
     pcsaft: Optional["PCSAFTParameters"] = None
     smiles: str = ""
-    # Normal melting temperature [K] and enthalpy of fusion at Tm [J/mol]; NaN if unknown
+    # Normal melting temperature [K] and enthalpy of fusion at Tm [J/mol]; NaN if unknown.  Some dH_fus of the
+    # database are estimates: "Hfus:Joback(est)" in its thermal_source column
     Tm: float = math.nan
     dH_fus: float = math.nan
 
@@ -568,7 +569,7 @@ class Component:
             r_val, q_val = 0.0, 0.0
             try:
                 from rdkit import Chem
-                from rdkit.Chem.Descriptors import ExactMolWt
+                from rdkit.Chem.Descriptors import MolWt
                 from rdkit.Chem.rdMolDescriptors import CalcMolFormula
 
                 mol = Chem.MolFromSmiles(smi)
@@ -576,7 +577,7 @@ class Component:
                     raise ValueError(f"from_smiles: invalid SMILES {smiles!r}")
                 formula = CalcMolFormula(mol)
                 if MW is None:
-                    mw_val = float(ExactMolWt(mol)) / 1e3
+                    mw_val = float(MolWt(mol)) / 1e3
             except ImportError:
                 pass
             try:

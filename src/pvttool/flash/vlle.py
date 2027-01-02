@@ -40,7 +40,8 @@ class VLLEResult:
     state : str
         One of ``"V"``, ``"L"``, ``"VL"``, ``"LL"``, or ``"VLL"``.
     converged : bool
-        True if the calculation converged cleanly.
+        True if the calculation converged, to a state that is stable against a further phase.  False,
+        for instance, for ``"LL"`` where a third liquid would form: at most two are solved for.
     gibbs : float
         Dimensionless Gibbs energy ``G / RT`` of the equilibrium state over the active components.
     """
@@ -279,6 +280,15 @@ def _extra_corners(fluid: Fluid, frac: float = _TIGHT_CORNER) -> list[np.ndarray
         w = fluid.z * (1.0 - frac) / max(1.0 - fluid.z[i], 1e-300)
         w[i] = frac
         out.append(np.log(w / w.sum()))
+    return out
+
+
+def _distinct(ln_Ys: list[np.ndarray]) -> list[np.ndarray]:
+    """The trial phases of ``ln_Ys`` that differ from the ones before them."""
+    out: list[np.ndarray] = []
+    for u in ln_Ys:
+        if all(np.abs(np.exp(u) - np.exp(v)).max() > 1e-6 for v in out):
+            out.append(u)
     return out
 
 
@@ -678,7 +688,8 @@ def vlle_flash(
     first finds the lowest-Gibbs one- or two-phase state (``"L"``, ``"V"``, ``"VL"``, or ``"LL"``),
     then tests it against a third phase and solves the three-phase equilibrium (``"VLL"``) in log
     space using an active-set damped Newton Rachford-Rice solver with modified-Newton Gibbs
-    minimization.
+    minimization.  At most two liquids are solved for.  Where a third would form without a vapor, the
+    result is the best two-liquid split found, with a warning and ``converged = False``.
 
     Components with a mole fraction of zero are excluded from the internal calculation and restored
     with mole fraction ``0.0`` in every present phase.
@@ -702,8 +713,8 @@ def vlle_flash(
     Warns
     -----
     RuntimeWarning
-        If an equilibrium state is unstable and no lower-Gibbs split converged, or if stability
-        testing was inconclusive.
+        If the result is not converged: an equilibrium state is unstable and no lower-Gibbs split
+        converged, a third liquid would form, or stability testing was inconclusive.
     """
     options = options or FlashOptions()
     fluid = Fluid(mixture, thermo)
@@ -771,80 +782,63 @@ def vlle_flash(
             return _pack_result(fluid, best, converged=False)
         return _pack_result(fluid, best, converged=True)
 
-    # ── Stage 2: Test best 2-phase split for a 3rd phase ──────────────────────────
-    def _try_stage2(base: _Candidate) -> tuple[_Candidate, bool, bool]:
+    # ── Stage 2: Test the 2-phase splits for a 3rd phase ──────────────────────────
+    liquid_starts = corners(fluid) + extra_c
+    liquid_starts += _distinct([t.ln_Y for t in liquid_trials + extra_l_trials + all_lle_trials if t.status == 2])
+    vapor_starts = [fluid.ln_z + ln_K_w] + corners(fluid)
+
+    def _try_stage2(base: _Candidate) -> tuple[_Candidate, int | None, bool]:
+        """The best state that a third phase leads to from ``base`` (``base`` itself if none is better),
+        the kind of phase that ``base`` is unstable against, and whether a test was inconclusive."""
         present = [k for k in range(3) if base.beta[k] > 0.0]
-        ref_k = present[0]
-        d_2 = np.log(np.maximum(base.x[:, ref_k], 1e-300)) + base.ln_phi[:, ref_k]
-        refs_2 = [(np.log(np.maximum(base.x[:, k], 1e-300)), float(base.Z[k])) for k in present]
-        trials_3 = []
+        ln_x = {k: np.log(np.maximum(base.x[:, k], 1e-300)) for k in present}
+        ref = present[0]
+        d = ln_x[ref] + base.ln_phi[:, ref]
+        refs = [(ln_x[k], float(base.Z[k])) for k in present]
+        # The two phases are off each other's tangent plane by up to the error of the split
+        tpd_min = min(TPD_MIN, -2.0 * base.error)
 
-        if base.state == "VL":
-            x_L, x_V = base.x[:, 0], base.x[:, 2]
-            starts_l = corners(fluid) + _extra_corners(fluid)
-            starts_l += [t.ln_Y for t in liquid_trials + extra_l_trials if t.status == 2]
-            for u in starts_l:
-                tr = run_trial(fluid, d_2, float(base.Z[ref_k]), u, LIQUID, options, refs=refs_2)
-                trials_3.append(tr)
-            unstable_3 = sorted([t for t in trials_3 if t.status == 2], key=lambda t: t.tpd)
-            winner = base
-            for tr in unstable_3:
-                w_tr = np.exp(tr.ln_Y)
-                c3 = _split3(fluid, (x_L, w_tr, x_V), options)
-                if c3 is not None and c3.gibbs < winner.gibbs - 1e-10:
-                    winner = c3
-            return winner, bool(unstable_3), any(t.status == 3 for t in trials_3)
-
-        # base.state == "LL"
-        x_L1, x_L2 = base.x[:, 0], base.x[:, 1]
-        starts_v = [
-            fluid.ln_z + ln_K_w,
-            np.log(np.maximum(x_L1, 1e-300)) + ln_K_w,
-            np.log(np.maximum(x_L2, 1e-300)) + ln_K_w,
-        ] + corners(fluid)
-        for u in starts_v:
-            tr = run_trial(fluid, d_2, float(base.Z[ref_k]), u, VAPOR, options, refs=refs_2)
-            trials_3.append(tr)
-        unstable_3 = sorted([t for t in trials_3 if t.status == 2], key=lambda t: t.tpd)
+        starts = [(u, LIQUID) for u in liquid_starts]
+        if base.state == "LL":
+            starts += [(u, VAPOR) for u in vapor_starts + [ln_x[k] + ln_K_w for k in present]]
+        trials = [(run_trial(fluid, d, float(base.Z[ref]), u, phase, options, refs=refs, tpd_min=tpd_min), phase)
+                  for u, phase in starts]
+        unstable = sorted([t for t in trials if t[0].status == 2], key=lambda t: t[0].tpd)
         winner = base
-        for tr in unstable_3:
-            w_tr = np.exp(tr.ln_Y)
-            c3 = _split3(fluid, (x_L1, x_L2, w_tr), options)
-            if c3 is not None and c3.gibbs < winner.gibbs - 1e-10:
-                winner = c3
-        return winner, bool(unstable_3), any(t.status == 3 for t in trials_3)
+        missing = LIQUID if base.state == "VL" else VAPOR       # three liquids are not solved for
+        for ln_Y in _distinct([t.ln_Y for t, phase in unstable if phase == missing]):
+            w = np.exp(ln_Y)
+            x3 = (base.x[:, 0], w, base.x[:, 2]) if missing == LIQUID else (base.x[:, 0], base.x[:, 1], w)
+            c = _split3(fluid, x3, options)
+            if c is not None and c.gibbs < winner.gibbs - 1e-10:
+                winner = c
+        return winner, (unstable[0][1] if unstable else None), any(t.status == 3 for t, _ in trials)
 
-    best_s2 = best
-    s2_unstable = False
-    s2_inconclusive = False
-
+    third: int | None = None                        # the kind of phase that ``best`` is unstable against
+    inconclusive = False
     if best.state in ("VL", "LL"):
-        # Deduplicate distinct 2-phase states (try best, and also best of the other type if found)
-        best_vl = min((c for c in candidates_2 if c.state == "VL"), key=lambda c: c.gibbs, default=None)
-        best_ll = min((c for c in candidates_2 if c.state == "LL"), key=lambda c: c.gibbs, default=None)
-        bases = [best]
-        for alt in (best_vl, best_ll):
-            if alt is not None and alt is not best and alt.state != best.state:
-                bases.append(alt)
-        for base in bases:
-            cand, unst, inconc = _try_stage2(base)
-            if cand.gibbs < best_s2.gibbs - 1e-10:
-                best_s2 = cand
-            if base is best:
-                s2_unstable = unst
-                s2_inconclusive = inconc
-    elif stage1_unstable:
+        # The best split, and the best one of the other type if there is one
+        other = min((c for c in candidates_2 if c.state != best.state), key=lambda c: c.gibbs, default=None)
+        bases = [best] + ([other] if other is not None else [])
+    else:
         # Direct 3-phase fallback if no 2-phase split converged
+        bases = []
         cs = corners(fluid)
-        if len(cs) >= 2:
-            w0 = np.exp(cs[0])
-            w1 = np.exp(cs[-1])
-            wv = np.exp(fluid.ln_z + ln_K_w)
-            c3 = _split3(fluid, (w0, w1, wv), options)
-            if c3 is not None and c3.gibbs < best_s2.gibbs - 1e-10:
-                best_s2 = c3
+        c3 = _split3(fluid, (np.exp(cs[0]), np.exp(cs[-1]), np.exp(fluid.ln_z + ln_K_w)), options)
+        if c3 is not None and c3.gibbs < best.gibbs - 1e-10:
+            best = c3
+            if c3.state != "VLL":
+                bases = [c3]
 
-    best = best_s2
+    while bases:                                    # ends, as every new one has a lower Gibbs energy
+        base = bases.pop(0)
+        cand, kind, unsure = _try_stage2(base)
+        if base is best:
+            third, inconclusive = kind, unsure
+        if cand.gibbs < best.gibbs - 1e-10:
+            best, third, inconclusive = cand, None, False
+            if cand.state != "VLL":
+                bases.append(cand)
 
     # ── Stage 3: Final stability warning check ────────────────────────────────────
     if best.state in ("L", "V") and stage1_unstable:
@@ -854,29 +848,16 @@ def vlle_flash(
         )
         return _pack_result(fluid, best, converged=False)
 
-    if best.state in ("VL", "LL") and s2_unstable:
-        # Re-check whether the final best 2-phase state is actually unstable against a 3rd phase
-        present = [k for k in range(3) if best.beta[k] > 0.0]
-        ref_k = present[0]
-        d_f = np.log(np.maximum(best.x[:, ref_k], 1e-300)) + best.ln_phi[:, ref_k]
-        refs_f = [(np.log(np.maximum(best.x[:, k], 1e-300)), float(best.Z[k])) for k in present]
-        phase_chk = LIQUID if best.state == "VL" else VAPOR
-        starts_chk = (corners(fluid) + _extra_corners(fluid)) if best.state == "VL" else (
-            [fluid.ln_z + ln_K_w] + corners(fluid)
+    if third is not None:
+        why = ("a third liquid, and it does not solve for three" if best.state == "LL" and third == LIQUID
+               else "a third phase, but no three-phase split converged")
+        warnings.warn(
+            f"vlle_flash: {best.state} equilibrium at T={fluid.T:.6g} K, P={fluid.P:.6g} Pa is unstable "
+            f"against {why}", RuntimeWarning, stacklevel=2,
         )
-        still_unstable = any(
-            run_trial(fluid, d_f, float(best.Z[ref_k]), u, phase_chk, options, refs=refs_f).status == 2
-            for u in starts_chk
-        )
-        if still_unstable:
-            warnings.warn(
-                f"vlle_flash: {best.state} equilibrium is unstable against a third phase at "
-                f"T={fluid.T:.6g} K, P={fluid.P:.6g} Pa, but no three-phase split converged",
-                RuntimeWarning, stacklevel=2,
-            )
-            return _pack_result(fluid, best, converged=False)
+        return _pack_result(fluid, best, converged=False)
 
-    if best.state in ("VL", "LL") and s2_inconclusive:
+    if inconclusive:
         warnings.warn(
             f"vlle_flash: {best.state} equilibrium returned at T={fluid.T:.6g} K, "
             f"P={fluid.P:.6g} Pa after an inconclusive third-phase stability test",

@@ -207,7 +207,7 @@
       "mu": 1.3866,
       "q": 0.0,
       "association_sites": [],
-      "smarts": "[$([O][C]);!$([O][C]=O)][CH3]",
+      "smarts": "[$([OX2H0][C]);!$([O][C]=O)][CH3]",
       "max": 1
     },
     "OCH2": {

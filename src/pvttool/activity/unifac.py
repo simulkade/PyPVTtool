@@ -243,6 +243,20 @@ class _Setup:
     form: str
 
 
+def component_groups(components: Sequence, variant: "str | UnifacParameters") -> list[Mapping[int, int]]:
+    """Each component's subgroups for ``variant``: of a :class:`~pvttool.Component` its
+    ``unifac_groups[variant]``; a mapping ``{subgroup number: count}`` is taken as it is."""
+    name = unifac_parameters(variant).variant
+    groups = []
+    for c in components:
+        g = c if isinstance(c, Mapping) else c.unifac_groups.get(name)
+        if not g:
+            raise UnifacError(f"{name}: component {getattr(c, 'name', c)!r} has no groups for it "
+                              f"(Component.unifac_groups[{name!r}])")
+        groups.append(g)
+    return groups
+
+
 def _setup(groups: Sequence[Mapping[int, int]], variant) -> _Setup:
     p = unifac_parameters(variant)
     for i, g in enumerate(groups):
@@ -663,25 +677,11 @@ def unifac_model(variant: "str | UnifacParameters" = "UNIFAC"):
     name = p.variant
 
     def model(T: float, x: np.ndarray, components: list, bip=None) -> tuple[float, np.ndarray]:
-        groups = []
-        for c in components:
-            g = (getattr(c, "unifac_groups", None) or {}).get(name)
-            if not g:
-                raise UnifacError(f"{name}: component {c.name!r} has no groups for it "
-                                  f"(Component.unifac_groups[{name!r}])")
-            groups.append(g)
-        return unifac_gammas(T, x, groups, p)
+        return unifac_gammas(T, x, component_groups(components, p), p)
 
     def model_dT(T: float, x: np.ndarray, components: list, bip=None) -> tuple[Jet2, np.ndarray]:
-        groups = []
-        for c in components:
-            g = (getattr(c, "unifac_groups", None) or {}).get(name)
-            if not g:
-                raise UnifacError(f"{name}: component {c.name!r} has no groups for it "
-                                  f"(Component.unifac_groups[{name!r}])")
-            groups.append(g)
         x_arr = np.asarray(x, dtype=float)
-        ln0, ln1, ln2 = _ln_gamma_dT(_setup(groups, p), float(T), x_arr)
+        ln0, ln1, ln2 = _ln_gamma_dT(_setup(component_groups(components, p), p), float(T), x_arr)
         return Jet2(float(x_arr @ ln0), float(x_arr @ ln1), float(x_arr @ ln2)), np.exp(ln0)
 
     model.__name__ = f"unifac_{UNIFAC_VARIANTS.get(name, name)}"
@@ -699,6 +699,18 @@ unifac_dortmund = unifac_model("Dortmund")
 unifac_nist = unifac_model("NIST")
 #: The PSRK equation of state's UNIFAC as an activity model.
 unifac_psrk = unifac_model("PSRK")
+
+
+def _fv_parameters(variant: "str | UnifacParameters") -> UnifacParameters:
+    """The table of ``variant``, if its subgroup volumes ``R`` are van der Waals volumes."""
+    p = unifac_parameters(variant)
+    if p.form != "original":
+        raise UnifacError(
+            f"{p.variant}: UNIFAC-FV requires subgroup volumes R that are van der Waals volumes; those of this table are "
+            + ("zero (residual-only)" if p.form == "residual" else "fitted")
+            + '. Use "UNIFAC", "UNIFAC-LLE", "UNIFAC 2.0" or "PSRK"'
+        )
+    return p
 
 
 def unifac_fv_gammas(
@@ -724,7 +736,8 @@ def unifac_fv_gammas(
     volumes : sequence of float, shape (n,)
         Liquid molar volumes [m³/mol] at ``T``.
     variant : str or UnifacParameters
-        One of :data:`UNIFAC_VARIANTS` or an extended table.
+        ``"UNIFAC"``, ``"UNIFAC-LLE"``, ``"UNIFAC 2.0"``, ``"PSRK"``, or a table extended from one of
+        them.  The ``R`` of the modified tables (Dortmund, NIST) are fitted, not van der Waals volumes.
 
     Returns
     -------
@@ -738,20 +751,17 @@ def unifac_fv_gammas(
     ValueError
         If ``T`` or ``volumes`` are invalid.
     UnifacError
-        If any component's liquid molar volume is not greater than its van der Waals volume.
+        If any component's liquid molar volume is not greater than its van der Waals volume, or the
+        table's ``R`` are not van der Waals volumes.
     """
+    p = _fv_parameters(variant)
     x = np.asarray(x, dtype=float)
     vol = np.asarray(volumes, dtype=float)
     if vol.ndim != 1 or len(vol) != len(groups):
         raise ValueError(f"UNIFAC-FV: expected {len(groups)} molar volumes (got shape {vol.shape})")
     if not np.all(np.isfinite(vol) & (vol > 0.0)):
         raise ValueError("UNIFAC-FV: molar volumes must be positive and finite [m³/mol]")
-    s = _setup(groups, variant)
-    if s.form == "residual":
-        raise UnifacError(
-            f"{unifac_parameters(variant).variant}: UNIFAC-FV requires subgroup volumes R "
-            "(not a residual-only table)"
-        )
+    s = _setup(groups, p)
     v_vdw = _VDW_UNIT * s.r
     v_fv = vol - v_vdw
     bad = np.flatnonzero(v_fv <= 0.0)
@@ -759,7 +769,7 @@ def unifac_fv_gammas(
         detail = ", ".join(
             f"component {i} (v={vol[i]:.4g} <= v_vdw={v_vdw[i]:.4g} m³/mol)" for i in bad
         )
-        raise UnifacError(f"{unifac_parameters(variant).variant} (FV): non-positive free volume for {detail}")
+        raise UnifacError(f"{p.variant} (FV): non-positive free volume for {detail}")
     V_fv = v_fv / (x @ v_fv)[..., None]
     ln_c_fv = 1.0 - V_fv + np.log(V_fv)
     ln_g = ln_c_fv + _ln_gamma_residual(s, float(T), x)
@@ -770,11 +780,11 @@ def unifac_fv_model(variant: "str | UnifacParameters" = "UNIFAC"):
     """An entropic free-volume UNIFAC activity model for :class:`~pvttool.ThermoModel`.
 
     Reads each component's ``unifac_groups[name]`` and estimates pure liquid molar volumes at ``T``
-    with :func:`~pvttool.saturated_liquid_volume`.
+    with :func:`~pvttool.saturated_liquid_volume`.  ``variant`` is as for :func:`unifac_fv_gammas`.
     """
     from pvttool.volume import saturated_liquid_volume
 
-    p = unifac_parameters(variant)
+    p = _fv_parameters(variant)
     name = p.variant
 
     def model(T: float, x: np.ndarray, components: list, bip=None) -> tuple[float, np.ndarray]:
@@ -815,10 +825,6 @@ def unifac_fv_model(variant: "str | UnifacParameters" = "UNIFAC"):
             Vc_list.append(vc)
         x_arr = np.asarray(x, dtype=float)
         s = _setup(groups, p)
-        if s.form == "residual":
-            raise UnifacError(
-                f"{name}: UNIFAC-FV requires subgroup volumes R (not a residual-only table)"
-            )
         Tc = np.array(Tc_list, dtype=float)
         z = 0.29056 - 0.08775 * np.array(w_list, dtype=float)
         Vc = np.array(Vc_list, dtype=float)

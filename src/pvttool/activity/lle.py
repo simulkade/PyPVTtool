@@ -11,7 +11,8 @@ from typing import Callable
 import numpy as np
 from scipy.optimize import brentq
 
-from pvttool.activity.unifac import UnifacError, UnifacParameters, _ln_gamma, _setup, unifac_parameters
+from pvttool.activity.solubility import binary_solubility
+from pvttool.activity.unifac import UnifacParameters, _ln_gamma, _setup, component_groups
 from pvttool.classes.component import Component
 from pvttool.flash._rachford_rice import rachford_rice_nr, xy_calc
 
@@ -21,6 +22,9 @@ _TPD_MIN = -1e-9
 _CORNERS = (0.99, 0.9999)
 #: Finite-difference step in ln n for the stability and split Newton Jacobians.
 _H = 1e-5
+#: The solute's mole fractions at which a mixed solvent's liquid is tested on the way to saturation.
+_LINE = np.concatenate([np.logspace(-6, -1, 16)[:-1], np.linspace(0.1, 0.9, 41)[:-1],
+                        1.0 - np.logspace(-1, -12, 12)])
 
 
 @dataclass(frozen=True)
@@ -36,7 +40,9 @@ class ActivityLLEResult:
     split : bool
         True if the feed splits into two liquid phases.
     converged : bool
-        True if the calculation converged cleanly (False if unstable and no split converged).
+        True if the calculation converged, to a state that is stable against a further liquid.  False
+        with ``split`` if the two phases are in equilibrium, but a third liquid would form; False
+        without it if the feed is unstable and no split converged.
     gamma1, gamma2 : np.ndarray, shape (n,)
         Activity coefficients in phases 1 and 2 (evaluated at full length, so inactive
         trace components receive their infinite-dilution activity coefficients).
@@ -58,19 +64,26 @@ class SolidSolubility:
     Attributes
     ----------
     x1 : float
-        Solute mole fraction in the saturated liquid (or solvent-rich phase for LLE; NaN if miscible).
+        Solute mole fraction of ``liquid`` (NaN if ``"miscible"`` or ``"fail"``).
     liquid : np.ndarray, shape (1 + n_solvents,)
-        Saturated liquid composition.
+        Composition of the saturated liquid, solute first; for ``"slle"`` the two liquids together.
     state : str
-        One of ``"sle"``, ``"slle"``, ``"lle"``, ``"miscible"``.
+        What limits the solubility:
+
+        * ``"sle"``: the solid;
+        * ``"lle"``: a second, solute-rich liquid, which appears before the solid does;
+        * ``"slle"``: the solid, in a mixed solvent that is itself two liquids;
+        * ``"miscible"``: nothing, a liquid solute mixes in all proportions;
+        * ``"fail"``: no solution was found (a ``RuntimeWarning`` gives the reason).
     lle : ActivityLLEResult or None
-        Two-phase liquid-liquid equilibrium result when ``state`` is ``"slle"`` or ``"lle"``.
+        The two liquids.  For ``"lle"``, ``x1`` is ``liquid`` and ``x2`` the second liquid at the point
+        where it appears (``beta = 0``).
     """
 
     x1: float
     liquid: np.ndarray
     state: str
-    lle: ActivityLLEResult | None
+    lle: ActivityLLEResult | None = None
 
 
 def _make_ln_gamma(
@@ -90,21 +103,7 @@ def _make_ln_gamma(
 
         return ln_gamma_callable
 
-    p = unifac_parameters(model)
-    if all(isinstance(c, Mapping) for c in components):
-        groups = components
-    else:
-        groups = []
-        for c in components:
-            g = (getattr(c, "unifac_groups", None) or {}).get(p.variant)
-            if not g:
-                name = getattr(c, "name", repr(c))
-                raise UnifacError(
-                    f"{p.variant}: component {name!r} has no groups for it "
-                    f"(Component.unifac_groups[{p.variant!r}])"
-                )
-            groups.append(g)
-    setup = _setup(groups, p)
+    setup = _setup(component_groups(components, model), model)
 
     def ln_gamma_unifac(x: np.ndarray) -> np.ndarray:
         with np.errstate(all="ignore"):
@@ -201,6 +200,27 @@ def _run_trial(
     x_norm = w / S
     tpd = float(x_norm @ (-r)) - math.log(S)
     return ln_Y, tpd, converged
+
+
+def _stability_trials(
+    ln_gamma_act: Callable[[np.ndarray], np.ndarray],
+    z: np.ndarray,
+    max_iter: int,
+    tol: float,
+    x: np.ndarray | None = None,
+    starts: Sequence[np.ndarray] = (),
+) -> list[tuple[np.ndarray, float, bool]]:
+    """:func:`_run_trial` of the liquid ``x`` (default ``z``; all fractions > 0) from each near-pure
+    corner of the feed ``z`` and from the ``ln Y`` in ``starts``, the lowest tangent-plane distance first."""
+    ln_z = np.log(z if x is None else x)
+    d = ln_z + ln_gamma_act(z if x is None else x)
+    trials = [_run_trial(ln_gamma_act, d, ln_z, u, max_iter, tol) for u in starts]
+    for corner in _CORNERS:
+        for i in range(len(z)):
+            w = z * (1.0 - corner) / max(1.0 - float(z[i]), 1e-300)
+            w[i] = corner
+            trials.append(_run_trial(ln_gamma_act, d, ln_z, np.log(w / w.sum()), max_iter, tol))
+    return sorted(trials, key=lambda t: t[1])
 
 
 def _straddle(ln_K: np.ndarray) -> np.ndarray:
@@ -300,7 +320,9 @@ def activity_lle_flash(
 
     Runs Michelsen's tangent-plane stability test from near-pure corner trial phases and, if
     unstable, solves the two-phase isoactivity split ``x1_i gamma1_i = x2_i gamma2_i`` with
-    Rachford-Rice, dominant-eigenvalue acceleration and Gibbs-monotone Newton steps.
+    Rachford-Rice, dominant-eigenvalue acceleration and Gibbs-monotone Newton steps.  The two phases
+    are then tested for stability in the same way.  Three liquids are not solved for: where a third
+    would form, the result is the best two-phase split found, with ``converged = False``.
 
     Trace components with ``z[i] == 0`` are excluded from the equilibrium solver and returned
     with mole fraction 0, while ``gamma1[i]`` and ``gamma2[i]`` still report their infinite-dilution
@@ -326,7 +348,22 @@ def activity_lle_flash(
     Returns
     -------
     ActivityLLEResult
+
+    Warns
+    -----
+    RuntimeWarning
+        If the result is not converged: a third liquid would form, the feed is unstable but no split
+        converged, or a stability test was inconclusive.
     """
+    result, why = _lle_flash(T, z, components, model, bip, tol, max_iter)
+    if why:
+        warnings.warn(f"activity_lle_flash: {why} at T={float(T):.6g} K", RuntimeWarning, stacklevel=2)
+    return result
+
+
+def _lle_flash(T, z, components, model, bip, tol: float = 1e-10,
+               max_iter: int = 200) -> tuple[ActivityLLEResult, str]:
+    """:func:`activity_lle_flash`, and why the result is not converged (``""`` if it is)."""
     T = float(T)
     if not (math.isfinite(T) and T > 0.0):
         raise ValueError(f"activity_lle_flash: T must be positive and finite [K] (got {T!r})")
@@ -344,7 +381,7 @@ def activity_lle_flash(
     n_act = int(np.count_nonzero(active))
     if n_act < 2:
         g = np.exp(ln_gamma_full(z_norm))
-        return ActivityLLEResult(z_norm.copy(), z_norm.copy(), 0.0, False, True, g, g.copy())
+        return ActivityLLEResult(z_norm.copy(), z_norm.copy(), 0.0, False, True, g, g.copy()), ""
 
     z_act = z_norm[active]
     ln_z = np.log(z_act)
@@ -360,52 +397,43 @@ def activity_lle_flash(
     lg_feed = ln_gamma_act(z_act)
     if not np.all(np.isfinite(lg_feed)):
         g = np.exp(ln_gamma_full(z_norm))
-        warnings.warn(
-            f"activity_lle_flash: non-finite ln(gamma) at feed composition (T={T:.6g} K)",
-            RuntimeWarning,
-            stacklevel=2,
-        )
-        return ActivityLLEResult(z_norm.copy(), z_norm.copy(), 0.0, False, False, g, g.copy())
+        return (ActivityLLEResult(z_norm.copy(), z_norm.copy(), 0.0, False, False, g, g.copy()),
+                "non-finite ln(gamma) at feed composition")
 
-    d = ln_z + lg_feed
-    g_feed = float(z_act @ d)
+    g_feed = float(z_act @ (ln_z + lg_feed))
 
-    trials: list[tuple[np.ndarray, float, bool]] = []
-    for corner in _CORNERS:
-        for i in range(n_act):
-            w = z_act * (1.0 - corner) / max(1.0 - float(z_act[i]), 1e-300)
-            w[i] = corner
-            ln_Y0 = np.log(w / w.sum())
-            trials.append(_run_trial(ln_gamma_act, d, ln_z, ln_Y0, max_iter, tol))
-
-    trials.sort(key=lambda t: t[1])
-    unstable = [t for t in trials if t[1] < _TPD_MIN]
+    trials = _stability_trials(ln_gamma_act, z_act, max_iter, tol)
     inconclusive = any(not t[2] for t in trials)
+    found: list[np.ndarray] = []                    # the distinct trial phases, the feed among them
+    for ln_Y, _, _ in [(ln_z, 0.0, True), *trials]:
+        if all(np.abs(np.exp(ln_Y) - np.exp(u)).max() > 1e-6 for u in found):
+            found.append(ln_Y)
+    unstable = [t[0] for t in trials if t[1] < _TPD_MIN and any(t[0] is u for u in found)]
 
     best = None
     for a in unstable:
-        starts = [ln_z] + [t[0] for t in trials if t is not a]
-        for ln_Y in starts:
-            res = _split_activity(ln_gamma_act, z_act, a[0] - ln_Y, tol, max_iter)
-            x1_a, x2_a, beta, g_split, ok = res
-            if ok and g_split < g_feed + 1e-10:
-                if best is None or g_split < best[3] - 1e-10:
-                    best = res
+        for ln_Y in found:
+            if ln_Y is a:
+                continue
+            res = _split_activity(ln_gamma_act, z_act, a - ln_Y, tol, max_iter)
+            if res[4] and res[3] < g_feed + 1e-10 and (best is None or res[3] < best[3] - 1e-10):
+                best = res
 
     if best is None:
-        if unstable or inconclusive:
-            why = ("the feed is unstable, but no split converged"
-                   if unstable else "the stability test was inconclusive")
-            warnings.warn(f"activity_lle_flash: {why} at T={T:.6g} K", RuntimeWarning, stacklevel=2)
-            conv = False
-        else:
-            conv = True
+        why = ("the feed is unstable, but no split converged" if unstable
+               else "the stability test was inconclusive" if inconclusive else "")
         g = np.exp(ln_gamma_full(z_norm))
-        return ActivityLLEResult(z_norm.copy(), z_norm.copy(), 0.0, False, conv, g, g.copy())
+        return ActivityLLEResult(z_norm.copy(), z_norm.copy(), 0.0, False, not why, g, g.copy()), why
 
     x1_a, x2_a, beta, _, _ = best
     x1 = full(x1_a / x1_a.sum())
     x2 = full(x2_a / x2_a.sum())
+
+    # Would a third liquid form?  The two are off each other's tangent plane by up to tol.
+    trials = _stability_trials(ln_gamma_act, z_act, max_iter, tol, np.maximum(x1[active], 1e-300), found)
+    why = ("the two liquids are unstable against a third, and only two are solved for"
+           if trials[0][1] < min(_TPD_MIN, -2.0 * tol)
+           else "the stability test of the two liquids was inconclusive" if any(not t[2] for t in trials) else "")
 
     # Canonical deterministic phase ordering.
     diff = np.abs(x1 - x2)
@@ -415,7 +443,7 @@ def activity_lle_flash(
 
     gamma1 = np.exp(ln_gamma_full(x1))
     gamma2 = np.exp(ln_gamma_full(x2))
-    return ActivityLLEResult(x1, x2, float(beta), True, True, gamma1, gamma2)
+    return ActivityLLEResult(x1, x2, float(beta), True, not why, gamma1, gamma2), why
 
 
 def solid_solubility(
@@ -432,9 +460,14 @@ def solid_solubility(
 ) -> SolidSolubility:
     """Solubility of a solid (or liquid when ``ln_f = 0``) solute in a pure or mixed solvent.
 
-    Solves ``ln(x1) + ln(gamma1(x)) = ln_f`` in log-space along the solvent ratio
-    ``x_solvent``, then checks the resulting liquid with :func:`activity_lle_flash` for
-    liquid-liquid phase splitting (``state = "slle"``).
+    The solute is added to the solvent, at the fixed solvent ratio ``x_solvent``, until a second phase
+    appears: the solid, where ``ln(x1) + ln(gamma1(x)) = ln_f``, or a second liquid.  That first
+    composition is the solubility.  The same equation can have further solutions at higher ``x1``,
+    in unstable liquids or in a solute-rich one; they are not returned.
+
+    One solvent is solved by :func:`binary_solubility`.  Solvents that do not mix with each other in
+    the ratio ``x_solvent`` are two liquids from the start: the result is then the overall
+    composition at which both are saturated with the solid (``"slle"``), and a liquid solute has none.
 
     Parameters
     ----------
@@ -457,7 +490,7 @@ def solid_solubility(
     bip : BIP, optional
         Binary interaction parameters for callable activity models.
     tol : float
-        Tolerance for the solubility and LLE solvers.
+        Tolerance for the stability and LLE solvers of a mixed solvent.
 
     Returns
     -------
@@ -498,36 +531,127 @@ def solid_solubility(
         raise ValueError(f"solid_solubility: ln_f = {ln_f} must be finite and <= 0")
 
     comps = [solute, *solv_list]
+    try:
+        if len(solv_list) == 1:
+            return _in_one_solvent(T, comps, ln_f, model, bip)
+        return _in_mixed_solvent(T, comps, s, ln_f, model, bip, tol)
+    except _NotSolved as exc:
+        warnings.warn(f"solid_solubility: {exc} at T={T:.6g} K", RuntimeWarning, stacklevel=2)
+        return SolidSolubility(math.nan, np.full(len(comps), math.nan), "fail")
+
+
+class _NotSolved(Exception):
+    """Why :func:`solid_solubility` has no result."""
+
+
+def _cloud_point(ln_gamma, liquid: np.ndarray, second: np.ndarray) -> SolidSolubility:
+    """The result where ``second`` appears in ``liquid`` before the solid does."""
+    lle = ActivityLLEResult(liquid, second, 0.0, True, True,
+                            np.exp(ln_gamma(liquid)), np.exp(ln_gamma(second)))
+    return SolidSolubility(float(liquid[0]), liquid, "lle", lle)
+
+
+def _in_one_solvent(T: float, comps: list, ln_f: float, model, bip) -> SolidSolubility:
+    r = binary_solubility(T, *comps, model, ln_f, bip)
+    if r.state == "fail":
+        raise _NotSolved("binary_solubility found no solution")
+    liquid = np.array([r.x1, 1.0 - r.x1])
+    if r.state == "lle":
+        return _cloud_point(_make_ln_gamma(T, comps, model, bip), liquid,
+                            np.array([r.x1_rich, 1.0 - r.x1_rich]))
+    return SolidSolubility(r.x1, liquid, r.state)
+
+
+def _in_mixed_solvent(T: float, comps: list, s: np.ndarray, ln_f: float, model, bip,
+                      tol: float) -> SolidSolubility:
     ln_gamma_full = _make_ln_gamma(T, comps, model, bip)
 
+    def full(w: np.ndarray, where: np.ndarray) -> np.ndarray:
+        out = np.zeros(len(comps))
+        out[where] = w
+        return out
+
+    def line(v: float) -> np.ndarray:               # the liquid with x1 = exp(v)
+        return np.concatenate([[math.exp(v)], -math.expm1(v) * s])
+
+    def excess(v: float) -> float:                  # ln of the solute's activity, less the solid's
+        return float(v + ln_gamma_full(line(v))[0] - ln_f)
+
+    def second_liquid(x: np.ndarray) -> np.ndarray | None:
+        """The liquid that forms most readily from ``x``; None if ``x`` is stable."""
+        where = x > 0.0
+        ln_Y, tpd, _ = _stability_trials(lambda w: ln_gamma_full(full(w, where))[where],
+                                         x[where], 200, tol)[0]
+        if tpd >= _TPD_MIN:
+            return None
+        w = np.exp(ln_Y - ln_Y.max())
+        return full(w / w.sum(), where)
+
+    solvent = np.concatenate([[0.0], s])
+    ln_gamma_inf = float(ln_gamma_full(solvent)[0])
+    if not math.isfinite(ln_gamma_inf):
+        raise _NotSolved("the activity model gives no finite value in the solvent")
+    lo = min(ln_f - ln_gamma_inf, math.log(_LINE[0])) - 1.0
+    while ln_f < 0.0 and excess(lo) > 0.0:
+        lo -= 1.0
+
+    if second_liquid(solvent) is not None:
+        if ln_f > -1e-9:                            # a liquid, or a solid at its melting point
+            raise _NotSolved("the solvents do not mix, and a liquid solute has no solubility in two "
+                             "liquids (use activity_lle_flash)")
+        return _in_two_liquids(T, comps, line, lo, ln_f, model, bip, tol)
+
+    # Add solute until the liquid is unstable, or its activity reaches the solid's.
+    a, second = lo, None
+    for b in [*np.arange(lo, math.log(_LINE[0]), 2.0)[1:], *np.log(_LINE)]:
+        over = excess(b)
+        if not math.isfinite(over):
+            raise _NotSolved("the activity model gives no finite value")
+        second = second_liquid(line(b))
+        if second is not None or (over >= 0.0 and ln_f < 0.0):
+            break
+        a = b
+    unstable = second is not None
+    while unstable and b - a > 1e-10:               # bisect for the point where it appears
+        m = 0.5 * (a + b)
+        w = second_liquid(line(m))
+        if w is None:
+            a = m
+        else:
+            b, second = m, w
+    if unstable:
+        b = a                                       # the last stable liquid
+
+    if ln_f < 0.0 and excess(b) >= 0.0:
+        v = brentq(excess, lo, b, xtol=1e-14)
+        return SolidSolubility(math.exp(v), line(v), "sle")
+    if unstable:
+        return _cloud_point(ln_gamma_full, line(b), second)
     if ln_f == 0.0:
-        x_eq = np.concatenate([[0.5], 0.5 * s])
-        lle = activity_lle_flash(T, x_eq, comps, model, bip, tol=tol)
-        if lle.split:
-            lean = lle.x1 if lle.x1[0] <= lle.x2[0] else lle.x2
-            return SolidSolubility(x1=float(lean[0]), liquid=lean, state="lle", lle=lle)
-        return SolidSolubility(x1=math.nan, liquid=x_eq, state="miscible", lle=None)
+        return SolidSolubility(math.nan, np.full(len(comps), math.nan), "miscible")
+    return SolidSolubility(math.exp(b), line(b), "sle")       # the solid is at its melting point
 
-    def f(v: float) -> float:
-        x1 = math.exp(v)
-        x = np.concatenate([[x1], (1.0 - x1) * s])
-        return float(v + ln_gamma_full(x)[0] - ln_f)
 
-    x_max = 1.0 - 1e-15
-    hi = math.log(x_max)
-    if f(hi) <= 0.0:
-        x1 = x_max
-    else:
-        lg_inf = float(ln_gamma_full(np.concatenate([[0.0], s]))[0])
-        step = 1.0
-        lo = min(hi, ln_f - lg_inf) - step
-        while f(lo) > 0.0:
-            step *= 2.0
-            lo -= step
-        x1 = math.exp(brentq(f, lo, hi, xtol=min(tol, 1e-12)))
+def _in_two_liquids(T: float, comps: list, line, lo: float, ln_f: float, model, bip,
+                    tol: float) -> SolidSolubility:
+    """Solvents that do not mix: the overall composition on ``line`` at which the liquids in
+    equilibrium are saturated with the solid.  The solute's activity rises with its amount."""
+    def flash(v: float) -> ActivityLLEResult:
+        r, why = _lle_flash(T, line(v), comps, model, bip, tol)
+        if why and not r.split:                     # a third liquid matters only at the solution
+            raise _NotSolved(why)
+        return r
 
-    x = np.concatenate([[x1], (1.0 - x1) * s])
-    lle = activity_lle_flash(T, x, comps, model, bip, tol=tol)
-    if lle.split:
-        return SolidSolubility(x1=x1, liquid=x, state="slle", lle=lle)
-    return SolidSolubility(x1=x1, liquid=x, state="sle", lle=None)
+    def excess(v: float) -> float:
+        r = flash(v)
+        return math.log(r.x1[0] * r.gamma1[0]) - ln_f
+
+    while excess(lo) > 0.0:
+        lo -= 1.0
+    v = brentq(excess, lo, -1e-12, xtol=1e-10)
+    r = flash(v)
+    if not r.converged:
+        raise _NotSolved("more than two liquids form")
+    if r.split:
+        return SolidSolubility(math.exp(v), line(v), "slle", r)
+    return SolidSolubility(math.exp(v), line(v), "sle")

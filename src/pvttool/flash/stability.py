@@ -32,7 +32,8 @@ class Trial:
 
 def run_trial(fluid: Fluid, d: np.ndarray, Z_feed: float, ln_Y: np.ndarray, phase: int,
               options: FlashOptions,
-              refs: list[tuple[np.ndarray, float]] | None = None) -> Trial:
+              refs: list[tuple[np.ndarray, float]] | None = None,
+              tpd_min: float = TPD_MIN) -> Trial:
     """Minimise the tangent-plane distance from ``ln_Y``.
 
     Successive substitution; after ten steps, Newton's method in the variables 2 sqrt(Y), with the
@@ -40,7 +41,9 @@ def run_trial(fluid: Fluid, d: np.ndarray, Z_feed: float, ln_Y: np.ndarray, phas
     points.  Near a critical point substitution alone takes hundreds of steps.
 
     If ``refs`` is supplied, it lists ``(ln_x, Z)`` pairs for already-existing phases; convergence
-    to any reference phase counts as trivial."""
+    to any reference phase counts as trivial.  The tangent-plane distance at such a phase is not 0 but
+    as large as the error of the equilibrium between them, which ``tpd_min``, the distance below which
+    the trial counts as unstable, has to allow for."""
     def residual(u):
         w = np.exp(u)
         ln_phi, Z, _ = fluid.ln_phi(w, phase)
@@ -91,7 +94,7 @@ def run_trial(fluid: Fluid, d: np.ndarray, Z_feed: float, ln_Y: np.ndarray, phas
     S = float(np.exp(ln_Y).sum())
     w = np.exp(ln_Y) / S
     tpd = float(w @ (-r)) - np.log(S)
-    status = 2 if tpd < TPD_MIN else 1 if converged else 3
+    status = 2 if tpd < tpd_min else 1 if converged else 3
     return Trial(ln_Y, S, tpd, status)
 
 

@@ -11,10 +11,12 @@ from pvttool import (
     add_components,
     add_mixture,
     bubble_pressure,
+    fugacity_coefficient_infinite_dilution,
     nrtl,
     phase_properties,
     preos,
     srkeos,
+    unifac,
 )
 from pvttool._constants import R
 from pvttool.eos._cubic import PR, soave_alpha
@@ -49,6 +51,26 @@ def test_pure_component_limit_matches_standard_pr():
     ws1 = preos(m1, ThermoModel(eos=preos, activity_model=nrtl, mixing_rule=5, phase=2))
     pr1 = preos(m1, ThermoModel(eos=preos, mixing_rule=1, phase=2))
     np.testing.assert_allclose(ws1[2], pr1[2], rtol=1e-12)
+
+
+@pytest.mark.parametrize("solute, solvent", [("Ethanol", "Water"), ("Acetone", "Water"), ("Methanol", "Benzene")])
+def test_absent_component_has_its_infinite_dilution_limit(solute, solvent):
+    """x = 0 is the limit x -> 0, also for the component that is absent (mixing_rules took the
+    solvent's pure-component values for it)."""
+    comps = add_components([solute, solvent])
+    bip = BIP.from_database(comps, "NRTL")
+    th = ThermoModel(eos=preos, activity_model=nrtl, mixing_rule=5, phase=1)
+    at_0, near_0 = (preos(add_mixture(comps, 350.0, 1e5, [x, 1.0 - x], bip), th) for x in (0.0, 1e-9))
+    np.testing.assert_allclose(at_0[2], near_0[2], rtol=1e-6)
+    assert at_0[3] == pytest.approx(near_0[3], rel=1e-6)      # residual enthalpy: mix_parameters_dT
+
+
+def test_infinite_dilution_fugacity_coefficient():
+    comps = add_components(["Acetone", "Water"])
+    th = ThermoModel(eos=preos, activity_model=unifac, mixing_rule=5)
+    phi = fugacity_coefficient_infinite_dilution(comps[0], comps[1:], [1.0], 350.0, 1e5, th)
+    near_0 = preos(add_mixture(comps, 350.0, 1e5, [1e-9, 1.0 - 1e-9]), dataclasses.replace(th, phase=1))
+    assert phi == pytest.approx(near_0[2][0], rel=1e-6)
 
 
 @pytest.mark.parametrize("phase", [1, 2])

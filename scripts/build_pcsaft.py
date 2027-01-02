@@ -43,6 +43,11 @@ SMARTS_ORDER = [
     ">C<",
 ]
 
+# Corrections to FeOs's SMARTS: its OCH3 also matches methanol, which then loses its hydrogen bond.
+SMARTS_FIXES = {
+    "OCH3": ("[$([O][C]);!$([O][C]=O)][CH3]", "[$([OX2H0][C]);!$([O][C]=O)][CH3]"),
+}
+
 # Priority: later files overwrite earlier files when a CAS appears in multiple tables.
 PURE_SOURCES = [
     ("gross2001.json", "Gross & Sadowski (2001)"),
@@ -92,6 +97,10 @@ def build_gc_table() -> dict:
     binary_list = _fetch_json("rehner2023_homo_binary.json")
 
     smarts_map = {row["group"]: row for row in smarts_list}
+    for gid, (old, new) in SMARTS_FIXES.items():
+        if smarts_map[gid]["smarts"] != old:
+            raise RuntimeError(f"FeOs changed the SMARTS of {gid!r}; check whether SMARTS_FIXES still applies")
+        smarts_map[gid]["smarts"] = new
     groups: dict[str, dict] = {}
     for row in homo:
         gid = row["identifier"]
