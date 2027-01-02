@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.1.0 (2027-01-02)
+
+### Changed: SAFT-γ-Mie (H3 of the fifth audit)
+
+* **Compounds that the groups do not describe are rejected** with a `ValueError`; they gave wrong results without a warning.
+  The patterns took amides, carbamates and lactams for ketones or esters with an amine, and anhydrides and cyclic
+  carbonates for ketones with an ether. Also rejected: N–N, N–O and O–O bonds, pyrrole and imidazole rings, N-alkylated
+  aromatic nitrogen, lactones that are unsaturated or on an aromatic ring, and ring oxygen on an aromatic carbon. Of 2058 compounds with a boiling point in
+  the CRC Handbook, 113 are affected; their vapour pressures were off by a factor of 4.4 (median; 1.26 for the others). Of the database,
+  these are acetamide, N-methylacetamide, acetic anhydride, phthalic anhydride and hydrazine. No other compound's groups change.
+  Groups given in `Component.groups` are used as before.
+* **A `RuntimeWarning` names the pairs of groups without fitted parameters**: those that use the combining rule, and
+  hydrogen-bond donors and acceptors that do not bond in the table, such as methyl ketones in water. Results do not change.
+* The README gives the accuracy of calculated vapour pressures.
+
 ## 1.0.1 (2027-01-02)
 
 Corrections from the fifth audit (`H1`, `M1`, ... are its findings). Several change results.

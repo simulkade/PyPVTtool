@@ -1,7 +1,10 @@
 """Tests for the heteronuclear SAFT-gamma-Mie group-contribution equation of state."""
 
+import json
 import math
+from pathlib import Path
 import sys
+import warnings
 
 import numpy as np
 import pytest
@@ -365,6 +368,109 @@ def test_spinodal_scan_of_strongly_associating_compounds():
     assert Tc == pytest.approx(673.9, abs=0.5) and Pc == pytest.approx(29.4e6, rel=0.01)
     assert omega == pytest.approx(0.29, abs=0.01)
     th = ThermoModel(eos=saftgammamieeos)
-    for name, Tr in (("Oxalic Acid", 0.6), ("Isobutyric acid", 0.8), ("Hydrazine", 0.8)):
+    for name, Tr in (("Oxalic Acid", 0.6), ("Isobutyric acid", 0.8)):
         c = Component.from_database(name)
         assert eos_vapor_pressure(c, Tr * c.Tc, th) == pytest.approx(c.vapor_pressure(Tr * c.Tc), rel=0.25)
+
+
+# ---------------------------------------------------------------------------
+# 8. Molecules that the groups do not describe, and parameters that the table lacks
+# ---------------------------------------------------------------------------
+
+@needs_rdkit
+@pytest.mark.parametrize("smiles", [
+    "CC(=O)N", "CC(=O)NC", "CC(=O)N(C)C", "CC(=O)N1CCCCC1",  # amides
+    "O=C1CCCN1", "CN1CCCC1=O", "O=C1CCC(=O)N1", "CN1CCN(C)C1=O",  # lactams, imides, ureas
+    "CCOC(=O)N", "CCOC(=O)NC", "COC(=O)NC1CCCCC1",  # carbamates
+    "CC(=O)OC(C)=O", "O=C1OC(=O)c2ccccc12", "O=C1CCC(=O)O1",  # anhydrides
+    "O=C1OCCO1",  # a cyclic carbonate
+    "O=C1OCc2ccccc12", "O=C1CCc2ccccc2O1",  # lactones with an aromatic ring
+    "NN", "CNN", "CN(C)N", "NN1CCOCC1",  # N-N
+    "NO", "CON", "CCN(CC)O",  # N-O
+    "COOC", "COO", "CC(=O)OO", "CC(=O)OOC(C)=O",  # O-O
+    "Cn1cccc1", "Cn1ccnc1", "c1cc[nH]c1", "c1c[nH]cn1",  # aromatic nitrogen
+    "C1Oc2ccccc2O1", "C1Cc2ccccc2O1",  # a ring oxygen on an aromatic carbon
+])
+def test_molecules_that_the_groups_do_not_describe_are_rejected(smiles):
+    with pytest.raises(ValueError, match="not covered"):
+        saft_gamma_mie_groups(smiles)
+
+
+@needs_rdkit
+@pytest.mark.parametrize("smiles, expected", [
+    ("CCC(C)=O", {"CH3CO": 1, "CH2": 1, "CH3": 1}),
+    ("O=C1CCCCC1", {"cC=O": 1, "cCH2": 5}),
+    ("O=C1c2ccccc2C(=O)c2ccccc12", {"cC=O": 2, "afC": 4, "aCH": 8}),
+    ("O=C1CCCO1", {"cC=O": 1, "cCH2": 3, "cyO": 1}),
+    ("CN(C)C", {"N": 1, "CH3": 3}),
+    ("CNC", {"NH": 1, "CH3": 2}),
+    ("CN", {"NH2": 1, "CH3": 1}),
+    ("C1CCNC1", {"cNH": 1, "cCH2": 4}),
+    ("CN1CCCCC1", {"cN": 1, "cCH2": 5, "CH3": 1}),
+    ("c1ccc2[nH]ccc2c1", {"cNH": 1, "afC": 2, "aCH": 6}),
+    ("CC(C)(C)O", {"OH": 1, "C": 1, "CH3": 3}),
+])
+def test_molecules_that_the_groups_describe_are_kept(smiles, expected):
+    assert saft_gamma_mie_groups(smiles) == expected
+
+
+@needs_rdkit
+@pytest.mark.parametrize("smiles, T_boil", [  # CRC Handbook
+    ("O=C1CCCCC1", 428.55), ("O=C1CCCO1", 477.75), ("O=C1CCCCO1", 501.15), ("O=C1CCCCCO1", 488.15),
+])
+def test_cyclic_ketones_and_lactones_boil_near_one_atmosphere(smiles, T_boil):
+    p = saftgammamieeos._pure_vapor_pressure(saft_gamma_mie_component(smiles), T_boil)
+    assert 1.0 / 1.5 < p / 101325.0 < 1.5
+
+
+def _sgm_warnings(groups, eos=saftgammamieeos):
+    comps = [saft_gamma_mie_component(g) for g in groups]
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        eos(Mixture(comps, 300.0, 1e5, [1.0 / len(comps)] * len(comps)), ThermoModel(eos=eos, phase="liquid"))
+    return [str(w.message) for w in rec if issubclass(w.category, RuntimeWarning)]
+
+
+def test_warning_names_pairs_without_fitted_parameters():
+    # Everything is fitted, and the weak bonds to an aromatic ring are not missed
+    assert _sgm_warnings([{"CH2OH": 1, "CH3": 1}, {"H2O": 1}]) == []
+    assert _sgm_warnings([{"CH2OH": 1, "CH3": 1}, {"aCH": 6}]) == []
+
+    # Each time, although the parameters are cached: Python's own filter shows it once
+    for _ in range(2):
+        msg, = _sgm_warnings([{"CH3": 4, "CH": 2, "cO": 1}])
+        assert "combining rule is used: CH\u2013cO" in msg and "hydrogen bond" not in msg
+
+    msg, = _sgm_warnings([{"CH3CO": 1, "CH2": 1, "CH3": 1}, {"H2O": 1}])
+    assert "donor and an acceptor: CH3CO\u2013H2O" in msg
+
+    # A vapour pressure warns too, and values given by the user are fitted ones
+    diipe = saft_gamma_mie_component({"CH3": 4, "CH": 2, "cO": 1})
+    with pytest.warns(RuntimeWarning, match="CH\u2013cO"):
+        saftgammamieeos._pure_vapor_pressure(diipe, 300.0)
+    ext = saft_gamma_mie_model(table=extend_saft_gamma_mie(unlike={("CH", "cO"): (300.0, None)}))
+    assert _sgm_warnings([{"CH3": 4, "CH": 2, "cO": 1}], ext) == []
+
+
+#: Vapour pressures more than 2.5 times off at Tr = 0.7, although the groups describe the molecule
+KNOWN_POOR = {"Paraldehyde", "P-Benzoquinone", "Terephthalic Acid", "Aziridine", "1,4-Dioxane",
+              "Trans-1,2-Dimethylcyclopentane", "Propylene Oxide", "Vinyl acetate"}
+
+
+@needs_rdkit
+@pytest.mark.slow
+@pytest.mark.filterwarnings("ignore:SAFT-gamma-Mie. less certain")
+def test_vapour_pressures_over_the_database():
+    """Agreement with Clapeyron.jl cannot find a wrong parameter or group assignment; measured data can."""
+    names = json.loads((Path(pvttool.__file__).parent / "data" / "puredata.json").read_text(encoding="utf-8"))
+    th = ThermoModel(eos=saftgammamieeos)
+    ratio = {}
+    for name in names["component_name"][::4]:
+        c = Component.from_database(name)
+        if c.smiles and sgm_gc._component_sgm_groups(c) is not None:
+            r = eos_vapor_pressure(c, 0.7 * c.Tc, th) / c.vapor_pressure(0.7 * c.Tc)
+            ratio[name] = max(r, 1.0 / r)
+    assert len(ratio) > 50
+    assert np.median(list(ratio.values())) < 1.12
+    poor = {n for n, r in ratio.items() if r > 2.5}
+    assert poor <= KNOWN_POOR, poor - KNOWN_POOR

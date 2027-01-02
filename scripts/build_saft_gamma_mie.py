@@ -115,9 +115,21 @@ HASLAM_ASSOC: dict[tuple[str, str, str, str], tuple[float, float]] = {
 }
 WRONG_ASSOC = [("COOH", "H", "COOH", "e1")]
 
+# The amine groups describe amines only: not the nitrogen of an amide, carbamate, urea or sulfonamide, nor one
+# bonded to another nitrogen or an oxygen.  Likewise, the oxygen groups do not describe O-O and N-O bonds.
+_AMINE = "!$([#7][#6,#16]=[OX1,SX1]);!$([#7]-[#7,#8])"
+_NO_PEROXY = "!$([#8]-[#7,#8])"
+
 # Curated priority-ordered SMARTS patterns (most specific multi-atom groups first).
 # Excludes glycol-ether composite groups ([CH3][OCH2], [CH2][OCH2], CH2OE) whose
 # overlapping SMARTS cause mass mismatches; regular aliphatic ethers use cO + CH2/CH3.
+#
+# The mass check cannot tell a ketone from an amide, so the patterns themselves exclude what a group does not
+# describe.  The limits were checked against the normal boiling points of 2058 compounds:
+#   cC=O   cyclic ketones and saturated lactones; not lactams, anhydrides, carbonates or unsaturated lactones
+#   cNH    of the aromatic rings, only those fused like indole and carbazole; not pyrrole or imidazole
+#   cN     no aromatic nitrogen, such as that of 1-methylpyrrole
+#   cyO    no ring oxygen on an aromatic carbon, such as that of 1,3-benzodioxole
 SMARTS_SPEC: list[tuple[str, str]] = [
     # Small molecules
     ("H2O", "[OX2H2]"),
@@ -134,8 +146,8 @@ SMARTS_SPEC: list[tuple[str, str]] = [
     ("aCNH2", "[cX3H0;R][NX3H2]"),
     # Aliphatic multi-atom functional groups
     ("COOH", "[OX2H1][CX3H0](=[OX1])"),
-    ("COO", "[CX3H0;!$([CX3](~O)(~O)~O)](=[OX1])[OX2H0;!R]"),
-    ("CH3CO", "[CX4H3][CX3H0;!R](=[OX1])"),
+    ("COO", f"[CX3H0;!$([CX3](~O)(~O)~O)](=[OX1])[OX2H0;!R;{_NO_PEROXY}]"),
+    ("CH3CO", "[CX4H3][CX3H0;!R;$(C([#6])[#6])](=[OX1])"),
     ("CH2OH", "[CX4H2;!R][OX2H1]"),
     ("CHOH", "[CX4H1;!R][OX2H1]"),
     ("cCHOH", "[CX4H1;R][OX2H1]"),
@@ -147,22 +159,22 @@ SMARTS_SPEC: list[tuple[str, str]] = [
     ("afC", "[c;R2;H0]"),
     ("aCH", "[cX3H1]"),
     ("aN", "[nX2H0]"),
-    ("cCHNH", "[CX4H1;R][NX3H1;!R]"),
-    ("cCHN", "[CX4H1;R][NX3H0;!R]"),
-    ("cC=O", "[CX3;R;!a](=[OX1])"),
+    ("cCHNH", f"[CX4H1;R][NX3H1;!R;{_AMINE}]"),
+    ("cCHN", f"[CX4H1;R][NX3H0;!R;{_AMINE}]"),
+    ("cC=O", "[CX3;R;!a;$(C([#6])[#6]),$(C([CX4])[OX2;R][CX4])](=[OX1])"),
     ("cCH=", "[CX3H1;R;!a;$([CX3H1;R;!a]=[#6;R])]"),
     ("cC=", "[CX3H0;R;!a;$([CX3H0;R;!a]=[#6;R])]"),
     ("cCH2", "[CX4H2;R]"),
     ("cCH", "[CX4H1;R]"),
-    ("cNH", "[#7X3H1;R]"),
-    ("cN", "[#7X3H0;R]"),
-    ("cyO", "[OX2H0;R]"),
+    ("cNH", f"[#7X3H1;R;{_AMINE};A,$([nH][c;R2])]"),
+    ("cN", f"[NX3H0;R;{_AMINE}]"),
+    ("cyO", f"[OX2H0;R;!$(O-a);{_NO_PEROXY}]"),
     # Remaining heteroatoms
-    ("OH", "[OX2H1;!$([OX2H1]-[#6]=[O]);!$([OX2H1]-a)]"),
-    ("cO", "[OX2H0;!R;!$([OX2H0]-[#6]=[#8])]"),
-    ("NH2", "[NX3H2]"),
-    ("NH", "[NX3H1;!R]"),
-    ("N", "[#7X3H0;!$([#7](~O)~O);!R]"),
+    ("OH", f"[OX2H1;!$([OX2H1]-[#6]=[O]);!$([OX2H1]-a);{_NO_PEROXY}]"),
+    ("cO", f"[OX2H0;!R;!$([OX2H0]-[#6]=[#8]);{_NO_PEROXY}]"),
+    ("NH2", f"[NX3H2;{_AMINE}]"),
+    ("NH", f"[NX3H1;!R;{_AMINE}]"),
+    ("N", f"[NX3H0;!R;{_AMINE}]"),
     # Alkenes
     ("CH2=", "[CX3H2;!R]"),
     ("CH=", "[CX3H1;!R;!$([CX3H1]=O)]"),

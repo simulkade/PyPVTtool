@@ -220,6 +220,21 @@ groups do not cover (methanol, methane, carbon dioxide, acetic acid) takes its o
 `RuntimeWarning`. Water has a group of its own, `H2O`, but no fitted interactions with the other groups: their kij
 is 0, without a warning.
 
+`saftgammamieeos` also finds its groups from `Component.smiles`, or takes them from `Component.groups["SAFT-gamma-Mie"]`.
+It raises a `ValueError` for a compound that its groups do not describe: amides, carbamates, anhydrides, N–N, N–O
+and O–O bonds, pyrrole and imidazole rings, ring ethers on an aromatic carbon, and halogen and sulfur compounds, among
+others. A `RuntimeWarning` names the pairs of groups in a mixture without fitted parameters. Calculated vapour pressures,
+as the factor by which they are off in either direction:
+
+| Compared with | Compounds | Median | Above 1.25 | Above 2 | Above 10 |
+|---|---|---|---|---|---|
+| The database, largest of Tr 0.6, 0.7 and 0.8 | 262 | 1.09 | 73 | 20 | 3 |
+| 1 atm at the normal boiling point (CRC Handbook) | 1945 | 1.26 | 993 | 364 | 30 |
+
+Poor are acetals and cyclic diethers (1,4-dioxane, paraldehyde), three-membered rings, compounds with neighbouring
+carbonyl groups (2,3-butanedione, p-benzoquinone), unsaturated esters, rings with substituents on neighbouring carbons, and polyfunctional
+acids. Check the model against data before using it for these.
+
 `gamma_phi` is for low pressure, and for components below their critical temperatures (else a `ValueError`). Its ideal
 gas is wrong for carboxylic acids. `ppr78eos` raises a `ValueError` for a component without groups, or a pair of groups without
 published parameters.
