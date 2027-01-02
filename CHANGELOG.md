@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.1 (not released)
+## 1.0.1 (2027-01-02)
 
 Corrections from the fifth audit (`H1`, `M1`, ... are its findings). Several change results.
 
