@@ -13,6 +13,7 @@ import json
 import math
 from pathlib import Path
 from typing import Any, Callable
+import warnings
 
 import numpy as np
 from scipy.optimize import brentq
@@ -21,29 +22,14 @@ from pvttool._constants import OMEGA_A_SRK, OMEGA_B_SRK, R
 from pvttool._jet import Jet2, jet_exp, jet_outer, jet_sqrt
 from pvttool.classes.mixture import Mixture
 from pvttool.classes.thermo_model import ThermoModel
+from pvttool.eos._association import BONDING_PAIRS, SCHEMES, has_donor, lookup_cross_assoc, solve_unbonded
 from pvttool.eos._cubic import PROPERTIES, SRK, coefficients, polish, soave_alpha
-from pvttool.eos._roots import select_z_roots
+from pvttool.eos._roots import DensityRootError, select_z_roots
 
 _DATA = Path(__file__).parent.parent / "data" / "cpa.json"
 
-#: Supported association site schemes mapped to ``(site_kind, multiplicity)`` tuples.
-#: Site kinds: ``"P"`` (proton donor), ``"N"`` (proton acceptor), ``"A"`` (self/universal).
-CPA_SCHEMES: dict[str, tuple[tuple[str, int], ...]] = {
-    "1A": (("A", 1),),
-    "2B": (("P", 1), ("N", 1)),
-    "3B": (("P", 2), ("N", 1)),
-    "4C": (("P", 2), ("N", 2)),
-    "1N": (("N", 1),),
-    "2N": (("N", 2),),
-    "1P": (("P", 1),),
-}
-
-_BONDING_PAIRS = frozenset({
-    ("P", "N"), ("N", "P"),
-    ("A", "A"),
-    ("A", "P"), ("P", "A"),
-    ("A", "N"), ("N", "A"),
-})
+#: Supported association site schemes (shared with PC-SAFT).
+CPA_SCHEMES = SCHEMES
 
 
 @dataclass(frozen=True)
@@ -143,6 +129,10 @@ def _component_params(components: list) -> tuple[
             beta[i] = p.beta
             schemes[i] = p.scheme
         else:
+            if has_donor(getattr(c, "smiles", "") or ""):
+                warnings.warn(
+                    f"CPA: {getattr(c, 'name', c)!r} has an OH or NH group but no parameters (Component.cpa); "
+                    "it is taken for a compound without hydrogen bonds (SRK)", RuntimeWarning, stacklevel=2)
             w = float(c.acentric_factor)
             tc = float(c.Tc)
             pc = float(c.Pc)
@@ -151,30 +141,6 @@ def _component_params(components: list) -> tuple[
             c1[i] = 0.48 + (1.574 - 0.176 * w) * w
             Tc[i] = tc
     return a0, bi, c1, Tc, eps, beta, schemes
-
-
-def _lookup_cross_assoc(
-    cross_assoc: dict | None,
-    i: int,
-    j: int,
-    components: list,
-) -> tuple[float | None, float] | None:
-    if not cross_assoc:
-        return None
-    ci, cj = components[i], components[j]
-    keys_i = (i, ci.cas, ci.name)
-    keys_j = (j, cj.cas, cj.name)
-    for ki in keys_i:
-        if ki == "":
-            continue
-        for kj in keys_j:
-            if kj == "":
-                continue
-            if (ki, kj) in cross_assoc:
-                return cross_assoc[(ki, kj)]
-            if (kj, ki) in cross_assoc:
-                return cross_assoc[(kj, ki)]
-    return None
 
 
 def _build_association(
@@ -240,13 +206,13 @@ def _build_association(
         ka = kind_list[a]
         for b_idx in range(a, m_tot):
             kb = kind_list[b_idx]
-            if (ka, kb) not in _BONDING_PAIRS:
+            if (ka, kb) not in BONDING_PAIRS:
                 continue
             ib = comp_list[b_idx]
             key = (ia, ib) if ia <= ib else (ib, ia)
             if key not in pair_cache:
                 i, j = key
-                ov = None if i == j else _lookup_cross_assoc(cross_assoc, i, j, components)
+                ov = None if i == j else lookup_cross_assoc(cross_assoc, i, j, components)
                 if i == j:
                     eps_ij, beta_ij, b_ij = float(eps[i]), float(beta[i]), float(bi[i])
                     use_ecr = False
@@ -299,51 +265,6 @@ def _build_association(
     return comp_idx, mult, w, D0, D1, D2
 
 
-def _solve_active_X(w_a: np.ndarray, KW: np.ndarray) -> np.ndarray:
-    """Solve Wertheim's association equations via Michelsen (2006) modified Newton."""
-    m = len(w_a)
-    if m == 1:
-        u = float(KW[0, 0] / w_a[0])
-        return np.array([2.0 / (1.0 + math.sqrt(1.0 + 4.0 * u))], dtype=float)
-
-    X = np.ones(m, dtype=float)
-    for _ in range(2):
-        X = w_a / (w_a + KW @ X)
-
-    diag_idx = np.diag_indices(m)
-    for _ in range(60):
-        kx = KW @ X
-        g = w_a * (1.0 / X - 1.0) - kx
-        if float(np.max(np.abs(g * X / w_a))) < 1e-14:
-            break
-        H = KW.copy()
-        H[diag_idx] += (w_a + kx) / X
-        try:
-            dX = np.linalg.solve(H, g)
-        except np.linalg.LinAlgError:
-            X = w_a / (w_a + kx)
-            continue
-
-        q0 = float(w_a @ (np.log(X) - X + 1.0)) - 0.5 * float(X @ kx)
-        neg = dX < 0.0
-        alpha = 1.0
-        if np.any(neg):
-            alpha = min(1.0, float(np.min(-0.8 * X[neg] / dX[neg])))
-        accepted = False
-        for _ in range(20):
-            X_new = X + alpha * dX
-            kx_new = KW @ X_new
-            q_new = float(w_a @ (np.log(X_new) - X_new + 1.0)) - 0.5 * float(X_new @ kx_new)
-            if math.isfinite(q_new) and q_new >= q0 - 1e-14 * (abs(q0) + 1.0):
-                X = X_new
-                accepted = True
-                break
-            alpha *= 0.5
-        if not accepted:
-            X = w_a / (w_a + kx)
-    return X
-
-
 def _solve_association(
     v: float,
     b: float,
@@ -355,7 +276,7 @@ def _solve_association(
     """Return ``(X_a, h, dX_dv, M_mat)`` on the active sites at molar volume ``v``."""
     denom = v - 0.475 * b
     KW = (D0_a / denom) * ww_a
-    X = _solve_active_X(w_a, KW)
+    X = np.array(solve_unbonded(w_a.tolist(), KW.tolist()))
     h = float(w_a @ (1.0 - X))
     if not need_dX_dv:
         return X, h, None, None
@@ -559,7 +480,7 @@ def _solve_roots_xi(
     if xi_V is None:
         xi_V = xi_L
     if xi_L is None or xi_V is None:
-        raise ValueError(f"CPA: failed to find volume root at T={T} K, P={P_spec} Pa")
+        raise DensityRootError(f"CPA: failed to find volume root at T={T} K, P={P_spec} Pa")
 
     z_liq = P_spec * (b / xi_L) / (R * T)
     z_vap = P_spec * (b / xi_V) / (R * T)
@@ -616,7 +537,7 @@ def _evaluate_cpa(
     has_active_assoc = (
         m_tot > 0
         and bool(np.any(active))
-        and bool(np.any(D0[np.ix_(active, active)] > 0.0))
+        and bool(np.any(D0[:, active] > 0.0))   # also if only an absent component bonds
     )
 
     if not has_active_assoc:

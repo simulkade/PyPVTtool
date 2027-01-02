@@ -4,6 +4,7 @@ import dataclasses
 import json
 import math
 from pathlib import Path
+import warnings
 
 import numpy as np
 import pytest
@@ -34,6 +35,9 @@ from pvttool import (
 )
 from pvttool._constants import R
 from pvttool.eos import cpa as cpa_mod
+from pvttool.eos._association import has_donor
+from pvttool.eos._roots import DensityRootError
+from pvttool.flash._fluid import Fluid
 
 _CPA_DATA = json.loads((Path(pvttool.__file__).parent / "data" / "cpa.json").read_text())["constants"]
 _TIGHT_VP = {
@@ -497,3 +501,60 @@ def test_root_solver_edge_cases_and_switches():
     m_sym = add_mixture(add_components(["Water", "n-Hexane"]), T=350.0, p=1e5, bip=bip_sym)
     np.testing.assert_allclose(cpaeos(m_asym, th)[2], cpaeos(m_sym, th)[2], rtol=1e-12)
     assert cpaeos(m_asym, th)[3] == pytest.approx(cpaeos(m_sym, th)[3], rel=1e-12)
+
+
+def test_a_hydrogen_bonding_compound_without_parameters_warns():
+    th = ThermoModel(eos=cpaeos, phase=1)
+    with pytest.warns(RuntimeWarning, match="'Phenol'.*Component.cpa"):
+        cpaeos(add_mixture(add_components(["Phenol", "Water"]), T=350.0, p=1e5), th)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        cpaeos(add_mixture(add_components(["Acetone", "Water", "n-Hexane"]), T=350.0, p=1e5), th)
+
+
+@pytest.mark.parametrize("smiles, expected", [
+    ("O", True), ("N", True), ("OCC", True), ("CC(=O)O", True), ("CNC", True), ("c1cc[nH]c1", True), ("OO", True),
+    ("ON=O", True), ("[2H]O[2H]", True), ("C1COCCN1", True), ("CC%10CCCCN%10", True), ("C[NH+](C)C", True),
+    ("COC", False), ("CC(=O)C", False), ("CN(C)C", False), ("N#N", False), ("O=O", False), ("C1COCCN1C", False),
+    ("O=[N+]([O-])c1ccccc1", False), ("n1ccccc1", False), ("C1=NCCO1", False), ("CCCl", False), ("", False),
+])
+def test_has_donor(smiles, expected):
+    assert has_donor(smiles) is expected
+
+
+def test_has_donor_agrees_with_rdkit_on_the_database():
+    Chem = pytest.importorskip("rdkit.Chem")
+    from pvttool.classes.component import _identifiers
+
+    pattern = Chem.MolFromSmarts("[#7,#8;!H0]")
+    smiles = [v["smiles"] for v in _identifiers().values() if v.get("smiles")]
+    assert len(smiles) > 400
+    assert [s for s in smiles if Chem.MolFromSmiles(s).HasSubstructMatch(pattern) != has_donor(s)] == []
+
+
+def test_only_an_absent_component_bonds():
+    site = dict(a0=1.2, b=7e-5, c1=0.8, epsilon=18000.0, beta=0.02)
+    donor, acceptor = add_components(["Chloroform", "Acetone"])
+    donor.cpa, acceptor.cpa = CPAParameters(scheme="1P", **site), CPAParameters(scheme="1N", **site)
+    phi = [cpaeos(add_mixture([donor, acceptor], T=330.0, p=1e5, mole_fraction=[x, 1.0 - x]),
+                  ThermoModel(eos=cpaeos, phase=1))[2][0] for x in (0.0, 1e-9)]
+    assert phi[0] == pytest.approx(phi[1], rel=1e-7)
+
+
+def test_scheme_3b_is_an_alcohol():
+    assert dict(CPA_SCHEMES["3B"]) == {"P": 1, "N": 2}
+
+
+def test_a_flash_survives_a_state_without_a_density_root():
+    def eos(mixture, thermo):
+        if mixture.mole_fraction[0] > 0.9:
+            raise DensityRootError("no root")
+        return cpaeos(mixture, thermo)
+
+    mix = add_mixture(add_components(["Ethanol", "Water"]), T=355.0, p=1.01325e5, mole_fraction=[0.3, 0.7])
+    expected = vle_flash(mix, ThermoModel(eos=cpaeos))
+    got = vle_flash(mix, ThermoModel(eos=eos))
+    assert got[2] == pytest.approx(expected[2], abs=1e-7)
+
+    fluid = Fluid(mix, ThermoModel(eos=eos))
+    assert np.all(np.isnan(fluid.ln_phi(np.array([0.95, 0.05]), 1)[0]))

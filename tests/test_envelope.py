@@ -108,7 +108,8 @@ def test_a_nearly_pure_mixture():
 
 def test_a_curve_that_does_not_close_is_incomplete():
     """Equimolar nitrogen and benzene: the pressure rises without limit at low temperature."""
-    env = phase_envelope(_mixture(["Nitrogen", "Benzene"], [0.5, 0.5]), add_thermo(), p_max=5e7)
+    with pytest.warns(RuntimeWarning, match="without closing"):
+        env = phase_envelope(_mixture(["Nitrogen", "Benzene"], [0.5, 0.5]), add_thermo(), p_max=5e7)
     assert not env.complete
     assert env.pressure[-1] > 5e7
 

@@ -44,6 +44,18 @@ class Cubic:
         return float(attraction(1.0, 1.0, self.u, self.w))
 
 
+def no_ge(T, x, components, bip=None):
+    """The gE model of a single component: none."""
+    return 0.0, np.ones(len(x))
+
+
+def _no_ge_dT(T, x, components, bip=None):
+    return Jet2(0.0, 0.0, 0.0), np.ones(len(x))
+
+
+no_ge._dT = _no_ge_dT
+
+
 def attraction(Z, B, u, w):
     """``b`` times the integral of ``dv / (v^2 + u b v + w b^2)`` from v to infinity."""
     d = np.sqrt(u * u - 4.0 * w)

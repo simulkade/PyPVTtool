@@ -275,6 +275,10 @@ def estimate_component(
     name: str | None = None,
     Tb: float | None = None,
     *,
+    Tc: float | None = None,
+    Pc: float | None = None,
+    acentric_factor: float | None = None,
+    Vc: float | None = None,
     Tm: float | None = None,
     dH_fus: float | None = None,
 ) -> Component:
@@ -311,6 +315,10 @@ def estimate_component(
         The component's name (default: the SMILES).
     Tb : float, optional
         Measured normal boiling point [K] (default: Joback and Reid's estimate).
+    Tc, Pc, acentric_factor, Vc : float, optional
+        Measured critical temperature [K], pressure [Pa], acentric factor and critical volume [m³/mol].  They
+        replace the estimates, also in the vapour pressure and the enthalpy of vaporization.  Without
+        ``acentric_factor`` it follows from ``Tb``, ``Tc`` and ``Pc``.
     Tm : float, optional
         Measured melting temperature [K] (default: NaN).
     dH_fus : float, optional
@@ -325,7 +333,7 @@ def estimate_component(
     Raises
     ------
     ValueError
-        If ``Tb`` is given and is not a positive, finite temperature [K].
+        If a value is given and is not positive and finite.
     NoGroups
         If the method's groups do not cover the molecule, or it lies outside the method's plausible
         domain (e.g. past the parabolic turnaround of Joback's ``Tc`` formula, implausible ``Zc`` or
@@ -337,6 +345,11 @@ def estimate_component(
         Tb = float(Tb)
         if not (math.isfinite(Tb) and Tb > 0.0):
             raise ValueError(f"estimate_component: Tb must be a positive finite temperature [K] (got {Tb!r})")
+    for what, value in (("Tc", Tc), ("Pc", Pc), ("Vc", Vc)):
+        if value is not None and not (math.isfinite(value) and value > 0.0):
+            raise ValueError(f"estimate_component: {what} must be positive and finite (got {value!r})")
+    if acentric_factor is not None and not math.isfinite(acentric_factor):
+        raise ValueError(f"estimate_component: acentric_factor must be finite (got {acentric_factor!r})")
     if Tm is not None:
         Tm = float(Tm)
         if not (math.isfinite(Tm) and Tm > 0.0):
@@ -358,11 +371,12 @@ def estimate_component(
         raise NoGroups(f"Joback: no plausible boiling point for {smiles!r} (Tb = {Tb_val:.4g} K)")
     contrib = ug.joback.properties_contributions["Tc"]
     sum_dt = float(sum(count * contrib.loc[g] for g, count in j.subgroups.items()))
-    Tc = float(j.critical_temperature.magnitude)
-    Pc = float(j.critical_pressure.magnitude) * 1e5
-    Vc = float(j.critical_volume.magnitude) * 1e-6
+    estimated_Tc = Tc is None
+    Tc = float(j.critical_temperature.magnitude if Tc is None else Tc)
+    Pc = float(j.critical_pressure.magnitude * 1e5 if Pc is None else Pc)
+    Vc = float(j.critical_volume.magnitude * 1e-6 if Vc is None else Vc)
     Zc = Pc * Vc / (R * Tc)
-    if sum_dt > 0.4825:
+    if estimated_Tc and sum_dt > 0.4825:
         raise NoGroups(f"Joback: no plausible critical temperature for {smiles!r} "
                        f"(sum(dT) = {sum_dt:.4g} exceeds 0.4825 turnaround limit)")
     if not (math.isfinite(Tc) and Tc > 0.0 and 0.4 < Tb_val / Tc < 0.9):
@@ -378,10 +392,10 @@ def estimate_component(
     f0, f1 = (5.92714, 6.09648, 1.28862, 0.169347), (15.2518, 15.6875, 13.4721, 0.43577)
     terms = (1.0, -Tc / Tb_val, -math.log(Tb_val / Tc), (Tb_val / Tc) ** 6)
     omega = ((math.log(P_ATM / Pc) - sum(f * t for f, t in zip(f0, terms)))
-             / sum(f * t for f, t in zip(f1, terms)))
+             / sum(f * t for f, t in zip(f1, terms))) if acentric_factor is None else float(acentric_factor)
     if not (math.isfinite(omega) and -0.4 <= omega <= 2.5):
         raise NoGroups(f"Joback: no plausible acentric factor for {smiles!r} (omega = {omega:.4g})")
-    if omega > 1.0 or sum_dt > 0.40:
+    if omega > 1.0 or (estimated_Tc and sum_dt > 0.40):
         warnings.warn(
             f"estimate_component: {smiles!r} is near the upper size limit of Joback's method "
             f"(sum(dT)={sum_dt:.3f}, omega={omega:.3f}); critical and vapour-pressure estimates may be inaccurate",

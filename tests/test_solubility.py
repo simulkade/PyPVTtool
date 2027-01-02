@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from pvttool import BIP, Component, add_components, nrtl, wilson
+from pvttool import BIP, Component, add_components, groups, nrtl, wilson
 from pvttool._constants import R
 from pvttool.activity.solubility import binary_solubility, solid_fugacity_ratio
 from pvttool.activity.unifac import (
@@ -12,10 +12,14 @@ from pvttool.activity.unifac import (
     unifac_dortmund,
     unifac_gammas,
 )
-from pvttool.groups import unifac_groups
 
 T = 298.15
 TABLE = "UNIFAC 2.0"
+
+
+def unifac_groups(smiles, variant):
+    pytest.importorskip("ugropy")
+    return groups.unifac_groups(smiles, variant)
 
 
 def _g(smiles):

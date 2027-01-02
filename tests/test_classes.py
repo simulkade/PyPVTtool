@@ -183,3 +183,14 @@ def test_from_smiles_database_lookup_and_overrides():
         Component.from_smiles("not-a-smiles")
     with pytest.raises(KeyError, match="not found"):
         Component.from_smiles("CCCOCCO", estimate=False)
+
+
+def test_from_smiles_overrides_on_a_database_compound():
+    eth = Component.from_smiles("CCO")
+    low = Component.from_smiles("CCO", Tc=500.0)
+    assert low.psat_coefs == eth.psat_coefs                          # measured: it stays
+    assert low.psat_T_range == [eth.psat_T_range[0], 500.0]          # but ends at Tc
+    assert low.dh_vap_T_range[1] == 500.0
+    assert Component.from_smiles("CCO", Tc=520.0).psat_T_range == eth.psat_T_range
+    with pytest.warns(UserWarning, match="in the database"):
+        Component.from_smiles("CCO", Tb=351.4)
