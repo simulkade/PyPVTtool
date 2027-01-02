@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.0 (not released)
+## 0.6.0 (2027-01-02)
 
 ### Added
 
@@ -19,7 +19,7 @@
   tiny-`B` discriminant cancellation while preserving overflowed-row isolation), and replaced the
   Wilson initial guess with a universal 2-piece degree-16 Chebyshev superancillary in
   `theta = b R T / a(T)` (max error `2.7e-8` for `PR`/`PR78`, `5.3e-8` for `SRK`), keeping `_solve`
-  and `_roots` signatures unchanged and giving a >15× speedup on large pure-component batches.
+  and `_roots` signatures unchanged and giving an about 10× speedup on large pure-component batches.
 
 * **PC(P)-SAFT and homosegmented GC-PC-SAFT equation of state (`pcsafteos`, `gcpcsafteos`,
   `pcsaft_model`, `PCSAFTParameters`, `PCSAFT_SCHEMES`, `pcsaft_parameters`,
@@ -43,12 +43,62 @@
   distribution function (`g = 1 / (1 - 1.9 eta)`), Michelsen & Hendriks (2001) / Michelsen (2006)
   modified-Newton association solver, safeguarded volume root solver in `xi = b / v`, CR-1 and ECR
   combining rules with optional `cross_assoc` overrides, exact analytical/Taylor-jet temperature
-  derivatives, and 14 verified pure-component sCPA parameter sets in `data/cpa.json` (water,
+  derivatives, and 14 published pure-component sCPA parameter sets in `data/cpa.json` (water,
   C1–C6/C8/C10 alcohols, ethylene glycol, acetic acid, propionic acid, and CO₂), auto-loaded onto
   `Component.cpa` (non-associating components fall back to SRK).
 
+### Fixed
+
+* **Wong–Sandler (`mixing_rule = 5`) where a component has `x = 0`**: the fugacity coefficient of the absent component
+  was that of a pure fluid, without its activity coefficient. `fugacity_coefficient_infinite_dilution` was therefore
+  wrong by a factor of 5 to 18 (acetone in water at 350 K: 0.53 instead of 9.4).
+* **`solid_solubility` could return a solute-rich liquid instead of the solubility**, up to 180 times too high
+  (n-octadecane in methanol at 300 K: 0.895 instead of 0.0050). It now gives the first composition, from the solvent's
+  side, at which the solid or a second liquid appears.
+* **CPA parameters of 2-propanol, 1-hexanol, 1-octanol and 1-decanol** were not those of a published table. They are now
+  from Folas (PhD thesis, DTU, 2006, Table 1.4: 2-propanol, 1-octanol) and Oliveira et al. (Fluid Phase Equilib. 267
+  (2008) 83, Table 2: 1-hexanol, 1-decanol), with the `Tc` used in each fit. The largest vapour-pressure error for
+  1-hexanol falls from 12.5 % to 2.5 %, and for 2-propanol from 8.1 % to 0.3 % (Tr 0.55–0.85).
+* **`gcpcsafteos` without RDKit** used the pure-component PC-SAFT parameters without saying so. It now raises an
+  `ImportError`, unless the components have `unifac_groups["GC-PC-SAFT"]`. With RDKit, a component that the groups do
+  not cover (water, acetic acid) still takes its `Component.pcsaft`, now with a `RuntimeWarning`; so do its pairs that
+  are left at `k_ij = 0`, also in `gc_pcsaft_bip`. `pcsafteos` does not need RDKit for a component with its own
+  parameters.
+* **Methanol in GC-PC-SAFT** was taken for an ether's OCH3 group, without a hydrogen bond (in n-hexane at 320 K, x = 0.5:
+  φ = 40.7 instead of about 0.6). The groups no longer cover it. `gc_pcsaft_groups` also compares the mass of the groups
+  with that of the molecule, and raises a `ValueError` where they differ.
+* **`Component.from_smiles` with given critical constants** set `MW` to the mass of the lightest isotopes instead of the
+  average molar mass (DDT: 351.91 instead of 354.49 g/mol).
+* **UNIFAC-FV with the Dortmund, Dortmund 2.0 and NIST tables** gave wrong free volumes, because their `R` are fitted and
+  not van der Waals volumes. `unifac_fv_model` and `unifac_fv_gammas` now raise a `UnifacError` for them.
+* **`activity_lle_flash` and `vlle_flash` where three liquids form** (nitromethane, n-hexane and water, for example)
+  returned two of them with `converged = True`. Neither solves for three liquids; both now test the two against a third,
+  and return them with a `RuntimeWarning` and `converged = False`.
+* **`vlle_flash` reported some correct two-phase results as not converged**: it took one of the two phases, which are
+  equal in fugacity only to `FlashOptions.accuracy`, for a third one. The test now allows for the error of the split.
+* **Melting data.** `Tm` came from the first source at hand, often an unchecked collection, and some values were impossible:
+  vinylacetylene 476 K (its `Tc` is 454 K), 2-heptanol 354 K, hydrogen chloride 204 K instead of 159 K. It now comes from
+  the CRC Handbook or a calorimetric triple point where there is one; 40 compounds change by more than 3 K
+  (3-methylpentane: 155 to 110 K, oxalic acid: 375 to 463 K, perfluorohexane: 226 to 187 K). **17 compounds now have no
+  `Tm`**, so their `solid_fugacity_ratio` is NaN at every temperature: for 11 it was Joback's estimate, for 5
+  (vinylacetylene, ethyl isopropyl ether, ethyl isopropyl ketone, 2-heptanol, terephthalic acid) no source is credible,
+  and helium is not solid at 1 atm.
+* **Estimated enthalpies of fusion are marked.** 184 of the 487 `dH_fus` are Joback's estimates (median error 24 %, one in
+  five over 50 %), which was not stated. The `thermal_source` column now gives the source of each `Tm` and `dH_fus`
+  (`Hfus:Joback(est)`).
+
 ### Changed
 
+* **Python 3.13** or newer is required.
+* **`solid_solubility` states.** `"lle"` is now also the result for a solid, where a second liquid appears before the
+  solid does; `lle` then holds both liquids at that point (`beta = 0`). `"slle"` is only for a mixed solvent that is
+  itself two liquids, and `x1` is then the overall composition at which both are saturated with the solid. `"fail"`
+  (with a `RuntimeWarning`) is new: no solution was found, or a liquid solute was given with solvents that do not mix.
+  For a liquid solute `x1` is the composition at which the liquid splits, not that of an equimolar feed's lean phase.
+  One solvent is solved by `binary_solubility`.
+* `binary_solubility` takes `Component` objects with a UNIFAC table, as well as subgroups.
+* `activity_lle_flash` solves the split once from each distinct trial phase: 3 times faster on average, with the same
+  results.
 * **Exact analytical / Taylor-jet derivatives in `_cubic.py` and `gamma_phi`** (Phase C item 1):
   retired the `_DT = 0.1 K` and `_DT = 0.5 K` finite-difference steps in favor of a pure-NumPy
   2nd-order scalar Taylor jet (`pvttool._jet.Jet2`) and exact `._dT` hooks across:

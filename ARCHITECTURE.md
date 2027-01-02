@@ -80,7 +80,8 @@ scripts/                 write the data files; not needed at run time
 ## Data
 
 `puredata.json` stores one list per column. `scripts/repair_puredata.py` corrects the builtin rows and
-`scripts/add_chemicals.py` adds the others; run them in this order. Both can be run again. Sources are in
+`scripts/add_chemicals.py` adds the others; run them in this order. Both take the
+melting data from `scripts/melting.py`, and both can be run again. Sources are in
 the columns `data_source`, `critical_source` and `thermal_source`. Change the scripts, not the JSON.
 
 `scripts/build_identifiers.py` writes `identifiers.json`, `interactions.json` and `ppr78.json`, all by CAS number.

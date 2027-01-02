@@ -265,9 +265,10 @@ def test_enthalpy_of_vaporization_away_from_the_boiling_point(name, Tr, rel):
     assert c.dh_vap(Tr * c.Tc) == pytest.approx(_clapeyron(c, Tr * c.Tc), rel=rel)
 
 
-def test_the_repair_script_finds_nothing_left_to_repair(capsys):
+def test_the_repair_script_finds_nothing_left_to_repair(monkeypatch):
     pytest.importorskip("chemicals")
     script = Path(__file__).parent.parent / "scripts" / "repair_puredata.py"
+    monkeypatch.syspath_prepend(str(script.parent))  # as when it is run; it imports melting.py
     repair = runpy.run_path(str(script))
     db = repair["Database"](json.loads(json.dumps(DB)))
     for f in repair["REPAIRS"]:
@@ -353,6 +354,44 @@ def test_melting_properties_in_database(name, tm, hfus):
     c = Component.from_database(name)
     assert c.Tm == pytest.approx(tm, abs=0.5)
     assert c.dH_fus == pytest.approx(hfus, rel=0.05)
+
+
+#: Solids that reach 1 atm below their melting point
+SUBLIMES = {"Carbon dioxide", "Acetylene", "Sulfur Hexafluoride", "Dodecafluorocyclohexane", "Hexachloroethane",
+            "Silane, Tetrafluoro-"}
+
+
+def test_melting_below_boiling(database):
+    """The margin is for the error of the boiling temperature, from the cubic's vapour pressure."""
+    Tb = pvttool.boiling_temperature(*(np.array([getattr(c, k) for c in database])
+                                       for k in ("Tc", "Pc", "acentric_factor")))
+    above = {c.name for c, t in zip(database, Tb) if c.Tm >= t}
+    assert above <= SUBLIMES
+    assert all(c.Tm < c.Tc for c in database if not math.isnan(c.Tm))
+
+
+@pytest.mark.parametrize("name, tm", [  # triple points by adiabatic calorimetry
+    ("Hydrogen chloride", 159.06), ("3-Methylpentane", 110.25), ("2-Methylpropane", 113.55), ("2-Butanol", 184.70),
+    ("Perfluorohexane", 187.46), ("Hexadecafluoroheptane", 221.87), ("Benzaldehyde", 216.02),
+    ("Cyclohexanethiol", 189.63), ("sec-Butyl mercaptan", 133.02), ("Methyl isopropyl ether", 127.93),
+    ("Trans-Piperylene", 185.71),
+])
+def test_melting_temperature_is_the_triple_point(name, tm):
+    assert Component.from_database(name).Tm == pytest.approx(tm, abs=0.6)
+
+
+@pytest.mark.parametrize("name", ["Vinylacetylene", "Ethyl isopropyl ether", "Ethyl isopropyl ketone", "2-Heptanol",
+                                  "2-Methyloctanoic Acid", "Terephthalic Acid", "Helium-4"])
+def test_no_melting_temperature_without_a_credible_source(name):
+    c = Component.from_database(name)
+    assert math.isnan(c.Tm) and math.isnan(c.solid_fugacity_ratio(0.3 * c.Tc))
+
+
+def test_melting_data_have_a_source():
+    for name, tm, dh, source in zip(NAMES, DB["Tm"], DB["dH_fus"], DB["thermal_source"]):
+        keys = [s.split(":")[0] for s in source.split()]
+        assert (keys.count("Tm"), keys.count("Hfus")) == (tm is not None, dh is not None), name
+        assert "Tm:Joback" not in source
 
 
 def test_component_solid_fugacity_ratio():

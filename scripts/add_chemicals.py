@@ -16,6 +16,7 @@ physical-plausibility check.  Where the constants so chosen do not fit together 
 The acentric factor is that of `chemicals`, unless it is more than 0.08 away from the
 one that the row's own vapor pressure gives by definition; then it is the latter.
 Missing formation and combustion data are null.
+The melting temperature and the enthalpy of fusion are those of ``melting.py``.
 
 Each temperature-dependent correlation is resolved from the best available
 source, preferring real fitted data and falling back to estimation:
@@ -386,6 +387,8 @@ def resolve_cp_liq(cas, ctx):
 
 def build_entry(cas, ctx):
     """Build a single component record, or raise on missing/implausible data."""
+    from melting import melting_data  # needs `chemicals`
+
     C, pubchem_db = ctx["C"], ctx["pubchem_db"]
 
     psat = psat_data(cas, ctx)
@@ -451,12 +454,9 @@ def build_entry(cas, ctx):
         except Exception:
             pass  # an element without a combustion product
 
-    tm_raw = C.Tm(cas)
-    tm_val = float(tm_raw) if (tm_raw is not None and math.isfinite(tm_raw) and 0.0 < float(tm_raw) < 1.1 * Tc) else None
-    hf_raw = C.Hfus(cas)
-    hf_val = float(hf_raw) if (hf_raw is not None and math.isfinite(hf_raw) and 0.0 < float(hf_raw) < 5e5) else None
+    tm_val, hf_val, melting_src = melting_data(cas)
 
-    thermal_src = f"Psat:{psat_src} Hvap:{dhv_src} CpIg:{cpig_src} CpL:{cpl_src}"
+    thermal_src = f"Psat:{psat_src} Hvap:{dhv_src} CpIg:{cpig_src} CpL:{cpl_src} {melting_src}".strip()
 
     return name, {
         "component_name": name,

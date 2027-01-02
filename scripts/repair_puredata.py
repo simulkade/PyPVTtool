@@ -18,15 +18,15 @@ Run it before ``scripts/add_chemicals.py``, which writes the other rows:
 from __future__ import annotations
 
 import json
-import math
 import pathlib
 
 import numpy as np
-from chemicals import Hfl, Hfus, Tm, Vc, serialize_formula
+from chemicals import Hfl, Vc, serialize_formula
 from chemicals.heat_capacity import Cp_data_Perry_Table_153_100 as PERRY_CP
 from chemicals.identifiers import CAS_from_any, pubchem_db
 from chemicals.phase_change import phase_change_data_Perrys2_150 as PERRY_HVAP
 from chemicals.vapor_pressure import Psat_data_Perrys2_8 as PERRY_PSAT
+from melting import melting_data
 
 from pvttool._constants import R
 from pvttool.classes.component import _cp_ig_1, _cp_liq_1, _dh_vap, _vapor_pressure
@@ -215,31 +215,23 @@ def repair_critical_volume(db: Database) -> None:
         db.set(i, "", Vc=vc, Zc=c["Pc"][i] * vc / (R * c["Tc"][i]))
 
 
-def add_melting_data(db: Database) -> None:
-    """``Tm`` [K] and ``dH_fus`` [J/mol] columns for the builtin rows, from ``chemicals``."""
-    if "Tm" in db.columns and "dH_fus" in db.columns:
-        return
+def repair_melting_data(db: Database) -> None:
+    """``Tm`` [K] and ``dH_fus`` [J/mol] of the builtin rows, from the sources in ``melting.py``."""
     c = db.columns
-    n = len(c["component_name"])
-    tm_col = list(c.get("Tm", [None] * n))
-    hf_col = list(c.get("dH_fus", [None] * n))
+    for key in ("Tm", "dH_fus"):
+        c.setdefault(key, [None] * len(c["component_name"]))
     for i, cas in enumerate(c["cas"]):
         if c["data_source"][i] != "builtin" or not cas:
             continue
-        tc = c["Tc"][i]
-        tm = Tm(cas)
-        if tm is not None and math.isfinite(tm) and 0.0 < float(tm) < 1.1 * tc:
-            tm_col[i] = float(tm)
-        hf = Hfus(cas)
-        if hf is not None and math.isfinite(hf) and 0.0 < float(hf) < 5e5:
-            hf_col[i] = float(hf)
-    c["Tm"] = tm_col
-    c["dH_fus"] = hf_col
-    db.log.append("Tm and dH_fus of the builtin rows")
+        tm, dh, source = melting_data(cas)
+        other = [s for s in c["thermal_source"][i].split() if s.split(":")[0] not in ("Tm", "Hfus")]
+        source = " ".join([*other, source]).strip()
+        if (c["Tm"][i], c["dH_fus"][i], c["thermal_source"][i]) != (tm, dh, source):
+            db.set(i, "", Tm=tm, dH_fus=dh, thermal_source=source)
 
 
 REPAIRS = (add_cas, unrotate_hvap, repair_propanol, repair_hvap, repair_psat, repair_cp, restore_digits,
-           repair_critical_volume, add_melting_data)
+           repair_critical_volume, repair_melting_data)
 
 
 def main():

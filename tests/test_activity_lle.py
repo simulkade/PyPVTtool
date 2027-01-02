@@ -150,7 +150,7 @@ SEVERAL_ROOTS = [
     ("Biphenyl", "Ethylene Glycol", 340.0, "lle", 0.00656),
     ("1,4-Dichlorobenzene", "Water", 320.0, "lle", 0.00600),
     ("p-Cresol", "Water", 300.0, "lle", 0.0167),
-    ("n-Octadecane", "Ethanol", 300.0, "sle", 0.0235),
+    ("n-Octadecane", "Ethanol", 300.0, "sle", 0.02297),
     ("Naphthalene", "Water", 298.15, "sle", 2.1785e-6),
 ]
 
