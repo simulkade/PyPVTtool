@@ -5,6 +5,10 @@ from __future__ import annotations
 import numpy as np
 
 
+class DensityRootError(ValueError):
+    """No density of the equation of state was found at the given temperature and pressure."""
+
+
 def select_z_roots(z_roots: np.ndarray, B_coef: float) -> tuple[float, float]:
     """Select liquid and vapor compressibility factors from cubic EOS roots.
 

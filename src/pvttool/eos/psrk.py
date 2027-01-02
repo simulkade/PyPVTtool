@@ -33,7 +33,7 @@ import numpy as np
 from pvttool._jet import Jet2
 from pvttool.classes.mixture import Mixture
 from pvttool.classes.thermo_model import ThermoModel
-from pvttool.eos._cubic import SRK, critical_constants, evaluate
+from pvttool.eos._cubic import SRK, critical_constants, evaluate, no_ge
 
 
 #: PSRK's MHV1 constant.
@@ -157,22 +157,10 @@ def psrkeos(
 
     th = dataclasses.replace(
         thermo, mixing_rule=3,
-        activity_model=unifac_psrk if len(mixture.components) > 1 else _ideal)
+        activity_model=unifac_psrk if len(mixture.components) > 1 else no_ge)
     Tc, _, _ = critical_constants(mixture)
     alpha = _mathias_copeman_alpha(Tc, _mc_constants(mixture.components))
     return evaluate(mixture, th, _PSRK, alpha)
-
-
-def _ideal(T, x, components, bip=None):
-    """The gE model of a single component: none."""
-    return 0.0, np.ones(len(x))
-
-
-def _ideal_dT(T, x, components, bip=None):
-    return Jet2(0.0, 0.0, 0.0), np.ones(len(x))
-
-
-_ideal._dT = _ideal_dT
 
 
 def _phis(mixture: Mixture, thermo: ThermoModel) -> tuple[np.ndarray, np.ndarray, float, float]:

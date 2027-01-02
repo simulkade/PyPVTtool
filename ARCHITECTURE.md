@@ -17,6 +17,7 @@ src/pvttool/
 │   ├── umr.py           UMR-PRU: PR78 with the Universal Mixing Rule and UNIFAC
 │   ├── vtpr.py          VTPR: PR78 with Twu alpha, volume translation and residual UNIFAC
 │   ├── ppr78.py         E-PPR78: PR78 with kij(T) from groups
+│   ├── _association.py  what CPA and PC-SAFT share: site schemes, Wertheim's equations, hydrogen-bond donors
 │   ├── cpa.py           sCPA: SRK with Wertheim hydrogen-bonding association (Kontogeorgis et al.)
 │   ├── pcsaft.py        PC(P)-SAFT and homosegmented GC-PC-SAFT (Gross & Sadowski; Sauer et al.)
 │   ├── gamma_phi.py     an activity model and an ideal gas, in the form of an equation of state

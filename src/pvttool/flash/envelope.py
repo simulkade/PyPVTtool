@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import warnings
 
 import numpy as np
 from scipy.optimize import brentq
@@ -86,6 +87,11 @@ def phase_envelope(
     -------
     PhaseEnvelope
 
+    Warns
+    -----
+    RuntimeWarning
+        If the curve does not close (``complete`` is False).
+
     Raises
     ------
     ValueError
@@ -126,6 +132,13 @@ def phase_envelope(
         if b.P > p_max:
             break
         a = b
+
+    if not complete:
+        end = points[-1]
+        warnings.warn(
+            f"phase_envelope: the curve ends at T={end.T:.6g} K, P={end.P:.6g} Pa without closing (complete=False). "
+            "With this model the liquid may split in two there, or the pressure or the number of points has "
+            "reached its limit", RuntimeWarning, stacklevel=2)
 
     def highest(k):
         found = [(float(np.exp(X[-2])), float(np.exp(X[-1]))) for X in maxima[k]]

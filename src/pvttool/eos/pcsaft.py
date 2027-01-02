@@ -22,22 +22,24 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import functools
+import itertools
 import json
 import math
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 import warnings
 
 import numpy as np
 from scipy.optimize import brentq
 
 from pvttool._constants import R
-from pvttool._jet import Jet2
+from pvttool._jet import Jet2, jet_exp, jet_log
 from pvttool.classes.bip import BIP
 from pvttool.classes.mixture import Mixture
 from pvttool.classes.thermo_model import ThermoModel
 from pvttool.eos._cubic import PROPERTIES
-from pvttool.eos.cpa import CPA_SCHEMES, _BONDING_PAIRS, _solve_active_X
+from pvttool.eos._roots import DensityRootError
+from pvttool.eos._association import BONDING_PAIRS, SCHEMES, lookup_cross_assoc, solve_spd, solve_unbonded
 
 _DATA_DIR = Path(__file__).parent.parent / "data"
 _PURE_DATA = _DATA_DIR / "pcsaft.json"
@@ -54,9 +56,11 @@ _PI = math.pi
 _PI_6 = _PI / 6.0
 _PI_SQ_43 = 4.0 * _PI * (_PI / 3.0)
 _MAX_ETA = 0.74
+#: Relative Newton step in the density after which the error, its square, is at rounding level.
+_NEWTON_TOL = 1e-9
 
 #: Supported association site schemes (shared with sCPA).
-PCSAFT_SCHEMES = CPA_SCHEMES
+PCSAFT_SCHEMES = SCHEMES
 
 # ---------------------------------------------------------------------------
 # Universal constants (Gross & Sadowski 2001; Gross 2005; Gross & Vrabec 2006)
@@ -116,6 +120,13 @@ _B2 = (
     93.6267740770146,
     -29.66690558514725,
 )
+
+_A = np.array([_A0, _A1, _A2])
+_B = np.array([_B0, _B1, _B2])
+
+#: ``1 / (eta (1 - eta)^2) + ln(1 - eta) / eta^2`` as a power series, for eta below ``_ETA_SERIES``.
+_PSI = [n * (n + 2.0) / (n + 1.0) for n in range(1, 8)]
+_ETA_SERIES = 1e-4
 
 # Dipole (Gross & Vrabec 2006)
 _AD = (
@@ -180,190 +191,6 @@ _CDQ = (
     (3.386863396, -5.941376392),
     (0.475106328, -0.178820384),
 )
-
-# ---------------------------------------------------------------------------
-# Internal AD primitives (scalar hyper-dual for d^2/dTd rho, vector dual for d/drho_i)
-# ---------------------------------------------------------------------------
-
-@dataclass(frozen=True, slots=True)
-class _Dual2D:
-    """Bivariate first-order hyper-dual carrying ``(v, dT, dr, dTr)``."""
-
-    __array_ufunc__ = None
-
-    v: float
-    dT: float = 0.0
-    dr: float = 0.0
-    dTr: float = 0.0
-
-    def __neg__(self) -> "_Dual2D":
-        return _Dual2D(-self.v, -self.dT, -self.dr, -self.dTr)
-
-    def __add__(self, other: Any) -> "_Dual2D":
-        if isinstance(other, _Dual2D):
-            return _Dual2D(self.v + other.v, self.dT + other.dT, self.dr + other.dr, self.dTr + other.dTr)
-        return _Dual2D(self.v + other, self.dT, self.dr, self.dTr)
-
-    def __radd__(self, other: Any) -> "_Dual2D":
-        return _Dual2D(other + self.v, self.dT, self.dr, self.dTr)
-
-    def __sub__(self, other: Any) -> "_Dual2D":
-        if isinstance(other, _Dual2D):
-            return _Dual2D(self.v - other.v, self.dT - other.dT, self.dr - other.dr, self.dTr - other.dTr)
-        return _Dual2D(self.v - other, self.dT, self.dr, self.dTr)
-
-    def __rsub__(self, other: Any) -> "_Dual2D":
-        return _Dual2D(other - self.v, -self.dT, -self.dr, -self.dTr)
-
-    def __mul__(self, other: Any) -> "_Dual2D":
-        if isinstance(other, _Dual2D):
-            return _Dual2D(
-                self.v * other.v,
-                self.dT * other.v + self.v * other.dT,
-                self.dr * other.v + self.v * other.dr,
-                self.dTr * other.v + self.dT * other.dr + self.dr * other.dT + self.v * other.dTr,
-            )
-        return _Dual2D(self.v * other, self.dT * other, self.dr * other, self.dTr * other)
-
-    def __rmul__(self, other: Any) -> "_Dual2D":
-        return _Dual2D(other * self.v, other * self.dT, other * self.dr, other * self.dTr)
-
-    def __truediv__(self, other: Any) -> "_Dual2D":
-        if isinstance(other, _Dual2D):
-            iv = 1.0 / other.v
-            inv = _Dual2D(iv, -other.dT * iv * iv, -other.dr * iv * iv,
-                          (2.0 * other.dT * other.dr * iv - other.dTr) * iv * iv)
-            return self * inv
-        iv = 1.0 / other
-        return _Dual2D(self.v * iv, self.dT * iv, self.dr * iv, self.dTr * iv)
-
-    def __rtruediv__(self, other: Any) -> "_Dual2D":
-        iv = 1.0 / self.v
-        inv = _Dual2D(iv, -self.dT * iv * iv, -self.dr * iv * iv,
-                      (2.0 * self.dT * self.dr * iv - self.dTr) * iv * iv)
-        return other * inv
-
-
-@dataclass(frozen=True, slots=True)
-class _DualVec:
-    """First-order forward-mode vector dual carrying ``(v, grad)``."""
-
-    __array_ufunc__ = None
-
-    v: float
-    g: np.ndarray
-
-    def __neg__(self) -> "_DualVec":
-        return _DualVec(-self.v, -self.g)
-
-    def __add__(self, other: Any) -> "_DualVec":
-        if isinstance(other, _DualVec):
-            return _DualVec(self.v + other.v, self.g + other.g)
-        return _DualVec(self.v + other, self.g)
-
-    def __radd__(self, other: Any) -> "_DualVec":
-        return _DualVec(other + self.v, self.g)
-
-    def __sub__(self, other: Any) -> "_DualVec":
-        if isinstance(other, _DualVec):
-            return _DualVec(self.v - other.v, self.g - other.g)
-        return _DualVec(self.v - other, self.g)
-
-    def __rsub__(self, other: Any) -> "_DualVec":
-        return _DualVec(other - self.v, -self.g)
-
-    def __mul__(self, other: Any) -> "_DualVec":
-        if isinstance(other, _DualVec):
-            return _DualVec(self.v * other.v, self.g * other.v + self.v * other.g)
-        return _DualVec(self.v * other, self.g * other)
-
-    def __rmul__(self, other: Any) -> "_DualVec":
-        return _DualVec(other * self.v, other * self.g)
-
-    def __truediv__(self, other: Any) -> "_DualVec":
-        if isinstance(other, _DualVec):
-            q = self.v / other.v
-            return _DualVec(q, (self.g - q * other.g) / other.v)
-        return _DualVec(self.v / other, self.g / other)
-
-    def __rtruediv__(self, other: Any) -> "_DualVec":
-        q = other / self.v
-        return _DualVec(q, -q * self.g / self.v)
-
-
-def _ad_val(u: Any) -> float:
-    if isinstance(u, (Jet2, _Dual2D, _DualVec)):
-        return float(u.v)
-    return float(u)
-
-
-def _ad_zero(proto: Any) -> Any:
-    if isinstance(proto, Jet2):
-        return Jet2(0.0, 0.0, 0.0)
-    if isinstance(proto, _Dual2D):
-        return _Dual2D(0.0, 0.0, 0.0, 0.0)
-    if isinstance(proto, _DualVec):
-        return _DualVec(0.0, np.zeros_like(proto.g))
-    return 0.0
-
-
-def _ad_exp(u: Any) -> Any:
-    if isinstance(u, Jet2):
-        e0 = math.exp(float(u.v))
-        return Jet2(e0, e0 * u.d1, e0 * (u.d2 + u.d1 * u.d1))
-    if isinstance(u, _Dual2D):
-        e0 = math.exp(u.v)
-        return _Dual2D(e0, e0 * u.dT, e0 * u.dr, e0 * (u.dTr + u.dT * u.dr))
-    if isinstance(u, _DualVec):
-        e0 = math.exp(u.v)
-        return _DualVec(e0, e0 * u.g)
-    return math.exp(u)
-
-
-def _ad_log(u: Any) -> Any:
-    if isinstance(u, Jet2):
-        l0 = math.log(float(u.v))
-        l1 = u.d1 / u.v
-        return Jet2(l0, l1, u.d2 / u.v - l1 * l1)
-    if isinstance(u, _Dual2D):
-        iv = 1.0 / u.v
-        return _Dual2D(math.log(u.v), u.dT * iv, u.dr * iv, (u.dTr - u.dT * u.dr * iv) * iv)
-    if isinstance(u, _DualVec):
-        return _DualVec(math.log(u.v), u.g / u.v)
-    return math.log(u)
-
-
-def _bmcs_psi(z: Any) -> Any:
-    """``1 / (z * (1 - z)^2) + ln(1 - z) / z^2`` with removable singularity at ``z = 0``."""
-    if _ad_val(z) < 1e-4:
-        return 1.5 + z * (
-            8.0 / 3.0
-            + z * (
-                15.0 / 4.0
-                + z * (24.0 / 5.0 + z * (35.0 / 6.0 + z * (48.0 / 7.0 + z * (63.0 / 8.0))))
-            )
-        )
-    omz = 1.0 - z
-    return 1.0 / (z * omz * omz) + _ad_log(omz) / (z * z)
-
-
-def _pade(phi2: Any, phi3: Any) -> Any:
-    """Padé approximant ``phi2^2 / (phi2 - phi3)`` with exact infinite-dilution derivative limit."""
-    v2 = _ad_val(phi2)
-    if abs(v2) > 1e-250:
-        return phi2 / (1.0 - phi3 / phi2)
-    if isinstance(phi2, _DualVec):
-        g = np.zeros_like(phi2.g)
-        g2 = phi2.g
-        g3 = phi3.g if isinstance(phi3, _DualVec) else np.zeros_like(g2)
-        mask = np.abs(g2) > 0.0
-        denom = g2[mask] - g3[mask]
-        ok = np.abs(denom) > 0.0
-        idx = np.flatnonzero(mask)[ok]
-        g[idx] = g2[idx] * g2[idx] / denom[ok]
-        return _DualVec(0.0, g)
-    return _ad_zero(phi2)
-
 
 # ---------------------------------------------------------------------------
 # Public parameter dataclass & database loaders
@@ -674,7 +501,7 @@ def gc_pcsaft_parameters(groups_or_smiles: dict[str, int | float] | str) -> PCSA
             scheme = "2B"
         elif na == 2.0 and nb == 2.0 and nc == 0.0:
             scheme = "4C"
-        elif na == 2.0 and nb == 1.0 and nc == 0.0:
+        elif na == 1.0 and nb == 2.0 and nc == 0.0:
             scheme = "3B"
         elif na == 0.0 and nb == 0.0 and nc == 1.0:
             scheme = "1A"
@@ -814,654 +641,542 @@ def gc_pcsaft_component(
 # Internal prepared mixture parameters
 # ---------------------------------------------------------------------------
 
+class _Polar:
+    """One polar contribution, ``p2^2 / (p2 - p3)`` with
+
+    ``p2 = (rho / T)^2 sum_ab x_a x_b sum_k (a2 + b2 / T)_abk eta^k`` and
+    ``p3 = (rho / T)^3 sum_abc x_a x_b x_c sum_k c3_abck eta^k``,
+
+    with coefficients that are symmetric in the components ``idx``.
+    """
+
+    __slots__ = ("idx", "a2", "b2", "c3")
+
+    def __init__(self, idx, w2, w3, m, eps, a_tab, b_tab, c_tab):
+        m = np.minimum(m[idx], 2.0)
+        mij = np.sqrt(np.outer(m, m))
+        mijk = np.cbrt(m[:, None, None] * m[:, None] * m)
+        w2 = 0.5 * (w2 + w2.T)
+        w3 = sum(w3.transpose(p) for p in itertools.permutations(range(3))) / 6.0
+
+        def basis(mm):
+            f = (mm - 1.0) / mm
+            return np.stack([np.ones_like(mm), f, f * (mm - 2.0) / mm], axis=-1)
+
+        n, c = len(idx), np.array(c_tab)
+        self.idx = idx
+        self.a2 = w2[..., None] * (basis(mij) @ np.array(a_tab).T)
+        self.b2 = (w2 * eps[np.ix_(idx, idx)])[..., None] * (basis(mij) @ np.array(b_tab).T)
+        self.c3 = (w3[..., None] * (basis(mijk)[..., :c.shape[1]] @ c.T)).reshape(n, n * n, len(c))
+
+
 class _MixturePars:
-    __slots__ = (
-        "n", "m", "sigma", "eps_k", "sigma_ij", "e_k_ij", "k0", "k1",
-        "dip_idx", "q_idx", "dip_mij1", "dip_mij2", "dip_mijk1", "dip_mijk2",
-        "dip_f2", "dip_f3",
-        "quad_mij1", "quad_mij2", "quad_mijk1", "quad_mijk2",
-        "quad_f2", "quad_f3",
-        "dq_mij1", "dq_mij2", "dq_mdqd", "dq_mdqq",
-        "dq_f2", "dq_f3d", "dq_f3q",
-        "site_comp", "site_kind", "site_mult", "site_eps", "site_kap",
-        "has_assoc", "components", "cross_assoc",
-    )
+    """The parameters of a mixture that depend neither on its state nor on its composition.
+
+    ``cross`` has the cross-association overrides ``((i, j), (epsilon_k_ab or None, kappa_ab))``.
+    Instances are shared between calls (:func:`_mixture_pars`): do not change them.
+    """
+
+    __slots__ = ("n", "m", "sigma", "eps_k", "sig3_ij", "e_k_ij", "k0", "k1", "polar",
+                 "site_comp", "site_mult", "site_map", "site_eps", "site_vol", "has_assoc")
 
     def __init__(
         self,
-        params_list: list[PCSAFTParameters],
+        params_list: Sequence[PCSAFTParameters],
         k0: np.ndarray,
         k1: np.ndarray,
         dq_variant: str,
-        components: list | None = None,
-        cross_assoc: dict | None = None,
+        cross: tuple = (),
     ) -> None:
-        n = len(params_list)
-        self.n = n
+        self.n = len(params_list)
         self.m = np.array([p.m for p in params_list], dtype=float)
         self.sigma = np.array([p.sigma for p in params_list], dtype=float)
         self.eps_k = np.array([p.epsilon_k for p in params_list], dtype=float)
-        self.sigma_ij = 0.5 * (self.sigma[:, None] + self.sigma[None, :])
+        sigma_ij = 0.5 * (self.sigma[:, None] + self.sigma[None, :])
+        self.sig3_ij = sigma_ij**3
         self.e_k_ij = np.sqrt(np.outer(self.eps_k, self.eps_k))
         self.k0 = k0
         self.k1 = k1
-        self.components = components
-        self.cross_assoc = cross_assoc
+        self.polar = self._polar_terms(params_list, sigma_ij, dq_variant)
+        self._set_sites(params_list, dict(cross))
 
-        # Polar indices & precomputed factors (matches FeOs polar.rs)
-        mu_arr = np.array([p.mu for p in params_list], dtype=float)
-        q_arr = np.array([p.q for p in params_list], dtype=float)
-        dip_idx = [i for i in range(n) if mu_arr[i] > 0.0]
-        q_idx = [i for i in range(n) if q_arr[i] > 0.0]
-        self.dip_idx = dip_idx
-        self.q_idx = q_idx
+    def _polar_terms(self, params_list, sigma_ij, dq_variant) -> list[_Polar]:
+        mu2 = np.array([p.mu for p in params_list]) ** 2 / self.m * C_POL
+        q2 = np.array([p.q for p in params_list]) ** 2 / self.m * C_POL
+        dip, quad = np.flatnonzero(mu2), np.flatnonzero(q2)
 
-        nd = len(dip_idx)
-        if nd:
-            mu2_eff = [mu_arr[i] ** 2 / self.m[i] * C_POL for i in dip_idx]
-            self.dip_mij1 = np.zeros((nd, nd))
-            self.dip_mij2 = np.zeros((nd, nd))
-            self.dip_mijk1 = np.zeros((nd, nd, nd))
-            self.dip_mijk2 = np.zeros((nd, nd, nd))
-            self.dip_f2 = np.zeros((nd, nd))
-            self.dip_f3 = np.zeros((nd, nd, nd))
-            for a in range(nd):
-                ia = dip_idx[a]
-                ma = min(self.m[ia], 2.0)
-                for b in range(a, nd):
-                    ib = dip_idx[b]
-                    mb = min(self.m[ib], 2.0)
-                    mab = math.sqrt(ma * mb)
-                    self.dip_mij1[a, b] = (mab - 1.0) / mab
-                    self.dip_mij2[a, b] = self.dip_mij1[a, b] * (mab - 2.0) / mab
-                    pf = 1.0 if a == b else 2.0
-                    self.dip_f2[a, b] = pf * mu2_eff[a] * mu2_eff[b] / self.sigma_ij[ia, ib] ** 3
-                    for c in range(b, nd):
-                        ic = dip_idx[c]
-                        mc = min(self.m[ic], 2.0)
-                        mabc = (ma * mb * mc) ** (1.0 / 3.0)
-                        self.dip_mijk1[a, b, c] = (mabc - 1.0) / mabc
-                        self.dip_mijk2[a, b, c] = self.dip_mijk1[a, b, c] * (mabc - 2.0) / mabc
-                        tf = 1.0 if a == c else (3.0 if (a == b or b == c) else 6.0)
-                        self.dip_f3[a, b, c] = (
-                            tf * mu2_eff[a] * mu2_eff[b] * mu2_eff[c]
-                            / (self.sigma_ij[ia, ib] * self.sigma_ij[ia, ic] * self.sigma_ij[ib, ic])
-                        )
+        def triple(idx):
+            s = sigma_ij[np.ix_(idx, idx)]
+            return s[:, :, None] * s[:, None, :] * s[None, :, :]
 
-        nq = len(q_idx)
-        if nq:
-            q2_eff = [q_arr[i] ** 2 / self.m[i] * C_POL for i in q_idx]
-            self.quad_mij1 = np.zeros((nq, nq))
-            self.quad_mij2 = np.zeros((nq, nq))
-            self.quad_mijk1 = np.zeros((nq, nq, nq))
-            self.quad_mijk2 = np.zeros((nq, nq, nq))
-            self.quad_f2 = np.zeros((nq, nq))
-            self.quad_f3 = np.zeros((nq, nq, nq))
-            for a in range(nq):
-                ia = q_idx[a]
-                ma = min(self.m[ia], 2.0)
-                for b in range(a, nq):
-                    ib = q_idx[b]
-                    mb = min(self.m[ib], 2.0)
-                    mab = math.sqrt(ma * mb)
-                    self.quad_mij1[a, b] = (mab - 1.0) / mab
-                    self.quad_mij2[a, b] = self.quad_mij1[a, b] * (mab - 2.0) / mab
-                    pf = 1.0 if a == b else 2.0
-                    self.quad_f2[a, b] = pf * q2_eff[a] * q2_eff[b] / self.sigma_ij[ia, ib] ** 7
-                    for c in range(b, nq):
-                        ic = q_idx[c]
-                        mc = min(self.m[ic], 2.0)
-                        mabc = (ma * mb * mc) ** (1.0 / 3.0)
-                        self.quad_mijk1[a, b, c] = (mabc - 1.0) / mabc
-                        self.quad_mijk2[a, b, c] = self.quad_mijk1[a, b, c] * (mabc - 2.0) / mabc
-                        tf = 1.0 if a == c else (3.0 if (a == b or b == c) else 6.0)
-                        sprod = self.sigma_ij[ia, ib] * self.sigma_ij[ia, ic] * self.sigma_ij[ib, ic]
-                        self.quad_f3[a, b, c] = tf * q2_eff[a] * q2_eff[b] * q2_eff[c] / (sprod ** 3)
+        out = []
+        if len(dip):
+            u, s = mu2[dip], sigma_ij[np.ix_(dip, dip)]
+            out.append(_Polar(dip, -_PI * np.outer(u, u) / s**3,
+                              -_PI_SQ_43 * np.einsum("a,b,c->abc", u, u, u) / triple(dip),
+                              self.m, self.e_k_ij, _AD, _BD, _CD))
+        if len(quad):
+            q, s = q2[quad], sigma_ij[np.ix_(quad, quad)]
+            out.append(_Polar(quad, -0.5625 * _PI * np.outer(q, q) / s**7,
+                              0.5625 * _PI**2 * np.einsum("a,b,c->abc", q, q, q) / triple(quad)**3,
+                              self.m, self.e_k_ij, _AQ, _BQ, _CQ))
+        if len(dip) and len(quad):
+            idx = np.union1d(dip, quad)
+            u, q, s = mu2[idx], q2[idx], sigma_ij[np.ix_(idx, idx)]
+            us, qs = u * self.sigma[idx], q / self.sigma[idx]
+            w2 = np.outer(u, q) if dq_variant == "DQ35" else np.outer(us, qs)
+            w3 = np.einsum("a,b,c->abc", us, qs, us + _ALPHA_DQ * qs)
+            out.append(_Polar(idx, -2.25 * _PI * w2 / s**5, _PI**2 * w3 / triple(idx)**2,
+                              self.m, self.e_k_ij, _ADQ, _BDQ, _CDQ))
+        return out
 
-        if nd and nq:
-            mu2_dq = [self.sigma[i] * mu_arr[i] ** 2 / self.m[i] * C_POL for i in dip_idx]
-            q2_dq = [q_arr[i] ** 2 / (self.sigma[i] * self.m[i]) * C_POL for i in q_idx]
-            self.dq_mij1 = np.zeros((nd, nq))
-            self.dq_mij2 = np.zeros((nd, nq))
-            self.dq_mdqd = np.zeros((nd, nq, nd))
-            self.dq_mdqq = np.zeros((nd, nq, nq))
-            self.dq_f2 = np.zeros((nd, nq))
-            self.dq_f3d = np.zeros((nd, nq, nd))
-            self.dq_f3q = np.zeros((nd, nq, nq))
-            for a in range(nd):
-                ia = dip_idx[a]
-                ma = min(self.m[ia], 2.0)
-                for b in range(nq):
-                    ib = q_idx[b]
-                    mb = min(self.m[ib], 2.0)
-                    mab = math.sqrt(ma * mb)
-                    self.dq_mij1[a, b] = (mab - 1.0) / mab
-                    self.dq_mij2[a, b] = self.dq_mij1[a, b] * (mab - 2.0) / mab
-                    if dq_variant == "DQ35":
-                        mu2_q2 = (mu2_dq[a] / self.sigma[ia]) * (q2_dq[b] * self.sigma[ib])
-                    else:
-                        mu2_q2 = mu2_dq[a] * q2_dq[b]
-                    self.dq_f2[a, b] = mu2_q2 / self.sigma_ij[ia, ib] ** 5
-                    for c in range(nd):
-                        ic = dip_idx[c]
-                        mc = min(self.m[ic], 2.0)
-                        mabc = (ma * mb * mc) ** (1.0 / 3.0)
-                        self.dq_mdqd[a, b, c] = (mabc - 1.0) / mabc
-                        sprod = self.sigma_ij[ia, ib] * self.sigma_ij[ia, ic] * self.sigma_ij[ib, ic]
-                        self.dq_f3d[a, b, c] = mu2_dq[a] * q2_dq[b] * mu2_dq[c] / (sprod * sprod)
-                    for c in range(nq):
-                        ic = q_idx[c]
-                        mc = min(self.m[ic], 2.0)
-                        mabc = (ma * mb * mc) ** (1.0 / 3.0)
-                        self.dq_mdqq[a, b, c] = (mabc - 1.0) / mabc
-                        sprod = self.sigma_ij[ia, ib] * self.sigma_ij[ia, ic] * self.sigma_ij[ib, ic]
-                        self.dq_f3q[a, b, c] = (
-                            mu2_dq[a] * q2_dq[b] * q2_dq[c] / (sprod * sprod) * _ALPHA_DQ
-                        )
+    def _set_sites(self, params_list, cross) -> None:
+        sites = [(i, *site) for i, p in enumerate(params_list) for site in p.resolved_sites()]
+        # Where every P site has as many N sites next to it, the two have the same unbonded fraction.
+        # They are then one kind of site, "PN", half of which bonds with each half of another.
+        count: dict[tuple, float] = {}
+        for i, kind, mult, eps, kap in sites:
+            count[i, eps, kap] = count.get((i, eps, kap), 0.0) + mult * {"P": 1, "N": -1, "A": 0}[kind]
+        merge = not any(count.values())
+        merged: dict[tuple, float] = {}
+        keys = []
+        for i, kind, mult, eps, kap in sites:
+            key = (i, "PN" if merge and kind != "A" else kind, eps, kap)
+            merged[key] = merged.get(key, 0.0) + mult
+            keys.append(key)
+        order = list(merged)
+        self.site_map = np.array([order.index(k) for k in keys], dtype=int)  # from resolved_sites()
+        self.site_comp = np.array([k[0] for k in order], dtype=int)
+        self.site_mult = np.array(list(merged.values()), dtype=float)
 
-        # Association sites
-        s_comp: list[int] = []
-        s_kind: list[str] = []
-        s_mult: list[float] = []
-        s_eps: list[float] = []
-        s_kap: list[float] = []
-        for i, p in enumerate(params_list):
-            for kind, mult, eps_ab, kap_ab in p.resolved_sites():
-                s_comp.append(i)
-                s_kind.append(kind)
-                s_mult.append(mult)
-                s_eps.append(eps_ab)
-                s_kap.append(kap_ab)
-        self.site_comp = np.asarray(s_comp, dtype=int)
-        self.site_kind = s_kind
-        self.site_mult = np.asarray(s_mult, dtype=float)
-        self.site_eps = np.asarray(s_eps, dtype=float)
-        self.site_kap = np.asarray(s_kap, dtype=float)
-        self.has_assoc = False
-        for a in range(len(s_kind)):
-            for b in range(a, len(s_kind)):
-                if (s_kind[a], s_kind[b]) in _BONDING_PAIRS:
-                    self.has_assoc = True
-                    break
-            if self.has_assoc:
-                break
+        # Bond strength: site_vol * (exp(site_eps / T) - 1) * g_hs
+        m = len(order)
+        self.site_eps = np.zeros((m, m))
+        self.site_vol = np.zeros((m, m))
+        for a, (i, kind_a, eps_a, kap_a) in enumerate(order):
+            for b, (j, kind_b, eps_b, kap_b) in enumerate(order):
+                share = 0.5 if kind_a == kind_b == "PN" else float(
+                    "PN" in (kind_a, kind_b) or (kind_a, kind_b) in BONDING_PAIRS)
+                eps, kap = 0.5 * (eps_a + eps_b), math.sqrt(kap_a * kap_b)
+                override = cross.get((min(i, j), max(i, j))) if i != j else None
+                if override is not None:
+                    eps, kap = (eps if override[0] is None else override[0]), override[1]
+                self.site_eps[a, b] = eps
+                self.site_vol[a, b] = share * kap * (self.sigma[i] * self.sigma[j]) ** 1.5
+        self.has_assoc = bool(np.any(self.site_vol))
+
+
+@functools.lru_cache(maxsize=256)
+def _cached_pars(params: tuple, k0: bytes, k1: bytes, dq_variant: str, cross: tuple) -> _MixturePars:
+    shape = (len(params), len(params))
+    return _MixturePars(params, np.frombuffer(k0).reshape(shape), np.frombuffer(k1).reshape(shape),
+                        dq_variant, cross)
+
+
+def _mixture_pars(params_list, k0, k1, dq_variant, components, cross_assoc) -> _MixturePars:
+    """:class:`_MixturePars`, from the cache if the same mixture has been seen before."""
+    cross = []
+    if cross_assoc:
+        for i, j in itertools.combinations(range(len(components)), 2):
+            found = lookup_cross_assoc(cross_assoc, i, j, components)
+            if found is not None:
+                eps, kap = found
+                cross.append(((i, j), (None if eps is None else float(eps), float(kap))))
+    return _cached_pars(tuple(params_list), k0.tobytes(), k1.tobytes(), dq_variant, tuple(cross))
 
 
 # ---------------------------------------------------------------------------
 # Helmholtz energy density Phi = A^res / (V * k_B * T) [A^-3]
 # ---------------------------------------------------------------------------
 
-def _pair_integral(mij1: float, mij2: float, etas: tuple, a_tab: tuple, b_tab: tuple, eps_t: Any) -> Any:
-    s = 0.0
-    for k in range(len(a_tab)):
-        ak = a_tab[k][0] + mij1 * a_tab[k][1] + mij2 * a_tab[k][2]
-        bk = b_tab[k][0] + mij1 * b_tab[k][1] + mij2 * b_tab[k][2]
-        s = s + etas[k] * (ak + eps_t * bk)
-    return s
+def _dispersion_sums(pars: _MixturePars, x: np.ndarray, T: float) -> tuple[np.ndarray, np.ndarray]:
+    """``m_i sum_j x_j m_j sigma_ij^3 e_ij^p`` for ``p`` = 1 and 2, with ``e_ij = eps_ij / (k_B T)``."""
+    e = pars.e_k_ij * (1.0 - pars.k0 - pars.k1 * T) / T
+    w = pars.sig3_ij * e
+    xm = x * pars.m
+    return pars.m * (w @ xm), pars.m * ((w * e) @ xm)
 
 
-def _triplet_integral(m1: float, m2: float, etas: tuple, c_tab: tuple) -> Any:
-    s = 0.0
-    for k in range(len(c_tab)):
-        ck = c_tab[k][0] + m1 * c_tab[k][1] + m2 * c_tab[k][2]
-        s = s + etas[k] * ck
-    return s
+def _chain_coefs(m_bar: float) -> tuple[np.ndarray, np.ndarray]:
+    """The coefficients of eta^k in the dispersion integrals I1 and I2."""
+    f1 = (m_bar - 1.0) / m_bar
+    f2 = f1 * (m_bar - 2.0) / m_bar
+    return _A[0] + f1 * _A[1] + f2 * _A[2], _B[0] + f1 * _B[1] + f2 * _B[2]
 
 
-def _triplet_integral_dq(m1: float, etas: tuple, c_tab: tuple) -> Any:
-    s = 0.0
-    for k in range(len(c_tab)):
-        ck = c_tab[k][0] + m1 * c_tab[k][1]
-        s = s + etas[k] * ck
-    return s
+def _phi_nonassoc(T: Any, rho: Any, x: np.ndarray, pars: _MixturePars) -> Any:
+    """``Phi`` without association, for ``T`` and ``rho`` that are floats or :class:`Jet2`.
 
-
-def _phi_nonassoc(T: Any, rho_vec: list[Any], pars: _MixturePars) -> tuple[Any, list[Any], Any, Any]:
-    """Return ``(phi_nonassoc, d, zeta2, zeta3)`` supporting float, Jet2, _Dual2D, _DualVec."""
-    n = pars.n
-    t_inv = 1.0 / T
-    d = [
-        pars.sigma[i] * (1.0 - 0.12 * _ad_exp(-3.0 * pars.eps_k[i] * t_inv))
-        for i in range(n)
-    ]
-
-    z0 = z1 = z2 = z3 = _ad_zero(rho_vec[0])
-    rho_tot = _ad_zero(rho_vec[0])
-    m_sum = _ad_zero(rho_vec[0])
-    for i in range(n):
-        rm = rho_vec[i] * pars.m[i]
-        di = d[i]
-        d2 = di * di
-        z0 = z0 + rm
-        z1 = z1 + rm * di
-        z2 = z2 + rm * d2
-        z3 = z3 + rm * d2 * di
-        rho_tot = rho_tot + rho_vec[i]
-        m_sum = m_sum + rm
-
-    z0 = z0 * _PI_6
-    z1 = z1 * _PI_6
-    z2 = z2 * _PI_6
-    z3 = z3 * _PI_6
-    eta = z3
-    omz = 1.0 - eta
-    inv_omz = 1.0 / omz
-    inv_omz2 = inv_omz * inv_omz
-    inv_omz3 = inv_omz2 * inv_omz
-
-    # Hard-sphere (BMCSL)
-    phi_hs = (
-        3.0 * z1 * z2 * inv_omz
-        + (z2 * z2 * z2) * _bmcs_psi(eta)
-        - z0 * _ad_log(omz)
-    ) / _PI_6
-
-    # Hard-chain
-    phi_hc = _ad_zero(phi_hs)
-    for i in range(n):
-        mi = pars.m[i]
-        if abs(mi - 1.0) > 1e-15:
-            di = d[i]
-            dz2 = di * z2
-            g_hs = inv_omz + 1.5 * dz2 * inv_omz2 + 0.5 * dz2 * dz2 * inv_omz3
-            phi_hc = phi_hc - rho_vec[i] * (mi - 1.0) * _ad_log(g_hs)
-
-    # Dispersion
-    m_bar = m_sum / rho_tot
-    m1 = (m_bar - 1.0) / m_bar
-    m2 = m1 * (m_bar - 2.0) / m_bar
-    i1 = _ad_zero(eta)
-    i2 = _ad_zero(eta)
-    eta_k = 1.0
-    for k in range(7):
-        i1 = i1 + (_A0[k] + m1 * _A1[k] + m2 * _A2[k]) * eta_k
-        i2 = i2 + (_B0[k] + m1 * _B1[k] + m2 * _B2[k]) * eta_k
-        eta_k = eta_k * eta
-
-    eta2 = eta * eta
-    eta3 = eta2 * eta
-    eta4 = eta2 * eta2
-    tme = 2.0 - eta
-    c1 = 1.0 / (
-        1.0
-        + m_bar * (8.0 * eta - 2.0 * eta2) * (inv_omz2 * inv_omz2)
-        + (1.0 - m_bar)
-        * (20.0 * eta - 27.0 * eta2 + 12.0 * eta3 - 2.0 * eta4)
-        / ((omz * tme) * (omz * tme))
-    )
-
-    rho1 = _ad_zero(phi_hs)
-    rho2 = _ad_zero(phi_hs)
-    for i in range(n):
-        rm_i = rho_vec[i] * pars.m[i]
-        for j in range(n):
-            rm_j = rho_vec[j] * pars.m[j]
-            kij = pars.k0[i, j] + pars.k1[i, j] * T
-            eps_ij_t = pars.e_k_ij[i, j] * (1.0 - kij) * t_inv
-            sig3 = pars.sigma_ij[i, j] ** 3
-            term1 = rm_i * rm_j * eps_ij_t * sig3
-            rho1 = rho1 + term1
-            rho2 = rho2 + term1 * eps_ij_t
-
-    phi_disp = -_PI * (2.0 * i1 * rho1 + m_bar * c1 * i2 * rho2)
-    phi = phi_hs + phi_hc + phi_disp
-
-    # Polar contributions
-    nd = len(pars.dip_idx)
-    nq = len(pars.q_idx)
-    if nd or nq:
-        etas = (1.0, eta, eta2, eta3, eta4)
-        t_inv2 = t_inv * t_inv
-        t_inv3 = t_inv2 * t_inv
-
-        if nd:
-            p2 = _ad_zero(phi_hs)
-            p3 = _ad_zero(phi_hs)
-            for a in range(nd):
-                ia = pars.dip_idx[a]
-                ra = rho_vec[ia]
-                for b in range(a, nd):
-                    ib = pars.dip_idx[b]
-                    rb = rho_vec[ib]
-                    p2 = p2 - ra * rb * pars.dip_f2[a, b] * _pair_integral(
-                        pars.dip_mij1[a, b], pars.dip_mij2[a, b], etas, _AD, _BD,
-                        t_inv * pars.e_k_ij[ia, ib],
-                    )
-                    for c in range(b, nd):
-                        ic = pars.dip_idx[c]
-                        p3 = p3 - ra * rb * rho_vec[ic] * pars.dip_f3[a, b, c] * _triplet_integral(
-                            pars.dip_mijk1[a, b, c], pars.dip_mijk2[a, b, c], etas, _CD,
-                        )
-            phi = phi + _pade(p2 * (t_inv2 * _PI), p3 * (t_inv3 * _PI_SQ_43))
-
-        if nq:
-            p2 = _ad_zero(phi_hs)
-            p3 = _ad_zero(phi_hs)
-            for a in range(nq):
-                ia = pars.q_idx[a]
-                ra = rho_vec[ia]
-                for b in range(a, nq):
-                    ib = pars.q_idx[b]
-                    rb = rho_vec[ib]
-                    p2 = p2 - ra * rb * pars.quad_f2[a, b] * _pair_integral(
-                        pars.quad_mij1[a, b], pars.quad_mij2[a, b], etas, _AQ, _BQ,
-                        t_inv * pars.e_k_ij[ia, ib],
-                    )
-                    for c in range(b, nq):
-                        ic = pars.q_idx[c]
-                        p3 = p3 + ra * rb * rho_vec[ic] * pars.quad_f3[a, b, c] * _triplet_integral(
-                            pars.quad_mijk1[a, b, c], pars.quad_mijk2[a, b, c], etas, _CQ,
-                        )
-            phi = phi + _pade(p2 * (t_inv2 * (_PI * 0.5625)), p3 * (t_inv3 * (_PI * _PI * 0.5625)))
-
-        if nd and nq:
-            p2 = _ad_zero(phi_hs)
-            p3 = _ad_zero(phi_hs)
-            for a in range(nd):
-                ia = pars.dip_idx[a]
-                ra = rho_vec[ia]
-                for b in range(nq):
-                    ib = pars.q_idx[b]
-                    rb = rho_vec[ib]
-                    p2 = p2 - ra * rb * pars.dq_f2[a, b] * _pair_integral(
-                        pars.dq_mij1[a, b], pars.dq_mij2[a, b], etas, _ADQ, _BDQ,
-                        t_inv * pars.e_k_ij[ia, ib],
-                    )
-                    for c in range(nd):
-                        ic = pars.dip_idx[c]
-                        p3 = p3 + ra * rb * rho_vec[ic] * pars.dq_f3d[a, b, c] * _triplet_integral_dq(
-                            pars.dq_mdqd[a, b, c], etas, _CDQ,
-                        )
-                    for c in range(nq):
-                        ic = pars.q_idx[c]
-                        p3 = p3 + ra * rb * rho_vec[ic] * pars.dq_f3q[a, b, c] * _triplet_integral_dq(
-                            pars.dq_mdqq[a, b, c], etas, _CDQ,
-                        )
-            phi = phi + _pade(p2 * (t_inv2 * (_PI * 2.25)), p3 * (t_inv3 * (_PI * _PI)))
-
-    return phi, d, z2, z3
-
-
-def _lookup_cross_assoc(cross_assoc: dict | None, i: int, j: int, components: list | None):
-    if not cross_assoc or components is None:
-        return None
-    ci, cj = components[i], components[j]
-    keys_i = (i, ci.cas, ci.name)
-    keys_j = (j, cj.cas, cj.name)
-    for ki in keys_i:
-        if ki == "":
-            continue
-        for kj in keys_j:
-            if kj == "":
-                continue
-            if (ki, kj) in cross_assoc:
-                return cross_assoc[(ki, kj)]
-            if (kj, ki) in cross_assoc:
-                return cross_assoc[(kj, ki)]
-    return None
-
-
-def _assoc_matrices(
-    T: float,
-    rho: float,
-    x: np.ndarray,
-    pars: _MixturePars,
-    mode: str,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None,
-           np.ndarray | None, np.ndarray | None, np.ndarray | None]:
-    """Compute association ``X_all``, ``phi_ass``, and requested exact derivatives.
-
-    ``mode`` is one of ``"val"``, ``"rho"`` (d/drho, d2/drho2), ``"full"`` (d/drho, d2/drho2,
-    d/dT, d2/dT2, d2/dTdrho, plus dPhi/drho_i).
+    The derivatives with respect to temperature come from here.  Those with respect to density and
+    composition are in :class:`_Isotherm`, in closed form.
     """
-    m_tot = len(pars.site_comp)
-    w_bar = x[pars.site_comp] * pars.site_mult
-    active = w_bar > 0.0
-    n_act = int(np.sum(active))
-    if m_tot == 0 or n_act == 0:
-        zeros = np.ones(m_tot, dtype=float)
-        return (zeros, 0.0, None, None, None, None, None, None, None)
+    exp, log = (lambda u: jet_exp(u) if isinstance(u, Jet2) else math.exp(u),
+                lambda u: jet_log(u) if isinstance(u, Jet2) else math.log(u))
+    t_inv = 1.0 / T
+    xm = (x * pars.m).tolist()
+    d = [s * (1.0 - 0.12 * exp(-3.0 * e * t_inv)) for s, e in zip(pars.sigma.tolist(), pars.eps_k.tolist())]
+    z0, z1, z2, eta = (_PI_6 * rho * sum(w * f for w, f in zip(xm, fs)) for fs in (
+        [1.0] * pars.n, d, [di * di for di in d], [di * di * di for di in d]))
+    u = 1.0 / (1.0 - eta)
+    log_u = log(u)
 
-    act_idx = np.flatnonzero(active)
-    w_bar_a = w_bar[act_idx]
-    w_a = rho * w_bar_a
-    d_T = pars.sigma * (1.0 - 0.12 * np.exp(-3.0 * pars.eps_k / T))
-    z2_0 = _PI_6 * rho * float(np.sum(x * pars.m * d_T * d_T))
-    z3_0 = _PI_6 * rho * float(np.sum(x * pars.m * d_T * d_T * d_T))
-    omz = 1.0 - z3_0
-    inv1 = 1.0 / omz
-    inv2 = inv1 * inv1
-    inv3 = inv2 * inv1
+    if (eta.v if isinstance(eta, Jet2) else eta) < _ETA_SERIES:
+        psi = sum(c * p for c, p in zip(_PSI, _powers(eta, len(_PSI))))
+    else:
+        psi = u * u / eta - log_u / (eta * eta)
+    phi = (3.0 * z1 * z2 * u + z2 * z2 * z2 * psi + z0 * log_u) / _PI_6
 
-    # Pure bond strength d_tilde(a, b) = (sig_i*sig_j)^1.5 * kap_ab * (exp(eps_ab/T) - 1)
-    # and g_hs(i, j)
-    def _pair_eps_kap(a: int, b: int) -> tuple[float, float, float]:
-        ia, ib = int(pars.site_comp[a]), int(pars.site_comp[b])
-        ov = None if ia == ib else _lookup_cross_assoc(pars.cross_assoc, ia, ib, pars.components)
-        if ov is not None:
-            eps_ov, kap_ov = ov
-            eps_ab = 0.5 * (pars.site_eps[a] + pars.site_eps[b]) if eps_ov is None else float(eps_ov)
-            kap_ab = float(kap_ov)
-        else:
-            eps_ab = 0.5 * (pars.site_eps[a] + pars.site_eps[b])
-            kap_ab = math.sqrt(pars.site_kap[a] * pars.site_kap[b])
-        s32 = (pars.sigma[ia] * pars.sigma[ib]) ** 1.5
-        return eps_ab, kap_ab, s32
+    for xi, mi, di in zip(x.tolist(), pars.m.tolist(), d):
+        w = di * z2 * u
+        phi = phi - (xi * (mi - 1.0)) * rho * log(u * (1.0 + 1.5 * w + 0.5 * w * w))
 
-    D0_all = np.zeros((m_tot, m_tot), dtype=float)
-    eps_ab_mat = np.zeros((n_act, n_act), dtype=float)
-    kap_ab_mat = np.zeros((n_act, n_act), dtype=float)
-    s32_mat = np.zeros((n_act, n_act), dtype=float)
-    bond_act = np.zeros((n_act, n_act), dtype=bool)
-    pos_map = {int(g): loc for loc, g in enumerate(act_idx)}
+    m_bar = sum(xm) / float(x.sum())
+    eta_k = _powers(eta, 7)
+    a, b = _chain_coefs(m_bar)
+    i1, i2 = (sum(c * p for c, p in zip(co.tolist(), eta_k)) for co in (a, b))
+    w = (1.0 - eta) * (2.0 - eta)
+    c1 = 1.0 / (1.0 + m_bar * (8.0 - 2.0 * eta) * eta * u * u * u * u
+                + (1.0 - m_bar) * eta * (20.0 - eta * (27.0 - eta * (12.0 - 2.0 * eta))) / (w * w))
+    # eps_ij (1 - k0 - k1 T) / T, summed over the pairs: polynomials in 1 / T
+    pair = np.outer(xm, xm) * pars.sig3_ij
+    e0, e1 = pars.e_k_ij * (1.0 - pars.k0), -pars.e_k_ij * pars.k1
+    s1 = float((pair * e1).sum()) + t_inv * float((pair * e0).sum())
+    s2 = float((pair * e1 * e1).sum()) + t_inv * (
+        2.0 * float((pair * e0 * e1).sum()) + t_inv * float((pair * e0 * e0).sum()))
+    phi = phi - _PI * rho * rho * (2.0 * i1 * s1 + m_bar * c1 * i2 * s2)
 
-    for a in range(m_tot):
-        ia = int(pars.site_comp[a])
-        ka = pars.site_kind[a]
-        da = d_T[ia]
-        for b in range(a, m_tot):
-            kb = pars.site_kind[b]
-            if (ka, kb) not in _BONDING_PAIRS:
+    for term in pars.polar:
+        xp = x[term.idx]
+        xx = np.outer(xp, xp).ravel()
+        a2, b2 = (xp @ (xp @ t) for t in (term.a2, term.b2))
+        if not np.any(a2):
+            continue
+        c3 = xp @ (xx @ term.c3)
+        p2 = sum((ca + cb * t_inv) * p for ca, cb, p in zip(a2.tolist(), b2.tolist(), eta_k))
+        p3 = rho * t_inv * sum(c * p for c, p in zip(c3.tolist(), eta_k))
+        phi = phi + (rho * t_inv) * (rho * t_inv) * p2 * p2 / (p2 - p3)
+    return phi
+
+
+def _powers(u: Any, n: int) -> list:
+    """``[1, u, ..., u^(n-1)]``."""
+    out = [1.0]
+    for _ in range(n - 1):
+        out.append(out[-1] * u)
+    return out
+
+
+def _poly(coefs: list[float], t: float) -> tuple[float, float, float]:
+    """A polynomial and its first two derivatives."""
+    p = p1 = p2 = 0.0
+    for c in reversed(coefs):
+        p2 = p2 * t + p1
+        p1 = p1 * t + p
+        p = p * t + c
+    return p, p1, 2.0 * p2
+
+
+def _contact(t: float, r: float, u: float, c3: float) -> tuple[float, float, float]:
+    """The hard-sphere contact value ``u + 1.5 t r u^2 + 0.5 (t r)^2 u^3`` with ``u = 1 / (1 - c3 r)``,
+    and its first two derivatives with respect to ``r``."""
+    w, e = t * r, c3 * r
+    u2 = u * u
+    u3 = u2 * u
+    g = u + 1.5 * w * u2 + 0.5 * w * w * u3
+    g1 = c3 * u2 + 1.5 * t * (u2 + 2.0 * e * u3) + 0.5 * t * w * (2.0 * u3 + 3.0 * e * u2 * u2)
+    g2 = (2.0 * c3 * c3 * u3 + 1.5 * t * c3 * (4.0 * u3 + 6.0 * e * u2 * u2)
+          + t * t * (u3 + 6.0 * e * u2 * u2 * (1.0 + e * u)))
+    return g, g1, g2
+
+
+class _Isotherm:
+    """``Phi`` of a mixture at fixed temperature and composition, as a function of the density.
+
+    All that depends on temperature and composition is computed once, here, so that the search for the
+    density needs only arithmetic on floats.
+    """
+
+    def __init__(self, T: float, x: np.ndarray, pars: _MixturePars) -> None:
+        self.T, self.x, self.pars = T, x, pars
+        m = pars.m
+        self.d = d = pars.sigma * (1.0 - 0.12 * np.exp(-3.0 * pars.eps_k / T))
+        xm = x * m
+        #: zeta_k = c[k] * rho; the packing fraction is zeta_3
+        self.c = tuple(_PI_6 * float(xm @ d**k) for k in range(4))
+        self.eta_factor = self.c[3]
+        self.chain = [(w, t) for w, t in zip((x * (m - 1.0)).tolist(), (d * self.c[2]).tolist()) if w]
+
+        self.m_bar = m_bar = float(xm.sum()) / float(x.sum())
+        self.s1, self.s2 = _dispersion_sums(pars, x, T)
+        self.a, self.b = _chain_coefs(m_bar)
+        self.disp1 = (2.0 * float(x @ self.s1) * self.a).tolist()
+        self.disp2 = (m_bar * float(x @ self.s2) * self.b).tolist()
+
+        # Per polar term: the coefficients of eta^k in p2 / rho^2 and p3 / rho^3, and their gradients
+        self.polar = []
+        for term in pars.polar:
+            xp = x[term.idx]
+            g2 = (xp @ (term.a2 + term.b2 / T)) / T**2
+            g3 = (np.outer(xp, xp).ravel() @ term.c3) / T**3
+            self.polar.append((term.idx, (xp @ g2).tolist(), (xp @ g3).tolist(), g2, g3))
+
+        self.pairs: list[tuple[int, int, float, float]] = []
+        self.X: list[float] | None = None
+        if pars.has_assoc:
+            comp = pars.site_comp
+            w = x[comp] * pars.site_mult
+            self.active = np.flatnonzero(w > 0.0)
+            self.w = w[self.active].tolist()
+            ds = d[comp]
+            self.t_sites = 2.0 * self.c[2] * np.outer(ds, ds) / (ds[:, None] + ds)
+            self.bond = pars.site_vol * np.expm1(pars.site_eps / T)
+            t, bond = self.t_sites.tolist(), self.bond.tolist()
+            act = self.active.tolist()
+            for a, i in enumerate(act):
+                for b, j in enumerate(act[:a + 1]):
+                    if bond[i][j]:
+                        self.pairs.append((a, b, t[i][j], self.w[a] * self.w[b] * bond[i][j]))
+
+    def association(self, rho: float) -> tuple[float, float, float, list, list]:
+        """``Phi`` of association and its first two derivatives with respect to the density, the
+        derivatives of the unbonded fractions ``X``, and the matrix ``M`` of their equations.
+
+        ``X`` itself is left in ``self.X``, from where the next density starts."""
+        w, m = self.w, len(self.w)
+        u = 1.0 / (1.0 - self.c[3] * rho)
+        K, K1, K2 = ([[0.0] * m for _ in w] for _ in range(3))
+        r2 = rho * rho
+        for a, b, t, k in self.pairs:
+            g, g1, g2 = _contact(t, rho, u, self.c[3])
+            K[a][b] = K[b][a] = k * r2 * g
+            K1[a][b] = K1[b][a] = k * (2.0 * rho * g + r2 * g1)
+            K2[a][b] = K2[b][a] = k * (2.0 * g + 4.0 * rho * g1 + r2 * g2)
+        self.X = X = solve_unbonded([rho * wi for wi in w], K, self.X)
+        res = []
+        phi = phi_r = phi_rr = 0.0
+        for a in range(m):
+            k1x = k2x = 0.0
+            for k1, k2, xb in zip(K1[a], K2[a], X):
+                k1x += k1 * xb
+                k2x += k2 * xb
+            xa, wa, lx = X[a], w[a], math.log(X[a])
+            res.append(wa * (1.0 / xa - 1.0) - k1x)
+            phi += rho * wa * (lx - 0.5 * xa + 0.5)
+            phi_r += wa * (lx - xa + 1.0) - 0.5 * xa * k1x
+            phi_rr -= 0.5 * xa * k2x
+            K[a][a] += rho * wa / (xa * xa)
+        dX = solve_spd(K, res)
+        phi_rr += sum(r * dx for r, dx in zip(res, dX))
+        return phi, phi_r, phi_rr, dX, K
+
+    def phi(self, rho: float) -> tuple[float, float, float]:
+        """``Phi`` and its first two derivatives with respect to the density."""
+        c0, c1, c2, c3 = self.c
+        r2 = rho * rho
+        eta = c3 * rho
+        u = 1.0 / (1.0 - eta)
+        u2 = u * u
+        log_u = math.log(u)
+
+        # Hard spheres, with rho^3 psi(eta)
+        psi, psi1, psi2 = _psi(eta, u, log_u)
+        h = c2 * c2 * c2
+        phi = 3.0 * c1 * c2 * r2 * u + h * r2 * rho * psi + c0 * rho * log_u
+        phi_r = (3.0 * c1 * c2 * rho * u * (2.0 + eta * u) + h * r2 * (3.0 * psi + eta * psi1)
+                 + c0 * (log_u + eta * u))
+        phi_rr = (6.0 * c1 * c2 * u * (1.0 + 2.0 * eta * u + eta * eta * u2)
+                  + h * rho * (6.0 * psi + 6.0 * eta * psi1 + eta * eta * psi2)
+                  + c0 * c3 * u * (2.0 + eta * u))
+        phi, phi_r, phi_rr = phi / _PI_6, phi_r / _PI_6, phi_rr / _PI_6
+
+        for w, t in self.chain:
+            g, g1, g2 = _contact(t, rho, u, c3)
+            l1 = g1 / g
+            lg = math.log(g)
+            phi -= w * rho * lg
+            phi_r -= w * (lg + rho * l1)
+            phi_rr -= w * (2.0 * l1 + rho * (g2 / g - l1 * l1))
+
+        # Dispersion: rho^2 f(eta)
+        i1, i1_1, i1_2 = _poly(self.disp1, eta)
+        i2, i2_1, i2_2 = _poly(self.disp2, eta)
+        cc, cc1, cc2 = self._compressibility(eta, u)
+        f = -_PI * (i1 + cc * i2)
+        f1 = -_PI * (i1_1 + cc1 * i2 + cc * i2_1)
+        f2 = -_PI * (i1_2 + cc2 * i2 + 2.0 * cc1 * i2_1 + cc * i2_2)
+        for _, p2, p3, _, _ in self.polar:
+            q, q1, q2 = _poly(p2, eta)
+            if q == 0.0:
                 continue
-            ib = int(pars.site_comp[b])
-            db = d_T[ib]
-            eps_ab, kap_ab, s32 = _pair_eps_kap(a, b)
-            d_ij = da * db / (da + db)
-            g_hs = inv1 + 3.0 * d_ij * z2_0 * inv2 + 2.0 * d_ij * d_ij * z2_0 * z2_0 * inv3
-            delta = g_hs * s32 * kap_ab * math.expm1(eps_ab / T)
-            D0_all[a, b] = D0_all[b, a] = delta
-            if a in pos_map and b in pos_map:
-                la, lb = pos_map[a], pos_map[b]
-                eps_ab_mat[la, lb] = eps_ab_mat[lb, la] = eps_ab
-                kap_ab_mat[la, lb] = kap_ab_mat[lb, la] = kap_ab
-                s32_mat[la, lb] = s32_mat[lb, la] = s32
-                bond_act[la, lb] = bond_act[lb, la] = True
+            s, s1, s2 = _poly(p3, eta)
+            # q^2 / D with D = q - rho s, by derivatives with respect to eta
+            r = rho
+            r1 = 1.0 / c3
+            D, D1, D2 = q - r * s, q1 - r1 * s - r * s1, q2 - 2.0 * r1 * s1 - r * s2
+            v = q * q / D
+            v1 = (2.0 * q * q1 - v * D1) / D
+            v2 = (2.0 * (q1 * q1 + q * q2) - 2.0 * v1 * D1 - v * D2) / D
+            f, f1, f2 = f + v, f1 + v1, f2 + v2
+        phi += r2 * f
+        phi_r += rho * (2.0 * f + eta * f1)
+        phi_rr += 2.0 * f + 4.0 * eta * f1 + eta * eta * f2
 
-    if not np.any(D0_all[np.ix_(act_idx, act_idx)] > 0.0):
-        return (np.ones(m_tot, dtype=float), 0.0, None, None, None, None, None, None, None)
+        if self.pairs:
+            p, p1, p2, _, _ = self.association(rho)
+            phi, phi_r, phi_rr = phi + p, phi_r + p1, phi_rr + p2
+        return phi, phi_r, phi_rr
 
-    D0_a = D0_all[np.ix_(act_idx, act_idx)]
-    ww_bar_a = np.outer(w_bar_a, w_bar_a)
-    ww_a = (rho * rho) * ww_bar_a
-    K0 = ww_a * D0_a
-    X_a = _solve_active_X(w_a, K0)
-    X_all = np.ones(m_tot, dtype=float)
-    X_all[act_idx] = X_a
-    inact_idx = np.flatnonzero(~active)
-    if len(inact_idx):
-        X_all[inact_idx] = 1.0 / (1.0 + D0_all[np.ix_(inact_idx, act_idx)] @ (w_a * X_a))
+    def _compressibility(self, eta: float, u: float) -> tuple[float, float, float]:
+        """C1 of Gross and Sadowski (2001) and its first two derivatives with respect to ``eta``."""
+        m = self.m_bar
+        u4 = u**4
+        v = u / (2.0 - eta)
+        n = 40.0 + eta * (-48.0 + eta * (12.0 + 2.0 * eta))
+        k = 8.0 + eta * (20.0 - 4.0 * eta)
+        D = (1.0 + m * eta * (8.0 - 2.0 * eta) * u4
+             + (1.0 - m) * eta * (20.0 - eta * (27.0 - eta * (12.0 - 2.0 * eta))) * v * v)
+        D1 = m * k * u4 * u + (1.0 - m) * n * v**3
+        D2 = (m * (20.0 - 8.0 * eta + 5.0 * k * u) * u4 * u
+              + (1.0 - m) * (-48.0 + eta * (24.0 + 6.0 * eta) + 3.0 * n * (3.0 - 2.0 * eta) * v) * v**3)
+        c = 1.0 / D
+        c1 = -c * c * D1
+        return c, c1, -c * c * D2 - 2.0 * c * c1 * D1
 
-    phi_ass = float(w_a @ (np.log(X_a) - 0.5 * X_a + 0.5))
-    if mode == "val":
-        return (X_all, phi_ass, None, None, None, None, None, None, None)
+    def pressure(self, rho: float) -> tuple[float, float]:
+        """Pressure [Pa] and ``dP/drho`` [Pa A^3] at the number density ``rho`` [A^-3]."""
+        phi, phi_r, phi_rr = self.phi(rho)
+        rt = R * self.T / _RHO_CONV
+        return rt * (rho * (1.0 + phi_r) - phi), rt * (1.0 + rho * phi_rr)
 
-    M = K0.copy()
-    M[np.diag_indices(n_act)] += w_a / (X_a * X_a)
+    def dphi_dn(self, rho: float) -> tuple[np.ndarray, np.ndarray]:
+        """``dPhi/drho_i``, which is ``ln phi_i + ln Z``, and the unbonded fractions of all sites."""
+        pars, x, d, m = self.pars, self.x, self.d, self.pars.m
+        c0, c1, c2, c3 = self.c
+        z0, z1, z2, eta = c0 * rho, c1 * rho, c2 * rho, c3 * rho
+        u = 1.0 / (1.0 - eta)
+        u2 = u * u
+        log_u = math.log(u)
+        psi, psi1, _ = _psi(eta, u, log_u)
+        # Derivatives with respect to zeta_0 ... zeta_3
+        h0 = log_u / _PI_6
+        h1 = 3.0 * z2 * u / _PI_6
+        h2 = (3.0 * z1 * u + 3.0 * z2 * z2 * psi) / _PI_6
+        h3 = (3.0 * z1 * z2 * u2 + z2**3 * psi1 + z0 * u) / _PI_6
 
-    def _solve_M(rhs: np.ndarray) -> np.ndarray:
-        return rhs / M[0, 0] if n_act == 1 else np.linalg.solve(M, rhs)
+        w = d * z2 * u
+        g = u * (1.0 + 1.5 * w + 0.5 * w * w)
+        chain = x * (m - 1.0) * rho / g
+        h2 -= float(chain @ (d * u2 * (1.5 + w)))
+        h3 -= float(chain @ (u2 * (1.0 + 3.0 * w + 1.5 * w * w)))
+        out = -(m - 1.0) * np.log(g)
 
-    # Exact rho-derivatives of K(rho, T) = rho^2 * ww_bar_a * g_hs(rho) * d_tilde(T)
-    r_j = Jet2(rho, 1.0, 0.0)
-    z2_r = _PI_6 * r_j * float(np.sum(x * pars.m * d_T * d_T))
-    z3_r = _PI_6 * r_j * float(np.sum(x * pars.m * d_T * d_T * d_T))
-    omz_r = 1.0 - z3_r
-    inv1_r = 1.0 / omz_r
-    inv2_r = inv1_r * inv1_r
-    inv3_r = inv2_r * inv1_r
-    r2_j = r_j * r_j
-    K_r1 = np.zeros((n_act, n_act), dtype=float)
-    K_r2 = np.zeros((n_act, n_act), dtype=float)
-    d_tilde_0 = np.where(bond_act, s32_mat * kap_ab_mat * np.expm1(eps_ab_mat / T), 0.0)
-    for la in range(n_act):
-        da = d_T[pars.site_comp[act_idx[la]]]
-        for lb in range(la, n_act):
-            if not bond_act[la, lb]:
-                continue
-            db = d_T[pars.site_comp[act_idx[lb]]]
-            d_ij = da * db / (da + db)
-            g_j = inv1_r + (3.0 * d_ij) * z2_r * inv2_r + (2.0 * d_ij * d_ij) * (z2_r * z2_r) * inv3_r
-            kv = r2_j * g_j * (ww_bar_a[la, lb] * d_tilde_0[la, lb])
-            K_r1[la, lb] = K_r1[lb, la] = float(kv.d1)
-            K_r2[la, lb] = K_r2[lb, la] = float(kv.d2)
+        f, k1 = _chain_coefs_dm(self.m_bar)
+        i1, i1_1, _ = _poly(self.disp1, eta)
+        i2, i2_1, _ = _poly(self.disp2, eta)
+        cc, cc1, _ = self._compressibility(eta, u)
+        h3 -= _PI * rho * rho * (i1_1 + cc1 * i2 + cc * i2_1)
+        i1, i2 = _poly(self.a.tolist(), eta)[0], _poly(self.b.tolist(), eta)[0]
+        i1_m, i2_m = _poly(f.tolist(), eta)[0], _poly(k1.tolist(), eta)[0]
+        # d(1 / C1) / dm
+        v = u / (2.0 - eta)
+        cc_m = -cc * cc * eta * ((8.0 - 2.0 * eta) * u2 * u2
+                                 - (20.0 - eta * (27.0 - eta * (12.0 - 2.0 * eta))) * v * v)
+        s1, s2, mb = float(x @ self.s1), float(x @ self.s2), self.m_bar
+        dm = (m - mb) / float(x.sum())                           # rho dm_bar / drho_i
+        out -= _PI * rho * (4.0 * i1 * self.s1 + 2.0 * mb * cc * i2 * self.s2
+                            + dm * (2.0 * i1_m * s1 + (cc * i2 + mb * (cc_m * i2 + cc * i2_m)) * s2))
 
-    inv_X_m1 = 1.0 / X_a - 1.0
-    r_rho = w_bar_a * inv_X_m1 - K_r1 @ X_a
-    dX_drho = _solve_M(r_rho)
-    # Envelope theorem: Phi_r = w_bar @ (log(X) - X + 1) - 0.5 X^T K_r X
-    phi_r = float(w_bar_a @ (np.log(X_a) - X_a + 1.0)) - 0.5 * float(X_a @ (K_r1 @ X_a))
-    # d/drho (Phi_r) = r_rho^T dX_drho - 0.5 X^T K_rr X
-    phi_rr = float(r_rho @ dX_drho) - 0.5 * float(X_a @ (K_r2 @ X_a))
+        for idx, p2, p3, g2, g3 in self.polar:
+            eta_k = eta ** np.arange(g2.shape[1])
+            q, q1, _ = _poly(p2, eta)
+            s, s1, _ = _poly(p3, eta)
+            d_eta = _PI_6 * m * d**3
+            a = rho * rho * q1 * d_eta
+            b = rho**3 * s1 * d_eta
+            a[idx] += 2.0 * rho * (g2 @ eta_k)
+            b[idx] += 3.0 * rho * rho * (g3 @ eta_k[:g3.shape[1]])
+            # Without one of the two kinds of molecule p2 = p3 = 0, and their ratio is that of a and b
+            t = rho * s / q if q else np.divide(b, a, out=np.zeros_like(a), where=a != 0.0)
+            out += (a * (1.0 - 2.0 * t) + b) / (1.0 - t) ** 2
 
-    if mode == "rho":
-        return (X_all, phi_ass, phi_r, phi_rr, None, None, None, None, None)
+        X = np.ones(len(pars.site_comp))
+        if pars.has_assoc:                  # an absent component may bond although those present do not
+            act = self.active
+            if self.pairs:
+                self.association(rho)
+            Xa = np.array(self.X) if self.pairs else np.ones(len(act))
+            X[act] = Xa
+            wt = self.t_sites * rho * u
+            g = u * (1.0 + 1.5 * wt + 0.5 * wt * wt)
+            bound = np.array(self.w) * Xa * rho
+            strength = self.bond * g
+            absent = x[pars.site_comp] == 0.0
+            X[absent] = 1.0 / (1.0 + strength[np.ix_(absent, act)] @ bound)
+            np.add.at(out, pars.site_comp, pars.site_mult * np.log(X))
+            pair = 0.5 * np.outer(bound, bound) * self.bond[np.ix_(act, act)]
+            wt = wt[np.ix_(act, act)]
+            h2 -= float((pair * u2 * self.t_sites[np.ix_(act, act)] * (1.5 + wt)).sum()) / c2
+            h3 -= float((pair * u2 * (1.0 + 3.0 * wt + 1.5 * wt * wt)).sum())
+        return out + _PI_6 * m * (h0 + d * (h1 + d * (h2 + d * h3))), X
 
-    # Full mode: exact T, TT, Tr derivatives + exact composition gradient dPhi/drho_i
-    T_j = Jet2(T, 1.0, 0.0)
-    d_Tj = [pars.sigma[i] * (1.0 - 0.12 * _ad_exp(-3.0 * pars.eps_k[i] / T_j)) for i in range(pars.n)]
-    z2_T = Jet2(0.0, 0.0, 0.0)
-    z3_T = Jet2(0.0, 0.0, 0.0)
-    for i in range(pars.n):
-        rm = _PI_6 * rho * x[i] * pars.m[i]
-        di = d_Tj[i]
-        z2_T = z2_T + rm * (di * di)
-        z3_T = z3_T + rm * (di * di * di)
-    omz_T = 1.0 - z3_T
-    inv1_T = 1.0 / omz_T
-    inv2_T = inv1_T * inv1_T
-    inv3_T = inv2_T * inv1_T
-
-    # Bivariate hyper-dual for K_Tr
-    T_d = _Dual2D(T, 1.0, 0.0, 0.0)
-    r_d = _Dual2D(rho, 0.0, 1.0, 0.0)
-    d_Td = [pars.sigma[i] * (1.0 - 0.12 * _ad_exp(-3.0 * pars.eps_k[i] / T_d)) for i in range(pars.n)]
-    z2_d = _Dual2D(0.0, 0.0, 0.0, 0.0)
-    z3_d = _Dual2D(0.0, 0.0, 0.0, 0.0)
-    for i in range(pars.n):
-        rm = r_d * (_PI_6 * x[i] * pars.m[i])
-        di = d_Td[i]
-        z2_d = z2_d + rm * (di * di)
-        z3_d = z3_d + rm * (di * di * di)
-    omz_d = 1.0 - z3_d
-    inv1_d = 1.0 / omz_d
-    inv2_d = inv1_d * inv1_d
-    inv3_d = inv2_d * inv1_d
-    r2_d = r_d * r_d
-
-    K_T1 = np.zeros((n_act, n_act), dtype=float)
-    K_T2 = np.zeros((n_act, n_act), dtype=float)
-    K_Tr = np.zeros((n_act, n_act), dtype=float)
-    rho2_val = rho * rho
-    for la in range(n_act):
-        ia = int(pars.site_comp[act_idx[la]])
-        da_j = d_Tj[ia]
-        da_d = d_Td[ia]
-        for lb in range(la, n_act):
-            if not bond_act[la, lb]:
-                continue
-            ib = int(pars.site_comp[act_idx[lb]])
-            db_j = d_Tj[ib]
-            db_d = d_Td[ib]
-            dij_j = (da_j * db_j) / (da_j + db_j)
-            g_Tj = inv1_T + 3.0 * dij_j * z2_T * inv2_T + 2.0 * (dij_j * dij_j) * (z2_T * z2_T) * inv3_T
-            dt_Tj = (s32_mat[la, lb] * kap_ab_mat[la, lb]) * (_ad_exp(eps_ab_mat[la, lb] / T_j) - 1.0)
-            k_Tj = g_Tj * dt_Tj * (rho2_val * ww_bar_a[la, lb])
-            K_T1[la, lb] = K_T1[lb, la] = float(k_Tj.d1)
-            K_T2[la, lb] = K_T2[lb, la] = float(k_Tj.d2)
-
-            dij_d = (da_d * db_d) / (da_d + db_d)
-            g_d = inv1_d + 3.0 * dij_d * z2_d * inv2_d + 2.0 * (dij_d * dij_d) * (z2_d * z2_d) * inv3_d
-            dt_d = (s32_mat[la, lb] * kap_ab_mat[la, lb]) * (_ad_exp(eps_ab_mat[la, lb] / T_d) - 1.0)
-            k_d = r2_d * g_d * dt_d * ww_bar_a[la, lb]
-            K_Tr[la, lb] = K_Tr[lb, la] = float(k_d.dTr)
-
-    r_T = -(K_T1 @ X_a)
-    dX_dT = _solve_M(r_T)
-    phi_T = -0.5 * float(X_a @ (K_T1 @ X_a))
-    phi_TT = float(r_T @ dX_dT) - 0.5 * float(X_a @ (K_T2 @ X_a))
-    phi_Tr = float(r_T @ dX_drho) - 0.5 * float(X_a @ (K_Tr @ X_a))
-
-    # Exact composition gradient dPhi_ass / drho_i
-    dphi_ass_drhoi = np.zeros(pars.n, dtype=float)
-    np.add.at(dphi_ass_drhoi, pars.site_comp, pars.site_mult * np.log(X_all))
-    s2 = 0.0
-    s3 = 0.0
-    for la in range(n_act):
-        ia = int(pars.site_comp[act_idx[la]])
-        da = d_T[ia]
-        xa = X_a[la]
-        for lb in range(n_act):
-            if not bond_act[la, lb]:
-                continue
-            ib = int(pars.site_comp[act_idx[lb]])
-            db = d_T[ib]
-            d_ij = da * db / (da + db)
-            g_hs = inv1 + 3.0 * d_ij * z2_0 * inv2 + 2.0 * d_ij * d_ij * z2_0 * z2_0 * inv3
-            dg_dz2 = 3.0 * d_ij * inv2 + 4.0 * d_ij * d_ij * z2_0 * inv3
-            dg_dz3 = inv2 + 6.0 * d_ij * z2_0 * inv3 + 6.0 * d_ij * d_ij * z2_0 * z2_0 * inv3 * inv1
-            weight = xa * X_a[lb] * K0[la, lb] / g_hs
-            s2 += weight * dg_dz2
-            s3 += weight * dg_dz3
-    dphi_ass_drhoi -= 0.5 * (s2 * (_PI_6 * pars.m * d_T * d_T) + s3 * (_PI_6 * pars.m * d_T * d_T * d_T))
-
-    return (X_all, phi_ass, phi_r, phi_rr, phi_T, phi_TT, phi_Tr, dphi_ass_drhoi, None)
+    def association_dT(self, rho: float) -> tuple[float, float, float]:
+        """``dPhi/dT``, ``d2Phi/dT2`` and ``d2Phi/dTdrho`` of association."""
+        _, _, _, dX, M = self.association(rho)
+        pars, X, act = self.pars, np.array(self.X), self.active
+        T = Jet2(self.T, 1.0, 0.0)
+        d = pars.sigma * (1.0 - 0.12 * jet_exp(-3.0 * pars.eps_k / T))
+        xm = _PI_6 * rho * self.x * pars.m
+        z2, z3 = xm @ (d * d), xm @ (d * d * d)
+        comp = pars.site_comp[act]
+        row = Jet2(d.v[comp], d.d1[comp], d.d2[comp])
+        col = Jet2(row.v[:, None], row.d1[:, None], row.d2[:, None])
+        u = 1.0 / (1.0 - z3)
+        w = 2.0 * z2 * u * (row * col / (row + col))
+        bond = np.outer(self.w, self.w) * pars.site_vol[np.ix_(act, act)] * (
+            jet_exp(pars.site_eps[np.ix_(act, act)] / T) - 1.0)
+        g = u * (1.0 + 1.5 * w + 0.5 * w * w)
+        rho_g1 = u * (u * z3 * (1.0 + 3.0 * w + 1.5 * w * w) + w * (1.5 + w))
+        K = rho * rho * g * bond
+        K1 = rho * (2.0 * g + rho_g1) * bond
+        res = -(K.d1 @ X)
+        phi_TT = float(res @ np.array(solve_spd(M, res.tolist()))) - 0.5 * float(X @ K.d2 @ X)
+        return (0.5 * float(X @ res), phi_TT,
+                float(res @ np.array(dX)) - 0.5 * float(X @ K1.d1 @ X))
 
 
-def _phi_and_dP(rho: float, T: float, x: np.ndarray, pars: _MixturePars) -> tuple[float, float, float]:
-    """Return ``(P [Pa], dP/drho [Pa*A^3], Z)`` at number density ``rho`` [A^-3]."""
-    r_j = Jet2(rho, 1.0, 0.0)
-    rho_vec = [r_j * float(x[i]) for i in range(pars.n)]
-    phi_na, _, _, _ = _phi_nonassoc(T, rho_vec, pars)
-    phi_v = float(phi_na.v)
-    phi_r = float(phi_na.d1)
-    phi_rr = float(phi_na.d2)
-    if pars.has_assoc:
-        _, p_a, p_ar, p_arr, *_ = _assoc_matrices(T, rho, x, pars, "rho")
-        phi_v += p_a
-        phi_r += p_ar or 0.0
-        phi_rr += p_arr or 0.0
-    Z = 1.0 + phi_r - phi_v / rho
-    P = (rho / _RHO_CONV) * R * T * Z
-    dP_drho = (R * T / _RHO_CONV) * (1.0 + rho * phi_rr)
-    return P, dP_drho, Z
+def _psi(eta: float, u: float, log_u: float) -> tuple[float, float, float]:
+    """``1 / (eta (1 - eta)^2) + ln(1 - eta) / eta^2`` and its first two derivatives; ``u = 1 / (1 - eta)``."""
+    if eta < _ETA_SERIES:
+        return _poly(_PSI, eta)
+    v = 1.0 / eta
+    v2 = v * v
+    u2 = u * u
+    return (u2 * v - log_u * v2,
+            (2.0 * u2 * u - u2 * v - u * v + 2.0 * log_u * v2) * v,
+            (6.0 * u2 * u2 - 4.0 * u2 * u * v + 2.0 * u2 * v2 - u2 * v + 4.0 * u * v2 - 6.0 * log_u * v2 * v) * v)
 
 
-def _eta_factor(T: float, x: np.ndarray, pars: _MixturePars) -> float:
-    d = pars.sigma * (1.0 - 0.12 * np.exp(-3.0 * pars.eps_k / T))
-    return _PI_6 * float(np.sum(x * pars.m * d * d * d))
+def _chain_coefs_dm(m: float) -> tuple[np.ndarray, np.ndarray]:
+    """The derivatives of :func:`_chain_coefs`."""
+    f1, f2 = 1.0 / m**2, (3.0 - 4.0 / m) / m**2
+    return f1 * _A[1] + f2 * _A[2], f1 * _B[1] + f2 * _B[2]
 
 
-def _eval_eta(eta: float, P_spec: float, T: float, x: np.ndarray, pars: _MixturePars, ef: float) -> tuple[float, float]:
-    rho = eta / ef
-    P, dP_drho, _ = _phi_and_dP(rho, T, x, pars)
-    return P - P_spec, dP_drho / ef
+# ---------------------------------------------------------------------------
+# Density roots, in the packing fraction eta
+# ---------------------------------------------------------------------------
+
+def _eval_eta(eta: float, P_spec: float, iso: _Isotherm) -> tuple[float, float]:
+    """``P - P_spec`` and ``dP/deta``."""
+    P, dP_drho = iso.pressure(eta / iso.eta_factor)
+    return P - P_spec, dP_drho / iso.eta_factor
 
 
-def _find_liquid_root(P_spec: float, T: float, x: np.ndarray, pars: _MixturePars, ef: float) -> float | None:
+def _find_liquid_root(P_spec: float, iso: _Isotherm) -> float | None:
     hi = 0.55
     for _ in range(30):
-        f_hi, df_hi = _eval_eta(hi, P_spec, T, x, pars, ef)
-        if f_hi > 0.0 and df_hi > 0.0:
+        f, df = _eval_eta(hi, P_spec, iso)
+        if f > 0.0 and df > 0.0:
             break
         hi = 0.5 * (hi + _MAX_ETA)
     else:
@@ -1470,8 +1185,9 @@ def _find_liquid_root(P_spec: float, T: float, x: np.ndarray, pars: _MixturePars
     lo = 0.0
     eta = hi
     tol_f = 1e-12 * max(P_spec, 1.0)
-    for _ in range(80):
-        f, df = _eval_eta(eta, P_spec, T, x, pars, ef)
+    for it in range(80):
+        if it:
+            f, df = _eval_eta(eta, P_spec, iso)
         if abs(f) <= tol_f or (lo > 0.0 and hi - lo <= 1e-14 * max(eta, 1.0)):
             return eta
         if df > 0.0:
@@ -1480,6 +1196,8 @@ def _find_liquid_root(P_spec: float, T: float, x: np.ndarray, pars: _MixturePars
             else:
                 lo = max(lo, eta)
             cand = eta - f / df
+            if abs(cand - eta) <= _NEWTON_TOL * eta:
+                return cand
             if lo > 0.0:
                 if not (lo < cand < hi):
                     cand = 0.5 * (lo + hi)
@@ -1495,30 +1213,28 @@ def _find_liquid_root(P_spec: float, T: float, x: np.ndarray, pars: _MixturePars
                 eta = 0.5 * (lo + hi)
             else:
                 def df_fn(z: float) -> float:
-                    return _eval_eta(z, P_spec, T, x, pars, ef)[1]
+                    return _eval_eta(z, P_spec, iso)[1]
 
                 try:
                     eta_spin = brentq(df_fn, eta, hi, xtol=1e-12, rtol=1e-12)
                 except ValueError:
                     return None
-                if _eval_eta(eta_spin, P_spec, T, x, pars, ef)[0] > 0.0:
+                if _eval_eta(eta_spin, P_spec, iso)[0] > 0.0:
                     return None
                 return float(brentq(
-                    lambda z: _eval_eta(z, P_spec, T, x, pars, ef)[0],
+                    lambda z: _eval_eta(z, P_spec, iso)[0],
                     eta_spin, hi, xtol=1e-13, rtol=1e-13,
                 ))
     return eta
 
 
-def _find_vapor_root(
-    P_spec: float, T: float, x: np.ndarray, pars: _MixturePars, ef: float, eta_max: float
-) -> float | None:
+def _find_vapor_root(P_spec: float, iso: _Isotherm, eta_max: float) -> float | None:
     lo = 0.0
     hi = eta_max
-    eta = min(max(ef * _RHO_CONV * P_spec / (R * T), 1e-30), 0.5 * eta_max)
+    eta = min(max(iso.eta_factor * _RHO_CONV * P_spec / (R * iso.T), 1e-30), 0.5 * eta_max)
     tol_f = 1e-12 * max(P_spec, 1.0)
     for _ in range(80):
-        f, df = _eval_eta(eta, P_spec, T, x, pars, ef)
+        f, df = _eval_eta(eta, P_spec, iso)
         if abs(f) <= tol_f or (lo > 0.0 and hi - lo <= 1e-14 * max(eta, 1.0)):
             return eta
         if df > 0.0:
@@ -1527,6 +1243,8 @@ def _find_vapor_root(
             else:
                 hi = min(hi, eta)
             cand = eta - f / df
+            if abs(cand - eta) <= _NEWTON_TOL * eta:
+                return cand
             if hi == eta_max:
                 if not (lo < cand <= 0.5 * (eta + hi)):
                     cand = 0.5 * (eta + hi)
@@ -1544,41 +1262,44 @@ def _find_vapor_root(
                 left = max(lo, 1e-14 * eta)
 
                 def df_fn(z: float) -> float:
-                    return _eval_eta(z, P_spec, T, x, pars, ef)[1]
+                    return _eval_eta(z, P_spec, iso)[1]
 
                 try:
                     eta_spin = brentq(df_fn, left, eta, xtol=1e-12, rtol=1e-12)
                 except ValueError:
                     return None
-                if _eval_eta(eta_spin, P_spec, T, x, pars, ef)[0] < 0.0:
+                if _eval_eta(eta_spin, P_spec, iso)[0] < 0.0:
                     return None
                 return float(brentq(
-                    lambda z: _eval_eta(z, P_spec, T, x, pars, ef)[0],
+                    lambda z: _eval_eta(z, P_spec, iso)[0],
                     lo, eta_spin, xtol=1e-13, rtol=1e-13,
                 ))
     return eta
 
 
-def _solve_roots_eta(P_spec: float, T: float, x: np.ndarray, pars: _MixturePars) -> tuple[float, float, float, float]:
+def _solve_roots_eta(P_spec: float, iso: _Isotherm) -> tuple[float, float, float, float]:
     """Return ``(z_liq, z_vap, rho_liq, rho_vap)`` with ``z_liq <= z_vap``."""
-    ef = _eta_factor(T, x, pars)
-    eta_L = _find_liquid_root(P_spec, T, x, pars, ef)
-    eta_max = eta_L if eta_L is not None else 0.72
-    eta_V = _find_vapor_root(P_spec, T, x, pars, ef, eta_max)
+    T, ef = iso.T, iso.eta_factor
+    eta_L = _find_liquid_root(P_spec, iso)
+    # With Z > 0.8 at the largest root, a second one with Z <= 1 would be within a factor of 1.25 in density.
+    # Two roots are as close as that only near a critical point, where Z is about 0.3.
+    single = eta_L is not None and P_spec * _RHO_CONV * ef > 0.8 * eta_L * R * T
+    eta_V = eta_L if single else _find_vapor_root(P_spec, iso, 0.72 if eta_L is None else eta_L)
 
-    if eta_L is not None and (eta_V is None or abs(eta_V - eta_L) <= 1e-9 * max(eta_L, 1.0)):
+    # None is final: then the pressure at the vapour's spinodal is below P_spec
+    if not single and None not in (eta_L, eta_V) and abs(eta_V - eta_L) <= 1e-9 * max(eta_L, 1.0):
         eta_mid = 0.5 * eta_L
-        if eta_mid > 0.0 and _eval_eta(eta_mid, P_spec, T, x, pars, ef)[1] <= 0.0:
+        if eta_mid > 0.0 and _eval_eta(eta_mid, P_spec, iso)[1] <= 0.0:
             left = 1e-14 * eta_mid
 
             def df_fn(z: float) -> float:
-                return _eval_eta(z, P_spec, T, x, pars, ef)[1]
+                return _eval_eta(z, P_spec, iso)[1]
 
             try:
                 eta_spin = brentq(df_fn, left, eta_mid, xtol=1e-12, rtol=1e-12)
-                if _eval_eta(eta_spin, P_spec, T, x, pars, ef)[0] >= 0.0:
+                if _eval_eta(eta_spin, P_spec, iso)[0] >= 0.0:
                     eta_V = float(brentq(
-                        lambda z: _eval_eta(z, P_spec, T, x, pars, ef)[0],
+                        lambda z: _eval_eta(z, P_spec, iso)[0],
                         0.0, eta_spin, xtol=1e-13, rtol=1e-13,
                     ))
             except ValueError:
@@ -1589,7 +1310,7 @@ def _solve_roots_eta(P_spec: float, T: float, x: np.ndarray, pars: _MixturePars)
     if eta_V is None:
         eta_V = eta_L
     if eta_L is None or eta_V is None:
-        raise ValueError(f"PC-SAFT: failed to find density root at T={T} K, P={P_spec} Pa")
+        raise DensityRootError(f"PC-SAFT: failed to find density root at T={T} K, P={P_spec} Pa")
 
     rho_L = eta_L / ef
     rho_V = eta_V / ef
@@ -1626,42 +1347,27 @@ def _resolve_component_params(comp, prefer_gc: bool, use_gc_fallback: bool) -> P
     )
 
 
-def _pure_pars(params: PCSAFTParameters, dq_variant: str = "DQ35") -> _MixturePars:
-    z1 = np.zeros((1, 1), dtype=float)
-    return _MixturePars([params], z1, z1, dq_variant)
+def _pure_isotherm(params: PCSAFTParameters, T: float, dq_variant: str) -> _Isotherm:
+    zero = bytes(8)
+    return _Isotherm(T, np.ones(1), _cached_pars((params,), zero, zero, dq_variant, ()))
 
 
-def _pure_ln_phi(rho: float, T: float, pars: _MixturePars, P_spec: float) -> float:
-    x1 = np.ones(1, dtype=float)
-    dv = _DualVec(rho, np.ones(1, dtype=float))
-    phi_na, _, _, _ = _phi_nonassoc(T, [dv], pars)
-    dphi = float(phi_na.g[0])
-    if pars.has_assoc:
-        _, _, _, _, _, _, _, dphi_a, _ = _assoc_matrices(T, rho, x1, pars, "full")
-        if dphi_a is not None:
-            dphi += float(dphi_a[0])
-    Z = _RHO_CONV * P_spec / (rho * R * T)
-    return dphi - math.log(Z)
+def _pure_ln_phi(rho: float, iso: _Isotherm, P: float) -> float:
+    return float(iso.dphi_dn(rho)[0][0]) - math.log(_RHO_CONV * P / (rho * R * iso.T))
 
 
-def _spinodal_bracket(T: float, pars: _MixturePars) -> tuple[float, float, float, float] | None:
-    """Return ``(eta_sV, P_sV, eta_sL, P_sL)`` if subcritical at ``T``, else ``None``."""
-    x1 = np.ones(1, dtype=float)
-    ef = _eta_factor(T, x1, pars)
+def _spinodal_bracket(iso: _Isotherm) -> tuple[float, float, float, float] | None:
+    """Return ``(eta_sV, P_sV, eta_sL, P_sL)`` of a pure fluid below its critical temperature, else ``None``."""
     grid = np.linspace(1e-5, 0.68, 64)
-    p_vals = np.empty_like(grid)
-    dp_vals = np.empty_like(grid)
-    for idx, eta in enumerate(grid):
-        p_vals[idx], dpr, _ = _phi_and_dP(float(eta / ef), T, x1, pars)
-        dp_vals[idx] = dpr / ef
+
+    def df(eta: float) -> float:
+        return _eval_eta(eta, 0.0, iso)[1]
+
+    dp_vals = np.array([df(eta) for eta in grid.tolist()])
     neg = np.flatnonzero(dp_vals < 0.0)
     if len(neg) == 0:
         return None
     i0, i1 = int(neg[0]), int(neg[-1])
-
-    def df(eta: float) -> float:
-        return _phi_and_dP(float(eta / ef), T, x1, pars)[1] / ef
-
     if i0 == 0:
         eta_sV = float(grid[0])
     else:
@@ -1673,9 +1379,7 @@ def _spinodal_bracket(T: float, pars: _MixturePars) -> tuple[float, float, float
         eta_sL = float(brentq(df, float(grid[i1]), eta_hi, xtol=1e-11, rtol=1e-11))
     else:
         eta_sL = float(brentq(df, float(grid[i1]), float(grid[i1 + 1]), xtol=1e-11, rtol=1e-11))
-    P_sV = _phi_and_dP(float(eta_sV / ef), T, x1, pars)[0]
-    P_sL = _phi_and_dP(float(eta_sL / ef), T, x1, pars)[0]
-    return eta_sV, float(P_sV), eta_sL, float(P_sL)
+    return eta_sV, _eval_eta(eta_sV, 0.0, iso)[0], eta_sL, _eval_eta(eta_sL, 0.0, iso)[0]
 
 
 def _pure_vp_from_params(
@@ -1688,30 +1392,21 @@ def _pure_vp_from_params(
 ) -> float:
     if not (math.isfinite(T) and T > 0.0):
         raise ValueError(f"PC-SAFT: temperature must be positive and finite, got {T!r}")
-    pars = _pure_pars(params, dq_variant)
-    sp = _spinodal_bracket(T, pars)
+    iso = _pure_isotherm(params, float(T), dq_variant)
+    sp = _spinodal_bracket(iso)
     if sp is None:
         raise ValueError(f"PC-SAFT: T={T} K is at or above the EOS critical temperature")
     eta_sV, P_high, eta_sL, P_sL = sp
     P_low = max(P_sL, 0.0)
-    x1 = np.ones(1, dtype=float)
-    ef = _eta_factor(T, x1, pars)
 
     # Initial pressure guess: if P_sL <= 0, use the P = 0 liquid root chemical potential
     if P_low <= 0.0:
-        eta_0 = _find_liquid_root(0.0, T, x1, pars, ef)
+        eta_0 = _find_liquid_root(0.0, iso)
         if eta_0 is None:
             P = 0.5 * P_high
         else:
-            rho_0 = eta_0 / ef
-            dv = _DualVec(rho_0, np.ones(1, dtype=float))
-            phi_na, _, _, _ = _phi_nonassoc(T, [dv], pars)
-            dphi_0 = float(phi_na.g[0])
-            if pars.has_assoc:
-                _, _, _, _, _, _, _, dphi_a, _ = _assoc_matrices(T, rho_0, x1, pars, "full")
-                if dphi_a is not None:
-                    dphi_0 += float(dphi_a[0])
-            ln_P0 = math.log(rho_0 * R * T / _RHO_CONV) + dphi_0
+            rho_0 = eta_0 / iso.eta_factor
+            ln_P0 = math.log(rho_0 * R * T / _RHO_CONV) + float(iso.dphi_dn(rho_0)[0][0])
             P = min(max(math.exp(max(ln_P0, -300.0)), 1e-120), 0.99 * P_high)
     else:
         P = math.sqrt(P_low * P_high)
@@ -1722,18 +1417,18 @@ def _pure_vp_from_params(
 
     for _ in range(max_iter):
         P = math.exp(ln_P)
-        z_L, z_V, rho_L, rho_V = _solve_roots_eta(P, T, x1, pars)
+        z_L, z_V, rho_L, rho_V = _solve_roots_eta(P, iso)
         if abs(z_V - z_L) <= 1e-12 * max(z_V, 1e-30):
             # Collapse back into bracket
-            if (rho_L * ef) > 0.5 * (eta_sV + eta_sL):
+            if (rho_L * iso.eta_factor) > 0.5 * (eta_sV + eta_sL):
                 ln_hi = min(ln_hi, ln_P)
             else:
                 ln_lo = max(ln_lo, ln_P)
             ln_P = (ln_hi - 1.0) if math.isinf(ln_lo) else 0.5 * (ln_lo + ln_hi)
             continue
 
-        ln_phi_L = _pure_ln_phi(rho_L, T, pars, P)
-        ln_phi_V = _pure_ln_phi(rho_V, T, pars, P)
+        ln_phi_L = _pure_ln_phi(rho_L, iso, P)
+        ln_phi_V = _pure_ln_phi(rho_V, iso, P)
         g = ln_phi_L - ln_phi_V
         if abs(g) < tol:
             return float(P)
@@ -1762,11 +1457,9 @@ def _pure_vp_from_params(
 @functools.lru_cache(maxsize=256)
 def _estimate_critical_from_params(params: PCSAFTParameters, dq_variant: str = "DQ35") -> tuple[float, float, float]:
     """Estimate EOS ``(Tc [K], Pc [Pa], omega [-])`` for a pure PC-SAFT fluid."""
-    pars = _pure_pars(params, dq_variant)
-    x1 = np.ones(1, dtype=float)
 
     def has_van_der_waals_loop(T: float) -> bool:
-        return _spinodal_bracket(T, pars) is not None
+        return _spinodal_bracket(_pure_isotherm(params, T, dq_variant)) is not None
 
     T_guess = params.epsilon_k * (1.2 + 0.35 * min(params.m, 10.0))
     if has_van_der_waals_loop(T_guess):
@@ -1796,15 +1489,14 @@ def _estimate_critical_from_params(params: PCSAFTParameters, dq_variant: str = "
             T_hi = T_mid
 
     Tc = 0.5 * (T_lo + T_hi)
-    sp = _spinodal_bracket(T_lo, pars)
+    sp = _spinodal_bracket(_pure_isotherm(params, T_lo, dq_variant))
     if sp is not None:
         Pc = 0.5 * (sp[1] + sp[3])
     else:
-        ef = _eta_factor(Tc, x1, pars)
-        grid = np.linspace(0.05, 0.45, 64)
-        dps = [_phi_and_dP(float(eta / ef), Tc, x1, pars)[1] / ef for eta in grid]
-        eta_c = float(grid[int(np.argmin(dps))])
-        Pc = float(_phi_and_dP(float(eta_c / ef), Tc, x1, pars)[0])
+        iso = _pure_isotherm(params, Tc, dq_variant)
+        grid = np.linspace(0.05, 0.45, 64).tolist()
+        eta_c = min(grid, key=lambda eta: _eval_eta(eta, 0.0, iso)[1])
+        Pc = _eval_eta(eta_c, 0.0, iso)[0]
 
     try:
         Psat_07 = _pure_vp_from_params(params, 0.7 * Tc, tol=1e-8, dq_variant=dq_variant)
@@ -1846,65 +1538,34 @@ def _evaluate_pcsaft(
     if use_gc_kij and n > 1:
         _fill_gc_kij(components, k0, k1)
 
-    pars = _MixturePars(params_list, k0, k1, dq_variant, components=components, cross_assoc=cross_assoc)
-    z_liq, z_vap, rho_liq, rho_vap = _solve_roots_eta(P_spec, T, x, pars)
+    pars = _mixture_pars(params_list, k0, k1, dq_variant, components, cross_assoc)
+    iso = _Isotherm(T, x, pars)
+    z_liq, z_vap, rho_liq, rho_vap = _solve_roots_eta(P_spec, iso)
     Z = z_liq if thermo.phase == 1 else z_vap
     rho = rho_liq if thermo.phase == 1 else rho_vap
     v = _RHO_CONV / rho
 
-    need_phi = thermo.fugacity_switch == 1
-    need_res = thermo.residual_switch == 1
-
     fugacity = np.zeros(n, dtype=float)
-    X_all = np.ones(len(pars.site_comp), dtype=float)
-    assoc_res = None
+    X_all = np.ones(0)
+    if thermo.fugacity_switch == 1:
+        dphi_dn, X_sites = iso.dphi_dn(rho)
+        fugacity = np.exp(dphi_dn - math.log(Z))
+        X_all = X_sites[pars.site_map]
 
-    if need_phi:
-        rho_f = [rho * float(x[i]) for i in range(n)]
-        eye = np.eye(n, dtype=float)
-        rho_vec = [_DualVec(rho_f[i], eye[i]) for i in range(n)]
-        phi_dv, _, _, _ = _phi_nonassoc(T, rho_vec, pars)
-        dphi_drhoi = phi_dv.g.copy()
-        if pars.has_assoc:
-            assoc_res = _assoc_matrices(T, rho, x, pars, "full")
-            X_all = assoc_res[0]
-            if assoc_res[7] is not None:
-                dphi_drhoi += assoc_res[7]
-        fugacity = np.exp(dphi_drhoi - math.log(Z))
-
-    if not need_res:
+    if thermo.residual_switch != 1:
         props = dict.fromkeys(PROPERTIES, float("nan"))
         return z_liq, z_vap, fugacity, props["HR"], props, X_all
 
-    # Exact residual properties from Jet2(T), Jet2(rho), _Dual2D(T, rho)
-    T_j = Jet2(T, 1.0, 0.0)
-    rho_const = [rho * float(x[i]) for i in range(n)]
-    phi_Tj, _, _, _ = _phi_nonassoc(T_j, rho_const, pars)
-
-    r_j = Jet2(rho, 1.0, 0.0)
-    phi_rj, _, _, _ = _phi_nonassoc(T, [r_j * float(x[i]) for i in range(n)], pars)
-
-    T_d = _Dual2D(T, 1.0, 0.0, 0.0)
-    r_d = _Dual2D(rho, 0.0, 1.0, 0.0)
-    phi_d, _, _, _ = _phi_nonassoc(T_d, [r_d * float(x[i]) for i in range(n)], pars)
-
-    phi = float(phi_Tj.v)
-    phi_T = float(phi_Tj.d1)
-    phi_TT = float(phi_Tj.d2)
-    phi_r = float(phi_rj.d1)
-    phi_rr = float(phi_rj.d2)
-    phi_Tr = float(phi_d.dTr)
-
-    if pars.has_assoc:
-        if assoc_res is None:
-            assoc_res = _assoc_matrices(T, rho, x, pars, "full")
-        X_all, p_a, p_ar, p_arr, p_aT, p_aTT, p_aTr, _, _ = assoc_res
-        phi += p_a
-        phi_r += p_ar or 0.0
-        phi_rr += p_arr or 0.0
-        phi_T += p_aT or 0.0
-        phi_TT += p_aTT or 0.0
-        phi_Tr += p_aTr or 0.0
+    phi, phi_r, phi_rr = iso.phi(rho)
+    along_T = _phi_nonassoc(Jet2(T, 1.0, 0.0), rho, x, pars)
+    # The mixed derivative follows from the second one along (T, rho)
+    both = _phi_nonassoc(Jet2(T, T, 0.0), Jet2(rho, rho, 0.0), x, pars)
+    along_rho = _phi_nonassoc(T, Jet2(rho, rho, 0.0), x, pars)
+    phi_T, phi_TT = along_T.d1, along_T.d2
+    phi_Tr = (both.d2 - T * T * phi_TT - along_rho.d2) / (2.0 * T * rho)
+    if iso.pairs:
+        a_T, a_TT, a_Tr = iso.association_dT(rho)
+        phi_T, phi_TT, phi_Tr = phi_T + a_T, phi_TT + a_TT, phi_Tr + a_Tr
 
     F = phi / rho
     F_T = phi_T / rho

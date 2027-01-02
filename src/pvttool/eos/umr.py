@@ -29,20 +29,8 @@ from pvttool.activity.unifac import (
 )
 from pvttool.classes.mixture import Mixture
 from pvttool.classes.thermo_model import ThermoModel
-from pvttool.eos._cubic import PR, critical_constants, evaluate, soave_alpha
+from pvttool.eos._cubic import PR, critical_constants, evaluate, no_ge, soave_alpha
 from pvttool.eos.pure import _kappa
-
-
-def _ideal(T, x, components, bip=None):
-    """The gE model of a single component: none."""
-    return 0.0, np.ones(len(x))
-
-
-def _ideal_dT(T, x, components, bip=None):
-    return Jet2(0.0, 0.0, 0.0), np.ones(len(x))
-
-
-_ideal._dT = _ideal_dT
 
 
 def umr_pru_model(variant: "str | UnifacParameters" = "PSRK"):
@@ -95,7 +83,7 @@ def umr_pru_model(variant: "str | UnifacParameters" = "PSRK"):
         th = dataclasses.replace(
             thermo,
             mixing_rule=6,
-            activity_model=ge_model if len(mixture.components) > 1 else _ideal,
+            activity_model=ge_model if len(mixture.components) > 1 else no_ge,
         )
         Tc, _, omega = critical_constants(mixture)
         return evaluate(mixture, th, PR, soave_alpha(_kappa("PR78", omega), Tc))

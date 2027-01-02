@@ -36,7 +36,7 @@ from pvttool.activity.unifac import (
 )
 from pvttool.classes.mixture import Mixture
 from pvttool.classes.thermo_model import ThermoModel
-from pvttool.eos._cubic import PR, coefficients, critical_constants, evaluate, polish
+from pvttool.eos._cubic import PR, coefficients, critical_constants, evaluate, no_ge, polish
 from pvttool.eos._roots import select_z_roots
 from pvttool.eos.pure import _kappa, saturation_pressure
 from pvttool.volume import saturated_liquid_volume
@@ -91,18 +91,6 @@ def twu_pr(cas: str) -> tuple[float, float, float, float] | None:
     """
     v = _twu_table().get(cas)
     return None if v is None else tuple(float(x) for x in v)
-
-
-def _ideal(T, x, components, bip=None):
-    """The gE model of a single component: none."""
-    return 0.0, np.ones(len(x))
-
-
-def _ideal_dT(T, x, components, bip=None):
-    return Jet2(0.0, 0.0, 0.0), np.ones(len(x))
-
-
-_ideal._dT = _ideal_dT
 
 
 def _vtpr_alpha(components, Tc: np.ndarray, omega: np.ndarray):
@@ -254,7 +242,7 @@ def vtpr_model(variant: "str | UnifacParameters" = "VTPR"):
         th = dataclasses.replace(
             thermo,
             mixing_rule=7,
-            activity_model=ge_model if len(mixture.components) > 1 else _ideal,
+            activity_model=ge_model if len(mixture.components) > 1 else no_ge,
         )
         Tc, _, omega = critical_constants(mixture)
         shifts = _component_shifts(mixture.components)

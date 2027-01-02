@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+from scipy.optimize import brentq
 
 from pvttool import (Component, ThermoModel, add_components, add_mixture, bubble_pressure, gamma_infinite, gamma_phi,
                      unifac)
@@ -151,3 +152,25 @@ def test_estimate_component_validates_tm_and_dh_fus():
         estimate_component("CCCCCCC", Tm=-10.0)
     with pytest.raises(ValueError, match="dH_fus"):
         estimate_component("CCCCCCC", dH_fus=-100.0)
+
+
+def test_given_critical_constants_are_used_in_the_whole_estimate():
+    """Tc = 650 K used to leave the vapour pressure of the estimated 613 K: 3.38 MPa at 649 K, above Pc."""
+    c = Component.from_smiles("CCCCCCCOCCC", Tc=650.0)
+    assert c.Tc == 650.0 and c.psat_T_range[1] == 650.0
+    assert c.vapor_pressure(c.Tc) == pytest.approx(c.Pc, rel=1e-3)
+    assert c.dh_vap(c.Tc) == 0.0
+    estimate = Component.from_smiles("CCCCCCCOCCC")
+    # The boiling point is the same: the acentric factor follows from it
+    Tb = [brentq(lambda T: k.vapor_pressure(T) - 101325.0, 300.0, 600.0) for k in (c, estimate)]
+    assert Tb[0] == pytest.approx(Tb[1], rel=1e-6)
+    c = Component.from_smiles("CCCCCCCOCCC", Pc=2.2e6, acentric_factor=0.5, Vc=6e-4, MW=0.16)
+    assert (c.Pc, c.acentric_factor, c.Vc, c.MW) == (2.2e6, 0.5, 6e-4, 0.16)
+    assert c.vapor_pressure(0.7 * c.Tc) == pytest.approx(10**-1.5 * c.Pc, rel=1e-3)
+    with pytest.raises(ValueError, match="Pc"):
+        estimate_component("CCCCCCC", Pc=-1.0)
+
+
+def test_from_smiles_says_where_tb_is_not_used():
+    with pytest.warns(UserWarning, match="Tb is not used"):
+        Component.from_smiles("C" * 30, Tb=722.0, Tc=843.0, Pc=8.0e5, acentric_factor=1.28)

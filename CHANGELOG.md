@@ -1,5 +1,41 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+* **PC-SAFT vapour densities at low pressure** (packing fraction below about 1e-4) had a relative error of up to 1.5e-8,
+  and small residual properties one of up to 0.7 %: the search for the density stopped at an absolute tolerance.
+* **PC-SAFT and CPA where only an absent component bonds**: at `x = 0` exactly, a donor in a solvent that is only an
+  acceptor lost its association term (φ∞ 12 times too high in an example). No shipped parameter set is affected.
+* **`Component.from_smiles` with a given `Tc`, `Pc` or `acentric_factor`** for an estimated compound kept the vapour
+  pressure of the estimated constants, which could exceed `Pc`. The given values now replace the estimates throughout;
+  without `acentric_factor`, it follows from the boiling point. For a database compound the measured correlations stay,
+  with their range cut at the new `Tc`. A `Tb` that is not used gives a `UserWarning`.
+* **Association scheme `"3B"`** had two donors and one acceptor; it now has one donor and two acceptors, as in an alcohol.
+  This matters only for cross-association with the one-sided schemes (`"1N"`, `"2N"`, `"1P"`). No shipped set uses it.
+* A state without a density root in CPA or PC-SAFT no longer stops a flash with a `ValueError`; it counts as a failed
+  trial (`DensityRootError`, a `ValueError`, from the equation itself).
+
+### Added
+
+* **`cpaeos` warns** (`RuntimeWarning`) about a compound with an OH or NH group that has no CPA parameters, and is
+  therefore taken for one without hydrogen bonds (phenol, for example).
+* **`phase_envelope` warns** (`RuntimeWarning`) where the curve does not close. For methane-rich mixtures with n-butane
+  and n-decane, UMR-PRU, VTPR and PSRK predict that the liquid splits in two at low temperature, and the curve ends
+  there.
+* `estimate_component` takes measured `Tc`, `Pc`, `acentric_factor` and `Vc`.
+
+### Changed
+
+* **PC-SAFT is 15 to 40 times faster**: one evaluation of ethanol/water takes 0.47 ms instead of 6.9, of acetone/CO2
+  0.25 ms instead of 9.7, and a flash of ethanol/water 0.11 s instead of 1.7. All that depends on temperature and
+  composition is computed once per call, and the derivatives with respect to density and composition are in closed
+  form. Donor and acceptor sites that are equally bonded by symmetry are solved as one, and the parameters of a
+  mixture are cached. Apart from the fix above, results agree with the previous ones to 2e-12 in ln φ and Z.
+* CPA is about 2.5 to 3 times faster for associating mixtures, by the same solver for the association equations.
+* The tests run without the optional packages; those that need RDKit or ugropy are skipped.
+
 ## 0.6.0 (2027-01-02)
 
 ### Added

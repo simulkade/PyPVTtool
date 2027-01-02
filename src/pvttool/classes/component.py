@@ -9,6 +9,7 @@ import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional, TYPE_CHECKING
+import warnings
 
 import numpy as np
 
@@ -496,7 +497,12 @@ class Component:
         ``rdkit`` is installed).  On a database miss, uses user-supplied ``(Tc, Pc, acentric_factor)``
         if all three are given (also assigning UNIFAC groups and RDKit MW/formula when ``ugropy`` /
         ``rdkit`` are available), otherwise falls back to :func:`pvttool.groups.estimate_component`
-        when ``estimate=True``, or raises ``KeyError`` when ``estimate=False``.
+        when ``estimate=True`` (with the values given here in place of its estimates), or raises ``KeyError``
+        when ``estimate=False``.
+
+        For a compound of the database, a given ``Tc``, ``Pc`` or ``acentric_factor`` leaves the measured
+        vapour pressure and enthalpy of vaporization as they are, up to ``Tc`` at most.  ``Tb`` serves only for
+        the estimates; where it is not used, there is a ``UserWarning``.
 
         Raises
         ------
@@ -551,6 +557,10 @@ class Component:
                 comp.volume_translation = None
                 comp.cpa = None
                 comp.pcsaft = None
+            if Tc is not None:
+                # The correlations are measured, and stay, but not above the critical temperature
+                comp.psat_T_range[1] = min(comp.psat_T_range[1], comp.Tc)
+                comp.dh_vap_T_range[1] = min(comp.dh_vap_T_range[1], comp.Tc)
             if changed_crit:
                 comp.Zc = (comp.Pc * comp.Vc / (R * comp.Tc)
                            if (math.isfinite(comp.Vc) and comp.Vc > 0.0
@@ -558,6 +568,12 @@ class Component:
                                and math.isfinite(comp.Pc) and comp.Pc > 0.0)
                            else math.nan)
             return comp
+
+        if Tb is not None and (idx is not None or None not in (Tc, Pc, acentric_factor)):
+            warnings.warn(
+                "from_smiles: Tb is not used: it serves to estimate the critical constants, and "
+                + ("the component is in the database" if idx is not None else "Tc, Pc and acentric_factor are given"),
+                UserWarning, stacklevel=2)
 
         if idx is not None:
             return _apply_overrides(cls._from_db_index(_load_database(), idx))
@@ -610,8 +626,11 @@ class Component:
         if estimate:
             from pvttool.groups import estimate_component
 
-            comp = estimate_component(smi, name=name, Tb=Tb, Tm=Tm, dH_fus=dH_fus)
-            return _apply_overrides(comp)
+            comp = estimate_component(smi, name=name, Tb=Tb, Tc=Tc, Pc=Pc, acentric_factor=acentric_factor,
+                                      Vc=Vc, Tm=Tm, dH_fus=dH_fus)
+            if MW is not None:
+                comp.MW = float(MW)
+            return comp
 
         raise KeyError(f"SMILES {smiles!r} not found in database")
 
