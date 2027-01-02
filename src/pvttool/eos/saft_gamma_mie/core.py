@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import functools
 import math
+import warnings
 from typing import Any, Callable, Sequence
 
 import numpy as np
@@ -325,6 +326,10 @@ def _site_pair_bondable(s1: str, s2: str) -> bool:
     return (s1 == "H" and s2 in ("e1", "e2")) or (s2 == "H" and s1 in ("e1", "e2"))
 
 
+#: Aromatic carbons: their sites stand for weak pi interactions, tabulated only for a few partners.
+_PI_ACCEPTORS = frozenset({"aCH", "aCCH3", "aCCH2", "aCCH", "afC"})
+
+
 class _MixturePars:
     """State-independent mixture parameters for SAFT-gamma-Mie."""
 
@@ -380,6 +385,12 @@ class _MixturePars:
                         self.lr_kl[k, l] = self.lr_kl[l, k] = lr_ov
                     if la_ov is not None:
                         self.la_kl[k, l] = self.la_kl[l, k] = la_ov
+
+        unfitted = [
+            tuple(sorted((gnames[k], gnames[l])))
+            for k in range(ng) for l in range(k + 1, ng)
+            if table.unlike.get(tuple(sorted((gnames[k], gnames[l]))), (None,))[0] is None
+        ]
 
         # Precompute C_kl, alpha_kl, f1..f6, and zeta_eff polynomial coefficients
         self.C_kl = np.empty((ng, ng), dtype=float)
@@ -477,8 +488,36 @@ class _MixturePars:
                     self.site_bondvol[a, b] = self.site_bondvol[b, a] = bv_A3
         self.has_assoc = bool(np.any(self.site_bondvol))
 
+        # Pairs of different groups with a hydrogen-bond donor and an acceptor: do they bond at all?
+        bonds: dict[tuple[str, str], bool] = {}
+        for a in range(ns):
+            for b in range(ns):
+                ga, gb = site_grp[a], site_grp[b]
+                if ga != gb and site_name[a] == "H" and site_name[b] != "H" and gb not in _PI_ACCEPTORS:
+                    pair = tuple(sorted((ga, gb)))
+                    bonds[pair] = bonds.get(pair, False) or self.site_bondvol[a, b] > 0.0
+        self.coverage_note = _coverage_note(unfitted, [p for p, bonded in bonds.items() if not bonded])
+
         # Group-index pairs for fast non-empty loops
         self.group_pairs = [(k, l, 1.0 if k == l else 2.0) for k in range(ng) for l in range(k + 1)]
+
+
+def _coverage_note(unfitted: list[tuple[str, str]], unbonded: list[tuple[str, str]]) -> str:
+    """What the parameter table lacks for a mixture's groups; empty if nothing."""
+    def names(pairs):
+        return ", ".join(f"{a}\u2013{b}" for a, b in sorted(pairs))
+
+    parts = []
+    if unfitted:
+        parts.append(f"no fitted unlike energy, the combining rule is used: {names(unfitted)}")
+    if unbonded:
+        parts.append(f"no hydrogen bond between a donor and an acceptor: {names(unbonded)}")
+    return "; ".join(parts)
+
+
+def _warn_coverage(pars: _MixturePars) -> None:
+    if pars.coverage_note:
+        warnings.warn(f"SAFT-gamma-Mie: less certain prediction; {pars.coverage_note}", RuntimeWarning, stacklevel=3)
 
 
 def _table_signature(table: SAFTGammaMieParameters) -> tuple:
@@ -1147,6 +1186,7 @@ def _evaluate_sgm(
     comp_groups = [_resolve_groups(c, table=table) for c in components]
 
     pars = _mixture_pars(comp_groups, tbl, assoc_combining)
+    _warn_coverage(pars)
     iso = _Isotherm(T, x, pars)
     z_liq, z_vap, rho_liq, rho_vap = _solve_roots_eta(P_spec, iso)
     Z = z_liq if thermo.phase == "liquid" else z_vap
@@ -1218,6 +1258,11 @@ def saft_gamma_mie_model(
     assoc_combining : {"none", "dufal", "cr1"}, optional
         Combining rule for cross-association pairs not tabulated in ``table.assoc``
         (default ``"none"``, matching Clapeyron.jl's SAFT-gamma-Mie default).
+
+    Notes
+    -----
+    A ``RuntimeWarning`` names the pairs of groups in a mixture that have no fitted unlike energy, and those of
+    a hydrogen-bond donor and an acceptor that do not bond in the table.
     """
     from .pure import _estimate_critical_from_groups, _pure_vp_from_groups
 
@@ -1237,6 +1282,7 @@ def saft_gamma_mie_model(
 
     def _pure_vp_hook(component, T: float, *, tol: float = 1e-10, max_iter: int = 200) -> float:
         groups = _resolve_groups(component, table=tbl)
+        _warn_coverage(_mixture_pars([groups], tbl, assoc_combining))
         return _pure_vp_from_groups(groups, T, tbl, assoc_combining=assoc_combining, tol=tol, max_iter=max_iter)
 
     def _est_crit_hook(component) -> tuple[float, float, float]:
