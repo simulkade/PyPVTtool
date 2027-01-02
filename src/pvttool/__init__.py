@@ -14,7 +14,7 @@ from importlib.metadata import PackageNotFoundError, version as _pkg_version
 try:
     __version__ = _pkg_version("pvttool")
 except PackageNotFoundError:  # pragma: no cover
-    __version__ = "1.0.0"
+    __version__ = "1.0.1"
 
 from pvttool import activity, classes, eos, flash, volume
 

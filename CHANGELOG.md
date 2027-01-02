@@ -1,5 +1,45 @@
 # Changelog
 
+## 1.0.1 (not released)
+
+Corrections from the fifth audit (`H1`, `M1`, ... are its findings). Several change results.
+
+### Fixed: SAFT-γ-Mie
+
+* **Carboxylic acids** (H2): `COOH` now bonds to itself between its two `H` sites, as in Haslam et al. (2020), which
+  allows dimers only. Vapour pressures were 4 to 500 times too low; straight-chain acids from C4 to C10 are now within 16 %
+  between Tr 0.6 and 0.8. Acetic acid (+70 to +90 %) and propionic acid (+20 %) remain poor, a limit of the model.
+* **Tertiary amines** (H5): the seven fitted energies of the group `N` and its association with water, missing from
+  Clapeyron.jl's table, were added from the same paper, as was the energy between the two glycol-ether groups.
+* **Components without critical constants** (H1), such as those from `saft_gamma_mie_component`: flashes, bubble and dew
+  points and envelopes raised `TypeError: unhashable type`. `SAFTGammaMieParameters` is now compared and hashed by identity.
+* **Strongly associating compounds** (H6): vapour pressures and critical points, water's among them, no longer fail with
+  `math domain error`.
+* The molar mass of `[CH3][OCH2]` and `[CH2][OCH2]` is that of the ether oxygen alone (L9).
+
+### Fixed: partitioning and solubility
+
+* **A vapour is no longer taken for a liquid** (H4). With an equation of state, `gamma_infinite_many` and
+  `solution_enthalpy` refer to the pure liquid solute at its vapour pressure where that is above `P`. Gamma at infinite
+  dilution of CO₂ in water at 25 °C and 1 atm (PSRK) was 1841 and is 41.8. These two, `henrys_constant`, `transfer_enthalpy` and
+  `liquid_liquid_partition` raise a `ValueError` (the batch functions: report an error) if a solvent is no liquid at `T` and `P`.
+* `liquid_liquid_partition` and `octanol_water_partition` with one composition given use that composition's volume (M1); K_ow
+  was about 30 % too high with dry octanol. Invalid compositions raise a `ValueError`.
+* `partition_many` with one `BIP` per solute uses their solvent parameters in the solvents' equilibrium (M3), and raises a
+  `ValueError` if they differ and `bip_solvents` is not given.
+* `solubility_many` reports an error for a solute without melting data, where it assumed a liquid (M4). Give `ln_f=0` for
+  a liquid. `solid_solubility` and `solubility_many` no longer need `dH_fus` above the melting point.
+* `neutral_fraction` rejects an ampholyte mapping with a `base` value above an `acid` value, as it does for a tuple (M2). It left
+  out the zwitterion. The documentation now says which constants are meant.
+* `transfer_enthalpy` with `gamma_phi` does not need the solute's vapour pressure (L1).
+
+### Fixed: other
+
+* Results that hold arrays (`EOSResult`, `VLEResult`, `LLEResult`, `PartitionResult`, ...) are compared by identity; `==`
+  raised a `ValueError` (L2).
+* `scripts/build_cpa.py` can be imported again, and rebuilds the entries it added before (M5).
+* The README said that the GC-PC-SAFT groups do not cover water (L6).
+
 ## 1.0.0 (2027-01-02)
 
 Clean-break API modernization. See [MIGRATION_1_0.md](MIGRATION_1_0.md) for complete before/after migration guidance.

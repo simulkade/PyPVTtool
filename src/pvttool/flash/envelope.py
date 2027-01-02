@@ -15,7 +15,7 @@ from pvttool.flash import _curve
 from pvttool.flash._fluid import Fluid
 
 
-@dataclass
+@dataclass(eq=False)
 class PhaseEnvelope:
     """The saturation curve of a mixture, in the order in which it was traced: from the dew point at
     low pressure, through the critical point, to the bubble point at low pressure.

@@ -20,7 +20,7 @@ _PHASES3 = (LIQUID, LIQUID, VAPOR)
 _TIGHT_CORNER = 0.9999
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class VLLEResult:
     """Result of :func:`vlle_flash`.
 

@@ -68,3 +68,15 @@ def test_version_matches_pyproject():
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert pvttool.__version__ == pyproject["project"]["version"]
     assert "__version__" in pvttool.__all__
+
+
+@pytest.mark.parametrize("script", sorted((ROOT / "scripts").glob("*.py")), ids=lambda p: p.stem)
+def test_script_imports(script, monkeypatch):
+    """The build scripts use pvttool's modules, which may move."""
+    monkeypatch.syspath_prepend(str(script.parent))
+    try:
+        importlib.import_module(script.stem)
+    except ModuleNotFoundError as e:
+        if e.name.split(".")[0] in ("chemicals", "thermo"):
+            pytest.skip(f"needs {e.name}")
+        raise

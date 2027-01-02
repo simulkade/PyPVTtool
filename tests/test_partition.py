@@ -7,11 +7,13 @@ import pytest
 from pvttool import (
     BIP,
     Component,
+    Mixture,
     PartitionResult,
     ThermoModel,
     air_liquid_partition,
     air_water_partition,
     cpaeos,
+    eos_vapor_pressure,
     gamma_infinite_many,
     gamma_phi,
     henrys_constant,
@@ -20,6 +22,7 @@ from pvttool import (
     octanol_water_partition,
     partition_coefficient,
     pcsafteos,
+    pr78eos,
     psrkeos,
     unifac,
     unifac_dortmund,
@@ -313,3 +316,120 @@ def test_concentration_conversions_roundtrip_and_benzene():
     )
     # Benzene solubility in water ~1770 mg/L (x ~ 4.09e-4)
     assert float(mole_fraction_to_mass_conc(4.09e-4, v_w, benz)) == pytest.approx(1770.0, rel=0.02)
+
+
+# --- Liquids that are no liquids, and phases that are only partly given ---------------------
+
+PSRK = ThermoModel(eos=psrkeos)
+
+
+@pytest.mark.parametrize("name, gamma, dH", [
+    ("Carbon dioxide", 41.76, -8.69e3), ("Ethane", 130.2, 2.25e3), ("n-Butane", 1026.0, 9.67e3),
+])
+def test_volatile_solute_refers_to_its_liquid(name, gamma, dH):
+    """At 1 atm these have no stable liquid; the vapour root gave gamma_inf of CO2 as 1841."""
+    c, wat = Component.from_database_array([name, "Water"])
+    p_sat = eos_vapor_pressure(c, T, PSRK)
+    assert p_sat > 101325.0
+    g, err = gamma_infinite_many(T, [c], [wat], None, PSRK)
+    assert err == [None] and g[0, 0] == pytest.approx(gamma, rel=2e-3)
+    h = solution_enthalpy(c, wat, T=T, model=PSRK)
+    assert h == pytest.approx(dH, rel=3e-3)
+    # the definition: the fugacity at infinite dilution over that of the saturated liquid
+    f_pure = PSRK.eos(Mixture([c], T, p_sat), PSRK).fugacity[0] * p_sat
+    assert g[0, 0] == pytest.approx(henrys_constant(c, wat, T=T, model=PSRK, basis="mole_fraction") / f_pure,
+                                    rel=1e-8)
+    # the pressure makes no step where the liquid becomes stable
+    below, above = (gamma_infinite_many(T, [c], [wat], None, PSRK, P=f * p_sat)[0][0, 0]
+                    for f in (1 - 1e-6, 1 + 1e-6))
+    assert below == pytest.approx(above, rel=1e-5)
+
+
+def test_solvent_without_a_liquid_is_an_error():
+    co2, wat, octl = Component.from_database_array(["Carbon dioxide", "Water", "1-Octanol"])
+    with pytest.raises(ValueError, match="no liquid of Water"):
+        henrys_constant(co2, wat, T=600.0, model=PSRK)
+    assert henrys_constant(co2, wat, T=600.0, model=PSRK, P=2e7) > 0.0
+    with pytest.raises(ValueError, match="no liquid"):
+        liquid_liquid_partition(co2, octl, wat, 600.0, PSRK, x_a=[1.0, 0.0], x_b=[0.0, 1.0])
+    naph = Component.from_database("Naphthalene")
+    g, err = gamma_infinite_many(600.0, [naph], [wat], None, PSRK)
+    assert np.isnan(g[0, 0]) and "no liquid of Water" in err[0]
+
+
+@pytest.mark.parametrize("model", ["UNIFAC", PSRK])
+def test_one_given_phase_has_its_own_volume(model):
+    benz = Component.from_database("Benzene")
+    wet = octanol_water_partition(benz, T=T, model=model)
+    dry = octanol_water_partition(benz, T=T, model=model, wet=False)
+    half = octanol_water_partition(benz, T=T, model=model, x_octanol=[2.0, 0.0])
+    np.testing.assert_array_equal(half.x_a, [1.0, 0.0])
+    np.testing.assert_allclose(half.x_b, wet.x_b)
+    assert half.v_a == pytest.approx(dry.v_a) and half.v_b == pytest.approx(wet.v_b)
+    assert half.v_a > 1.2 * wet.v_a
+    both = octanol_water_partition(benz, T=T, model=model, x_octanol=[1.0, 0.0], x_water=wet.x_b)
+    assert half.K == pytest.approx(both.K, rel=1e-12)
+
+
+@pytest.mark.parametrize("bad", [[1.5, -0.5], [1.0], [0.0, 0.0], [math.nan, 1.0]])
+def test_bad_phase_compositions_raise(bad):
+    benz, octl, wat = Component.from_database_array(["Benzene", "1-Octanol", "Water"])
+    for kwargs in ({"x_octanol": bad}, {"x_water": bad}, {"x_octanol": bad, "x_water": [0.0, 1.0]}):
+        with pytest.raises(ValueError, match="x_solvent must"):
+            octanol_water_partition(benz, T=T, **kwargs)
+    with pytest.raises(ValueError, match="x_solvent must"):
+        transfer_enthalpy(benz, octl, wat, bad, [0.0, 1.0], T=T)
+
+
+def _kij(solvents):
+    bip = BIP(3)
+    bip.eos_cons[1, 2] = bip.eos_cons[2, 1] = solvents
+    return bip
+
+
+def test_partition_many_with_a_bip_per_solute():
+    """The solvents' equilibrium takes the solvents' part of the list."""
+    benz, tol, buta, wat = Component.from_database_array(["Benzene", "Toluene", "1-Butanol", "Water"])
+    bip = BIP(3)
+    bip.nrtl_cons[1:, 1:] = [[0.0, 2000.0], [11000.0, 0.0]]
+    bip.nrtl_alfa[1:, 1:] = [[0.0, 0.4], [0.4, 0.0]]
+    one = liquid_liquid_partition(benz, buta, wat, T, nrtl, bip=bip)
+    res, err = partition_many([benz, None, benz], buta, wat, T=T, model=nrtl, bip=[bip, None, bip])
+    assert err == [None, "no solute", None]
+    assert res[0].K == pytest.approx(one.K, rel=1e-12) and res[2].K == res[0].K
+
+    hexa, pr = Component.from_database("n-Hexane"), ThermoModel(eos=pr78eos)
+    one = liquid_liquid_partition(benz, hexa, wat, T, pr, bip=_kij(-0.05))
+    res, err = partition_many([benz, tol], hexa, wat, T=T, model=pr, bip=[_kij(-0.05)] * 2)
+    assert err == [None, None] and res[0].K == pytest.approx(one.K, rel=1e-12)
+    for other in (_kij(0.1), None):
+        with pytest.raises(ValueError, match="give bip_solvents"):
+            partition_many([benz, tol], hexa, wat, T=T, model=pr, bip=[_kij(-0.05), other])
+    with pytest.raises(ValueError, match="must match len"):
+        partition_many([benz, tol], hexa, wat, T=T, model=pr, bip=[_kij(-0.05)])
+
+
+def test_solubility_many_needs_melting_data():
+    """Without them the solute may be a solid, and is not taken for a liquid."""
+    naph, nameless, wat = Component.from_database_array(["Naphthalene", "Naphthalene", "Water"])
+    nameless.Tm = math.nan
+    res, err = solubility_many(T, [naph, nameless], wat)
+    assert err[0] is None and res[0].state == "sle"
+    assert res[1] is None and "provide ln_f" in err[1]
+    res, err = solubility_many(T, [naph, nameless], wat, ln_f=[None, 0.0])
+    assert err == [None, None] and res[1].x1 > 3.0 * res[0].x1
+    # above Tm the solute is a liquid, and dH_fus is not needed
+    benz = Component.from_database("Benzene")
+    benz.dH_fus = math.nan
+    res, err = solubility_many(T, [benz], wat)
+    assert err == [None] and res[0].state == "lle"
+
+
+def test_gamma_phi_transfer_enthalpy_needs_no_vapour_pressure():
+    benz, octl, wat = Component.from_database_array(["Benzene", "1-Octanol", "Water"])
+    gp = ThermoModel(eos=gamma_phi, activity_model=unifac_dortmund)
+    args = (octl, wat, [0.73, 0.27], [0.0, 1.0], T)
+    ref = transfer_enthalpy(benz, *args, unifac_dortmund)
+    assert transfer_enthalpy(benz, *args, gp) == pytest.approx(ref, rel=1e-12)
+    benz.psat_coefs = [math.nan] * 5
+    assert transfer_enthalpy(benz, *args, gp) == pytest.approx(ref, rel=1e-12)

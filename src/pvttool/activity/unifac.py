@@ -558,6 +558,8 @@ def gamma_infinite_many(
         Model used to evaluate infinite-dilution activity coefficients.
     P : float, optional
         Pressure [Pa] used when ``variant`` is an EOS ``ThermoModel`` (default: ``101325.0``).
+        The solute's reference state is its pure liquid at ``P``, or at its vapour pressure if that
+        is higher.  A solvent that is no liquid at ``P`` is an error.
     bip : BIP or sequence of BIP, optional
         Binary interaction parameters for callable activity models or EOS models.
         May be a single :class:`~pvttool.BIP` shared across solutes or a sequence
@@ -601,11 +603,10 @@ def gamma_infinite_many(
         if variant.eos is gamma_phi:
             return gamma_infinite_many(T_f, solutes, solv_list, xs, variant.activity_model, P=P, bip=bip)
 
-        import dataclasses
         from pvttool.classes.mixture import Mixture
+        from pvttool.eos.properties import _liquid_result, _pure_liquid_result
 
         P_f = float(P)
-        tl = dataclasses.replace(variant, phase="liquid", compute_fugacity=True, compute_residuals=False)
         out = np.full((len(solutes), xs.shape[0]), np.nan)
         errors: list[str | None] = [None] * len(solutes)
         for i, solute in enumerate(solutes):
@@ -620,15 +621,15 @@ def gamma_infinite_many(
                         f"({tc:.5g} K) at {T_f:.5g} K"
                     )
                 bip_i = _bip_for(i)
-                pure_mix = Mixture([solute], T_f, P_f, np.array([1.0]))
-                phi_pure = float(tl.eos(pure_mix, tl).fugacity[0])
-                if not (math.isfinite(phi_pure) and phi_pure > 0.0):
-                    raise ValueError("non-finite or non-positive pure-liquid fugacity coefficient")
+                pure, P_pure = _pure_liquid_result(solute, T_f, P_f, variant)
+                f_pure = float(pure.fugacity[0]) * P_pure
+                if not (math.isfinite(f_pure) and f_pure > 0.0):
+                    raise ValueError("non-finite or non-positive pure-liquid fugacity")
                 comps_i = [solute, *solv_list]
                 vals = np.empty(xs.shape[0], dtype=float)
                 for j, x_row in enumerate(x):
                     mix = Mixture(comps_i, T_f, P_f, x_row, bip=bip_i)
-                    vals[j] = float(tl.eos(mix, tl).fugacity[0]) / phi_pure
+                    vals[j] = float(_liquid_result(mix, variant).fugacity[0]) * P_f / f_pure
                 out[i] = vals
             except (UnifacError, ValueError, KeyError, ZeroDivisionError) as e:
                 errors[i] = f"{type(e).__name__}: {e}"

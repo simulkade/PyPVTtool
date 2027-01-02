@@ -18,7 +18,7 @@ from typing import Callable
 import numpy as np
 
 from pvttool._constants import R
-from pvttool.activity.lle import solid_solubility
+from pvttool.activity.lle import _ln_fugacity_ratio, solid_solubility
 from pvttool.activity.solubility import binary_solubility
 from pvttool.activity.unifac import (
     UnifacError,
@@ -33,10 +33,11 @@ from pvttool.classes.bip import BIP
 from pvttool.classes.component import Component
 from pvttool.classes.mixture import Mixture
 from pvttool.classes.thermo_model import ThermoModel
+from pvttool.eos.properties import _liquid_result, _pure_liquid_result
 from pvttool.volume import liquid_molar_volume
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class PartitionResult:
     """Result of :func:`liquid_liquid_partition` or :func:`octanol_water_partition`.
 
@@ -117,6 +118,23 @@ def _is_gamma_phi(model) -> bool:
     return isinstance(model, ThermoModel) and model.eos is gamma_phi
 
 
+#: The matrices of a :class:`BIP`.
+_BIP_MATRICES = (
+    "eos_cons",
+    "eos_tdep",
+    "nrtl_cons",
+    "nrtl_tdep",
+    "nrtl_tdep2",
+    "nrtl_tdepm1",
+    "nrtl_tdeplog",
+    "nrtl_alfa",
+    "wilson_cons",
+    "wilson_tdep",
+    "uniquac_cons",
+    "uniquac_tdep",
+)
+
+
 def _slice_bip(bip: BIP | None, indices: Sequence[int]) -> BIP | None:
     """Extract a sub-:class:`BIP` for the given component indices."""
     if bip is None:
@@ -127,24 +145,26 @@ def _slice_bip(bip: BIP | None, indices: Sequence[int]) -> BIP | None:
     idx = np.asarray(idx_list, dtype=int)
     out = BIP(len(idx_list))
     ix = np.ix_(idx, idx)
-    for field_name in (
-        "eos_cons",
-        "eos_tdep",
-        "nrtl_cons",
-        "nrtl_tdep",
-        "nrtl_tdep2",
-        "nrtl_tdepm1",
-        "nrtl_tdeplog",
-        "nrtl_alfa",
-        "wilson_cons",
-        "wilson_tdep",
-        "uniquac_cons",
-        "uniquac_tdep",
-    ):
+    for field_name in _BIP_MATRICES:
         setattr(out, field_name, np.array(getattr(bip, field_name)[ix], dtype=float, copy=True))
     out.uniquac_r = np.array(bip.uniquac_r[idx], dtype=float, copy=True)
     out.uniquac_q = np.array(bip.uniquac_q[idx], dtype=float, copy=True)
     return out
+
+
+def _common_solvent_bip(bips: Sequence[BIP | None]) -> BIP | None:
+    """The solvents' part of the :class:`BIP` of every solute, ``[solute, solvent_a, solvent_b]``."""
+    if all(b is None for b in bips):
+        return None
+    blocks = [BIP(2) if b is None else _slice_bip(b, (1, 2)) for b in bips]
+    fields = (*_BIP_MATRICES, "uniquac_r", "uniquac_q")
+    for other in blocks[1:]:
+        if not all(np.array_equal(getattr(blocks[0], f), getattr(other, f)) for f in fields):
+            raise ValueError(
+                "partition_many: the solutes' bip differ in the parameters between the two solvents; "
+                "make them the same or give bip_solvents"
+            )
+    return blocks[0]
 
 
 def _normalize_solvents(solvent, x_solvent, caller: str) -> tuple[list, np.ndarray]:
@@ -165,6 +185,14 @@ def _normalize_solvents(solvent, x_solvent, caller: str) -> tuple[list, np.ndarr
     if not np.all(np.isfinite(xs) & (xs >= 0.0)) or float(xs.sum()) <= 0.0:
         raise ValueError(f"{caller}: x_solvent must be non-negative and have positive sum")
     return solv_list, xs / float(xs.sum())
+
+
+def _normalize_phases(solvent_a, solvent_b, x_a, x_b, caller: str) -> tuple[list, np.ndarray, np.ndarray]:
+    """The two solvents, and their normalized mole fractions in phases a and b."""
+    solvents = [solvent_a, solvent_b]
+    _, xa = _normalize_solvents(solvents, x_a, f"{caller}, phase a")
+    _, xb = _normalize_solvents(solvents, x_b, f"{caller}, phase b")
+    return solvents, xa, xb
 
 
 def _volume_variant(model) -> str | UnifacParameters:
@@ -240,10 +268,8 @@ def _ln_gamma_and_dT(
 
 
 def _eos_ln_phi(T: float, P: float, x: np.ndarray, components: list, thermo: ThermoModel, bip) -> np.ndarray:
-    tl = dataclasses.replace(thermo, phase="liquid", compute_fugacity=True, compute_residuals=False)
     mix = Mixture(components, float(T), float(P), np.asarray(x, dtype=float), bip=bip)
-    phi = np.asarray(tl.eos(mix, tl).fugacity, dtype=float)
-    return np.log(phi)
+    return np.log(np.asarray(_liquid_result(mix, thermo).fugacity, dtype=float))
 
 
 def _eos_ln_phi_and_dT(
@@ -302,12 +328,10 @@ def _solve_solvent_lle(
     model,
     P: float,
     bip_solv: BIP | None,
-    volume_method: str,
-) -> tuple[np.ndarray, np.ndarray, float, float]:
+) -> tuple[np.ndarray, np.ndarray]:
     """Solve mutual solubility between ``solvent_a`` and ``solvent_b``.
 
-    Returns ``(x_a, x_b, v_a, v_b)`` ordered so that ``x_a[0] > x_b[0]``
-    (phase a is rich in ``solvent_a``).
+    Returns ``(x_a, x_b)`` ordered so that ``x_a[0] > x_b[0]`` (phase a is rich in ``solvent_a``).
     """
     if _is_thermo_model(model) and not _is_gamma_phi(model):
         from pvttool.flash.lle import lle_flash
@@ -329,14 +353,8 @@ def _solve_solvent_lle(
             )
         p1, p2 = found
         if p1[0] >= p2[0]:
-            x_a, x_b = np.asarray(p1, dtype=float), np.asarray(p2, dtype=float)
-        else:
-            x_a, x_b = np.asarray(p2, dtype=float), np.asarray(p1, dtype=float)
-        z_a = float(tl.eos(Mixture(comps, float(T), float(P), x_a, bip=bip_solv), tl).z_liq)
-        z_b = float(tl.eos(Mixture(comps, float(T), float(P), x_b, bip=bip_solv), tl).z_liq)
-        v_a = z_a * R * float(T) / float(P)
-        v_b = z_b * R * float(T) / float(P)
-        return x_a, x_b, v_a, v_b
+            return np.asarray(p1, dtype=float), np.asarray(p2, dtype=float)
+        return np.asarray(p2, dtype=float), np.asarray(p1, dtype=float)
 
     act_model = model.activity_model if _is_gamma_phi(model) else model
     r = binary_solubility(float(T), solvent_a, solvent_b, act_model, bip=bip_solv)
@@ -347,9 +365,24 @@ def _solve_solvent_lle(
         )
     x_a = np.array([r.x1_rich, 1.0 - r.x1_rich], dtype=float)
     x_b = np.array([r.x1, 1.0 - r.x1], dtype=float)
-    v_a = _mixture_liquid_volume([solvent_a, solvent_b], x_a, float(T), act_model, volume_method)
-    v_b = _mixture_liquid_volume([solvent_a, solvent_b], x_b, float(T), act_model, volume_method)
-    return x_a, x_b, v_a, v_b
+    return x_a, x_b
+
+
+def _phase_volume(
+    solvents: list,
+    x_s: np.ndarray,
+    T: float,
+    model,
+    P: float,
+    bip_solv: BIP | None,
+    volume_method: str,
+) -> float:
+    """Molar volume [m³/mol] of a liquid solvent phase."""
+    if _is_thermo_model(model) and not _is_gamma_phi(model):
+        res = _liquid_result(Mixture(solvents, float(T), float(P), x_s, bip=bip_solv), model)
+        return float(res.z_liq) * R * float(T) / float(P)
+    act_model = model.activity_model if _is_gamma_phi(model) else model
+    return _mixture_liquid_volume(solvents, x_s, float(T), act_model, volume_method)
 
 
 def _phase_ln_coeff_and_dT(
@@ -386,9 +419,7 @@ def _phase_ln_coeff_and_vol(
     x_full = np.concatenate([[0.0], x_s])
     comps = [solute, *solvents]
     if _is_thermo_model(model) and not _is_gamma_phi(model):
-        tl = dataclasses.replace(model, phase="liquid", compute_fugacity=True, compute_residuals=False)
-        mix = Mixture(comps, float(T), float(P), x_full, bip=bip)
-        res = tl.eos(mix, tl)
+        res = _liquid_result(Mixture(comps, float(T), float(P), x_full, bip=bip), model)
         v = float(v_override) if v_override is not None else float(res.z_liq) * R * float(T) / float(P)
         return float(math.log(float(res.fugacity[0]))), v
     act_model = model.activity_model if _is_gamma_phi(model) else model
@@ -446,7 +477,8 @@ def henrys_constant(
     model : str, UnifacParameters, callable, or ThermoModel, optional
         Activity model or EOS ``ThermoModel`` (default: ``"UNIFAC"``).
     P : float, optional
-        System pressure [Pa] for EOS models (default: ``101325.0``).
+        System pressure [Pa] for EOS models (default: ``101325.0``).  A ``ValueError`` is raised
+        if the solvent is not a liquid at ``T`` and ``P``.
     p_liquid : float, optional
         Pure (subcooled) liquid vapor pressure [Pa] of ``solute`` (used for activity models
         and ``gamma_phi``; defaults to ``solute.vapor_pressure(T)``).
@@ -472,9 +504,7 @@ def henrys_constant(
     comps = [solute, *solv_list]
 
     if _is_thermo_model(model) and not _is_gamma_phi(model):
-        tl = dataclasses.replace(model, phase="liquid", compute_fugacity=True, compute_residuals=False)
-        mix = Mixture(comps, T_f, P_f, x_full, bip=bip)
-        res = tl.eos(mix, tl)
+        res = _liquid_result(Mixture(comps, T_f, P_f, x_full, bip=bip), model)
         h_x = float(res.fugacity[0]) * P_f
         if basis == "mole_fraction":
             return h_x
@@ -556,47 +586,21 @@ def _resolve_ll_phases(
     bip_solvents: BIP | None,
     volume_method: str,
 ) -> tuple[np.ndarray, np.ndarray, float, float]:
-    """Resolve equilibrium phase compositions and molar volumes for a solvent pair."""
+    """Resolve equilibrium phase compositions and molar volumes for a solvent pair.
+
+    A composition that is not given comes from the solvents' mutual solubility.  Each volume is that of the
+    final composition of its phase.
+    """
     if x_a is None or x_b is None:
-        x_a_s, x_b_s, v_a_s, v_b_s = _solve_solvent_lle(
-            solvent_a, solvent_b, T, model, P, bip_solvents, volume_method
-        )
-        return (
-            x_a_s if x_a is None else (np.asarray(x_a, dtype=float) / np.sum(x_a)),
-            x_b_s if x_b is None else (np.asarray(x_b, dtype=float) / np.sum(x_b)),
-            float(v_a) if v_a is not None else v_a_s,
-            float(v_b) if v_b is not None else v_b_s,
-        )
-
-    xa = np.asarray(x_a, dtype=float)
-    xb = np.asarray(x_b, dtype=float)
-    if xa.ndim != 1 or len(xa) != 2 or xb.ndim != 1 or len(xb) != 2:
-        raise ValueError("x_a and x_b must be 1D sequences of length 2")
-    xa = xa / float(xa.sum())
-    xb = xb / float(xb.sum())
-    comps = [solvent_a, solvent_b]
-
-    if v_a is not None:
-        va = float(v_a)
-    elif _is_thermo_model(model) and not _is_gamma_phi(model):
-        tl = dataclasses.replace(model, phase="liquid", compute_fugacity=False, compute_residuals=False)
-        z_a = float(tl.eos(Mixture(comps, float(T), float(P), xa, bip=bip_solvents), tl).z_liq)
-        va = z_a * R * float(T) / float(P)
-    else:
-        act_model = model.activity_model if _is_gamma_phi(model) else model
-        va = _mixture_liquid_volume(comps, xa, float(T), act_model, volume_method)
-
-    if v_b is not None:
-        vb = float(v_b)
-    elif _is_thermo_model(model) and not _is_gamma_phi(model):
-        tl = dataclasses.replace(model, phase="liquid", compute_fugacity=False, compute_residuals=False)
-        z_b = float(tl.eos(Mixture(comps, float(T), float(P), xb, bip=bip_solvents), tl).z_liq)
-        vb = z_b * R * float(T) / float(P)
-    else:
-        act_model = model.activity_model if _is_gamma_phi(model) else model
-        vb = _mixture_liquid_volume(comps, xb, float(T), act_model, volume_method)
-
-    return xa, xb, va, vb
+        x_a_s, x_b_s = _solve_solvent_lle(solvent_a, solvent_b, T, model, P, bip_solvents)
+        x_a = x_a_s if x_a is None else x_a
+        x_b = x_b_s if x_b is None else x_b
+    solvents, xa, xb = _normalize_phases(solvent_a, solvent_b, x_a, x_b, "liquid_liquid_partition")
+    if v_a is None:
+        v_a = _phase_volume(solvents, xa, T, model, P, bip_solvents, volume_method)
+    if v_b is None:
+        v_b = _phase_volume(solvents, xb, T, model, P, bip_solvents, volume_method)
+    return xa, xb, float(v_a), float(v_b)
 
 
 def liquid_liquid_partition(
@@ -705,11 +709,9 @@ def transfer_enthalpy(
     For octanol (a) and water (b), this is ``dH_ow``.
     """
     T_f = float(T)
-    xa = np.asarray(x_a, dtype=float)
-    xb = np.asarray(x_b, dtype=float)
-    xa = xa / float(xa.sum())
-    xb = xb / float(xb.sum())
-    solvents = [solvent_a, solvent_b]
+    solvents, xa, xb = _normalize_phases(solvent_a, solvent_b, x_a, x_b, "transfer_enthalpy")
+    if _is_gamma_phi(model):
+        model = model.activity_model  # the solute's vapour pressure cancels, and need not be known
     _, dln_a = _phase_ln_coeff_and_dT(solute, solvents, xa, T_f, model, P, bip)
     _, dln_b = _phase_ln_coeff_and_dT(solute, solvents, xb, T_f, model, P, bip)
     return float(-R * T_f * T_f * (dln_a - dln_b))
@@ -767,13 +769,16 @@ def solution_enthalpy(
     * ``solid=False``: pure liquid solute to infinite dilution (``h_inf^E``).
     * ``solid=True``: pure solid solute to infinite dilution
       (``dH_fus(T) + h_inf^E`` for ``T < Tm``, else ``h_inf^E``).
+
+    With an equation of state the pure liquid solute is at ``P``, or at its vapour pressure if that
+    is higher.
     """
     T_f = float(T)
     solv_list, x_s = _normalize_solvents(solvent, x_solvent, "solution_enthalpy")
     if _is_thermo_model(model) and not _is_gamma_phi(model):
         _, dln_inf = _phase_ln_coeff_and_dT(solute, solv_list, x_s, T_f, model, P, bip)
-        _, dln_pure = _eos_ln_phi_and_dT(T_f, float(P), np.array([1.0]), [solute], model, None)
-        h_excess = float(-R * T_f * T_f * (dln_inf - float(dln_pure[0])))
+        pure, _ = _pure_liquid_result(solute, T_f, float(P), model)
+        h_excess = float(-R * T_f * T_f * dln_inf - pure.HR)
     else:
         act_model = model.activity_model if _is_gamma_phi(model) else model
         _, dln_g = _phase_ln_coeff_and_dT(solute, solv_list, x_s, T_f, act_model, P, bip)
@@ -823,6 +828,10 @@ def solubility_many(
     Uses :func:`binary_solubility` for a single solvent and :func:`solid_solubility` for
     a co-solvent mixture, isolating errors per solute.
 
+    ``ln_f`` (one value, or one per solute) is the solute's ``ln(f_S / f_L)``.  Where it is None it
+    comes from the solute's ``Tm`` and ``dH_fus``; a solute without these gets an error, since it could be a
+    solid.  Give ``ln_f=0`` for a solute that is known to be a liquid.
+
     Returns
     -------
     results : list
@@ -854,10 +863,7 @@ def solubility_many(
                 ln_f_i = ln_f
 
             if ln_f_i is None:
-                if isinstance(solute, Component) and math.isfinite(solute.Tm) and math.isfinite(solute.dH_fus):
-                    ln_f_i = solute.solid_fugacity_ratio(T_f, dCp=dCp)
-                else:
-                    ln_f_i = 0.0
+                ln_f_i = _ln_fugacity_ratio(solute, T_f, dCp, "solubility_many")
 
             if single:
                 results[i] = binary_solubility(T_f, solute, solv_list[0], model, float(ln_f_i), bip=bip_i)
@@ -892,12 +898,19 @@ def partition_many(
 
     Computes the solvent mutual-solubility equilibrium ``(x_a, x_b, v_a, v_b)`` once up
     front and reuses it across all solutes, isolating per-solute errors.
+
+    ``bip`` is one :class:`~pvttool.BIP` for ``[solute, solvent_a, solvent_b]``, or one per solute.  The
+    solvents' equilibrium uses ``bip_solvents``, or else the solvents' part of ``bip``, which then has to be
+    the same for every solute.
     """
     T_f = float(T)
     P_f = float(P)
+    bips = list(bip) if isinstance(bip, Sequence) else [bip] * len(solutes)
+    if len(bips) != len(solutes):
+        raise ValueError("partition_many: per-solute bip sequence must match len(solutes)")
     bsolv = bip_solvents
-    if bsolv is None and isinstance(bip, BIP):
-        bsolv = _slice_bip(bip, (1, 2))
+    if bsolv is None:
+        bsolv = _common_solvent_bip([b for b, s in zip(bips, solutes) if s is not None])
 
     xa, xb, va, vb = _resolve_ll_phases(
         solvent_a, solvent_b, T_f, model, P_f, x_a, x_b, v_a, v_b, bsolv, volume_method
@@ -910,10 +923,6 @@ def partition_many(
             errors[i] = "no solute"
             continue
         try:
-            if isinstance(bip, Sequence) and not isinstance(bip, (str, bytes)):
-                bip_i = bip[i]
-            else:
-                bip_i = bip
             results[i] = liquid_liquid_partition(
                 solute,
                 solvent_a,
@@ -925,7 +934,7 @@ def partition_many(
                 x_b=xb,
                 v_a=va,
                 v_b=vb,
-                bip=bip_i,
+                bip=bips[i],
                 bip_solvents=bsolv,
                 compute_enthalpy=compute_enthalpy,
                 volume_method=volume_method,

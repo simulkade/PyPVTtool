@@ -18,7 +18,7 @@ from pvttool.flash.stability import feed_potential, vle_trials
 _PHASES = (LIQUID, VAPOR)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class VLEResult:
     """Result of :func:`vle_flash` or :func:`vle_flash_negative`.
 

@@ -4,9 +4,10 @@
     "Lafitte, T.; Apostolakou, A.; Avendano, C.; Galindo, A.; Adjiman, C. S.; Muller, E. A.; Jackson, G. J. Chem. Phys. 2013, 139, 154504.",
     "Papaioannou, V.; Lafitte, T.; Avendano, C.; Adjiman, C. S.; Jackson, G.; Muller, E. A.; Galindo, A. J. Chem. Phys. 2014, 140, 054107.",
     "Dufal, S.; Papaioannou, V.; Sadeqzadeh, M.; Pogiatzis, T.; Chremos, A.; Adjiman, C. S.; Jackson, G.; Galindo, A. J. Chem. Eng. Data 2014, 59, 3272-3288.",
-    "Dufal, S.; Lafitte, T.; Haslam, A. J.; Galindo, A.; Clark, G. N. I.; Vega, C.; Jackson, G. Mol. Phys. 2015, 113, 948-984."
+    "Dufal, S.; Lafitte, T.; Haslam, A. J.; Galindo, A.; Clark, G. N. I.; Vega, C.; Jackson, G. Mol. Phys. 2015, 113, 948-984.",
+    "Haslam, A. J.; Gonzalez-Perez, A.; Di Lecce, S.; Khalit, S. H.; Perdomo, F. A.; Kournopoulos, S.; Kohns, M.; Lindeboom, T.; Wehbe, M.; Febra, S.; Jackson, G.; Adjiman, C. S.; Galindo, A. J. Chem. Eng. Data 2020, 65, 5862-5890."
   ],
-  "license": "Adapted from Clapeyron.jl and GCIdentifier.jl (MIT).",
+  "license": "Adapted from Clapeyron.jl and GCIdentifier.jl (MIT), with corrections from Haslam et al. (2020).",
   "smarts_order": [
     "H2O",
     "CH4",
@@ -732,7 +733,7 @@
       "epsilon": 330.18,
       "lambda_r": 10.127,
       "lambda_a": 6.0,
-      "molarweight": 15.0345,
+      "molarweight": 15.9994,
       "sites": []
     },
     "[CH2][OCH2]": {
@@ -742,7 +743,7 @@
       "epsilon": 248.2,
       "lambda_r": 10.127,
       "lambda_a": 6.0,
-      "molarweight": 14.0266,
+      "molarweight": 15.9994,
       "sites": []
     },
     "cO": {
@@ -1261,6 +1262,11 @@
     },
     {
       "id1": "CH2",
+      "id2": "N",
+      "epsilon": 348.3
+    },
+    {
+      "id1": "CH2",
       "id2": "NH",
       "epsilon": 394.58
     },
@@ -1663,6 +1669,11 @@
     },
     {
       "id1": "CH2OH",
+      "id2": "N",
+      "epsilon": 440.99
+    },
+    {
+      "id1": "CH2OH",
       "id2": "NH",
       "epsilon": 313.25
     },
@@ -1886,6 +1897,11 @@
       "id2": "H2O",
       "epsilon": 358.18,
       "lambda_r": 100.0
+    },
+    {
+      "id1": "CH3",
+      "id2": "N",
+      "epsilon": 462.18
     },
     {
       "id1": "CH3",
@@ -2516,6 +2532,12 @@
     },
     {
       "id1": "CO2",
+      "id2": "N",
+      "epsilon": 100.58,
+      "lambda_r": 49.999
+    },
+    {
+      "id1": "CO2",
       "id2": "NH",
       "epsilon": 100.01,
       "lambda_r": 49.529
@@ -2610,6 +2632,12 @@
       "id2": "aCH",
       "epsilon": 331.61,
       "lambda_r": 9.0687
+    },
+    {
+      "id1": "H2O",
+      "id2": "N",
+      "epsilon": 1481.3,
+      "lambda_r": 21.217
     },
     {
       "id1": "H2O",
@@ -2806,6 +2834,16 @@
       "lambda_r": 10.0
     },
     {
+      "id1": "N",
+      "id2": "OH",
+      "epsilon": 260.99
+    },
+    {
+      "id1": "N",
+      "id2": "cCH2",
+      "epsilon": 650.24
+    },
+    {
       "id1": "NH",
       "id2": "NH2",
       "epsilon": 381.98
@@ -2839,6 +2877,11 @@
       "id1": "OH",
       "id2": "cCH2",
       "epsilon": 376.57
+    },
+    {
+      "id1": "[CH2][OCH2]",
+      "id2": "[CH3][OCH2]",
+      "epsilon": 286.27
     },
     {
       "id1": "aCCH",
@@ -5166,7 +5209,7 @@
       "id1": "COOH",
       "site1": "H",
       "id2": "COOH",
-      "site2": "e1",
+      "site2": "H",
       "epsilon_assoc": 6427.9,
       "bondvol": 8.062e-31
     },
@@ -5201,6 +5244,14 @@
       "site2": "e1",
       "epsilon_assoc": 1985.4,
       "bondvol": 1.0169e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "N",
+      "site2": "e1",
+      "epsilon_assoc": 2783.7,
+      "bondvol": 1.5536e-29
     },
     {
       "id1": "H2O",

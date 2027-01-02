@@ -35,3 +35,6 @@ htmlcov/
 .vscode/
 *.swp
 *~
+
+# Copyrighted papers and supporting data, kept locally only
+literature/
