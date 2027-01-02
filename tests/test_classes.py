@@ -223,3 +223,16 @@ def test_component_groups_and_uniquac_attributes():
     assert "UNIFAC" in eth.groups
     assert eth.uniquac_r > 0.0
     assert eth.uniquac_q > 0.0
+
+
+def test_results_with_arrays_can_be_compared():
+    """A generated ``==`` raised a ValueError for the arrays; results are compared by identity."""
+    import pvttool
+    from pvttool import activity, flash
+
+    a = np.array([0.5, 0.5])
+    for cls, n in ((pvttool.EOSResult, 4), (pvttool.VLEResult, 5), (pvttool.LLEResult, 5),
+                   (pvttool.SaturationResult, 4), (flash.VLLEResult, 10), (flash.PhaseEnvelope, 8),
+                   (pvttool.PartitionResult, 6), (activity.ActivityLLEResult, 7), (activity.SolidSolubility, 3)):
+        r, s = cls(*[a] * n), cls(*[a.copy()] * n)
+        assert r == r and r != s and r in [s, r], cls

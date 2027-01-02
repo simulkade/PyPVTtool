@@ -26,6 +26,15 @@ def _as_pka_array(pKa, name: str = "pKa") -> np.ndarray:
     return arr
 
 
+def _check_ampholyte_order(pka_base: float, pka_acid: float) -> None:
+    if pka_base > pka_acid:
+        raise ValueError(
+            f"neutral_fraction: ampholyte requires pKa_base <= pKa_acid (got {pka_base} > {pka_acid}). "
+            "Give the measured (macroscopic) constants: 'base' for cation -> neutral and 'acid' for "
+            "neutral -> anion, whichever group loses the proton (glycine: 2.34 and 9.60)"
+        )
+
+
 def _ln_neutral_fraction(pH, pKa, kind: str = "acid") -> np.ndarray:
     """Natural logarithm of the neutral fraction ``f_0(pH)`` (overflow/underflow-safe)."""
     if kind not in ("acid", "base", "ampholyte"):
@@ -58,20 +67,23 @@ def _ln_neutral_fraction(pH, pKa, kind: str = "acid") -> np.ndarray:
                     f"neutral_fraction: ampholyte mapping keys must be subset of {sorted(allowed)} "
                     f"(got {sorted(pKa.keys())})"
                 )
-            if not pKa:
-                raise ValueError("neutral_fraction: ampholyte mapping must specify 'base' and/or 'acid'")
-            if "base" in pKa and pKa["base"] is not None:
+            pka_b = pka_a = None
+            if pKa.get("base") is not None:
                 pka_b = np.sort(_as_pka_array(pKa["base"], "pKa['base']"))[::-1]
                 acc = zeros
                 for p in pka_b:
                     acc = acc + _LN10 * (p - pH_arr)
                     terms.append(acc)
-            if "acid" in pKa and pKa["acid"] is not None:
+            if pKa.get("acid") is not None:
                 pka_a = np.sort(_as_pka_array(pKa["acid"], "pKa['acid']"))
                 acc = zeros
                 for p in pka_a:
                     acc = acc + _LN10 * (pH_arr - p)
                     terms.append(acc)
+            if pka_b is None and pka_a is None:
+                raise ValueError("neutral_fraction: ampholyte mapping must specify 'base' and/or 'acid'")
+            if pka_b is not None and pka_a is not None:
+                _check_ampholyte_order(float(pka_b[0]), float(pka_a[0]))
         else:
             pka = _as_pka_array(pKa)
             if pka.size != 2:
@@ -80,11 +92,7 @@ def _ln_neutral_fraction(pH, pKa, kind: str = "acid") -> np.ndarray:
                     "or a mapping {'base': ..., 'acid': ...}"
                 )
             pka_base, pka_acid = float(pka[0]), float(pka[1])
-            if pka_base > pka_acid:
-                raise ValueError(
-                    f"neutral_fraction: ampholyte requires pKa_base <= pKa_acid "
-                    f"(got {pka_base} > {pka_acid})"
-                )
+            _check_ampholyte_order(pka_base, pka_acid)
             terms.append(_LN10 * (pka_base - pH_arr))
             terms.append(_LN10 * (pH_arr - pka_acid))
 
@@ -94,7 +102,7 @@ def _ln_neutral_fraction(pH, pKa, kind: str = "acid") -> np.ndarray:
 
 
 def neutral_fraction(pH, pKa, kind: str = "acid") -> np.ndarray:
-    """Fraction of the neutral (uncharged or zwitterionic) species at ``pH``.
+    """Fraction of the species without net charge (uncharged and zwitterionic together) at ``pH``.
 
     Parameters
     ----------
@@ -103,15 +111,20 @@ def neutral_fraction(pH, pKa, kind: str = "acid") -> np.ndarray:
     pKa : float, sequence of float, or mapping
         For ``kind="acid"`` or ``kind="base"``, a scalar or sequence of stepwise ``pKa`` values
         (for bases, conjugate-acid ``pKa`` values ``BH+ -> B + H+``).
-        For ``kind="ampholyte"``, either ``(pKa_base, pKa_acid)`` with ``pKa_base <= pKa_acid``
-        or a mapping ``{"base": ..., "acid": ...}``.
+        For ``kind="ampholyte"``, either ``(pKa_base, pKa_acid)`` or a mapping
+        ``{"base": ..., "acid": ...}``, of one or more values each.  These are the measured
+        (macroscopic) constants by the charge of the molecule, not by the group that loses the proton:
+        ``base`` for the steps from a cation to the neutral species and ``acid`` for those from the neutral
+        species to an anion.  Every ``base`` value is therefore at most the lowest ``acid`` value, also
+        for a zwitterion (glycine: ``(2.34, 9.60)``, its carboxyl group first).
     kind : {"acid", "base", "ampholyte"}, optional
         Ionization class (default: ``"acid"``).
 
     Returns
     -------
     np.ndarray
-        Neutral species fraction in ``[0, 1]``.
+        Neutral species fraction in ``[0, 1]``.  How it divides between the uncharged form and the
+        zwitterion does not follow from these constants.
     """
     return np.exp(_ln_neutral_fraction(pH, pKa, kind=kind))
 
@@ -132,6 +145,10 @@ def apparent_partition(
     With ``delta_log_K_ion`` (where ``K_ion = K_neutral * 10**delta_log_K_ion``, typically
     negative such as ``-3.5`` for octanol-water):
     ``D(pH) = K_neutral * (f_neutral + (1 - f_neutral) * 10**delta_log_K_ion)``.
+
+    For an ampholyte that forms a zwitterion (amino acids, fluoroquinolones), ``f_neutral`` includes the
+    zwitterion, so ``K_neutral`` has to be that of the two forms together, as measured at the isoelectric
+    point.  With the ``K`` of the uncharged form alone, such as a UNIFAC estimate, ``D`` is far too high.
 
     Parameters
     ----------
@@ -163,7 +180,8 @@ def apparent_solubility(S_neutral, pH, pKa, kind: str = "acid") -> np.ndarray:
 def apparent_air_water_partition(K_aw_neutral, pH, pKa, kind: str = "acid") -> np.ndarray:
     """pH-dependent apparent air-water partition coefficient ``D_aw(pH) = f_neutral * K_aw``.
 
-    Ions are treated as non-volatile.
+    Ions are treated as non-volatile.  A zwitterion is not volatile either, but counts as neutral here: see
+    :func:`apparent_partition`.
     """
     return np.asarray(K_aw_neutral, dtype=float) * neutral_fraction(pH, pKa, kind=kind)
 

@@ -213,6 +213,7 @@ def test_low_pressure_svoc_vapor_root(name, P):
     "n-Hexane", "Benzene", "Toluene", "Naphthalene",
     "Water", "Methanol", "Ethanol", "1-Octanol",
     "Phenol", "Aniline", "Ethyl acetate", "Acetone", "Benzoic acid",
+    "n-Butyric acid", "Octanoic Acid", "Triethylamine",
 ])
 def test_pure_vapor_pressure_and_liquid_density(name):
     c = Component.from_database(name)
@@ -318,3 +319,52 @@ def test_ecosystem_integration_flash_properties_and_volume_shift():
     vals, errs = partition_many([bz, Component.from_database("Phenol")], oct_, w, 298.15, th)
     assert len(vals) == 2 and all(e is None for e in errs)
     assert all(r is not None and math.isfinite(r.log10_K) for r in vals)
+
+
+# ---------------------------------------------------------------------------
+# 7. Corrections of Clapeyron.jl's table, and components without critical constants
+# ---------------------------------------------------------------------------
+
+def test_rows_corrected_from_haslam_2020():
+    """Table 4 of Haslam et al. (2020), which Clapeyron.jl's table misses or has wrong."""
+    tbl = saft_gamma_mie_parameters()
+    # COOH bonds to itself between its two H sites, so it forms dimers and no chains
+    assert tbl.assoc["COOH", "H", "COOH", "H"] == pytest.approx((6427.9, 0.8062e-30))
+    assert ("COOH", "H", "COOH", "e1") not in tbl.assoc
+    assert tbl.assoc["H2O", "H", "N", "e1"] == pytest.approx((2783.7, 15.536e-30))
+    for other, eps, lr in (("CH3", 462.18, None), ("CH2", 348.30, None), ("cCH2", 650.24, None),
+                           ("CH2OH", 440.99, None), ("OH", 260.99, None), ("H2O", 1481.3, 21.217),
+                           ("CO2", 100.58, 49.999)):
+        assert tbl.unlike[tuple(sorted(("N", other)))] == (eps, lr, None), other
+    assert tbl.unlike["[CH2][OCH2]", "[CH3][OCH2]"] == (286.27, None, None)
+    for gid in ("[CH3][OCH2]", "[CH2][OCH2]"):  # the ether oxygen alone
+        assert tbl.groups[gid].molarweight == pytest.approx(15.999, abs=1e-3)
+
+
+@needs_rdkit
+@pytest.mark.parametrize("smiles, names, x, T, P", [
+    (("CCCCCC", "CCCCCCCC"), ("n-Hexane", "n-Octane"), [0.5, 0.5], 380.0, 174340.9),
+    (("CCO", "O"), ("Ethanol", "Water"), [0.3, 0.7], 350.0, 62384.1),
+])
+def test_bubble_pressure_without_critical_constants(smiles, names, x, T, P):
+    """The critical constants only start the calculation, so an estimate must give the same result."""
+    th = ThermoModel(eos=saftgammamieeos)
+    comps = [saft_gamma_mie_component(s) for s in smiles]
+    assert all(math.isnan(c.Tc) for c in comps)
+    res = bubble_pressure(Mixture(comps, T, 1e5, x), th)
+    ref = bubble_pressure(Mixture(Component.from_database_array(list(names)), T, 1e5, x), th)
+    assert res.converged and res.P == pytest.approx(P, rel=1e-6)
+    assert res.P == pytest.approx(ref.P, rel=1e-7)
+
+
+@needs_rdkit
+def test_spinodal_scan_of_strongly_associating_compounds():
+    """At packing fractions above 0.65 the association kernel can be negative: these raised
+    ``math domain error``."""
+    Tc, Pc, omega = saftgammamieeos._estimate_critical(Component.from_database("Water"))
+    assert Tc == pytest.approx(673.9, abs=0.5) and Pc == pytest.approx(29.4e6, rel=0.01)
+    assert omega == pytest.approx(0.29, abs=0.01)
+    th = ThermoModel(eos=saftgammamieeos)
+    for name, Tr in (("Oxalic Acid", 0.6), ("Isobutyric acid", 0.8), ("Hydrazine", 0.8)):
+        c = Component.from_database(name)
+        assert eos_vapor_pressure(c, Tr * c.Tc, th) == pytest.approx(c.vapor_pressure(Tr * c.Tc), rel=0.25)

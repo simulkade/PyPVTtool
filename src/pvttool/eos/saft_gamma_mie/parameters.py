@@ -93,9 +93,11 @@ class SAFTGammaMieGroup:
         object.__setattr__(self, "sites", tuple(norm_sites))
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class SAFTGammaMieParameters:
     """SAFT-gamma-Mie group-contribution parameter table.
+
+    Tables are compared and hashed by identity, so that they can be keys of a cache.
 
     Parameters
     ----------

@@ -17,7 +17,7 @@ from pvttool.flash.stability import corners, feed_potential, run_trial
 _T, _P = -2, -1     # the places of ln T and ln P in a point of the curve
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class SaturationResult:
     """Result of bubble- or dew-point calculations.
 

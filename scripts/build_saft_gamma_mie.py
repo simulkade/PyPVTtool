@@ -88,10 +88,32 @@ GROUP_MW: dict[str, float] = {
     "cCHN": 27.0253,
     "cO": 15.9994,
     "cyO": 15.9994,
-    "[CH3][OCH2]": 15.0345,
-    "[CH2][OCH2]": 14.0266,
+    # The ether oxygen alone; its CH3 and CH2 neighbours are groups of their own
+    "[CH3][OCH2]": 15.9994,
+    "[CH2][OCH2]": 15.9994,
     "CH2OE": 14.0266,
 }
+
+# Corrections to Clapeyron.jl's tables, from Table 4 of Haslam et al. (J. Chem. Eng. Data 2020, 65,
+# 5862-5890) and its parameter workbook.  Clapeyron.jl (0.6.32) lacks these rows, and has the
+# self-association of COOH between H and e1, which allows chains, where the paper has H-H: dimers only.
+# Unlike energies [K] and repulsive exponents (None: the combining rule)
+HASLAM_UNLIKE: dict[tuple[str, str], tuple[float, float | None]] = {
+    ("N", "CH3"): (462.18, None),
+    ("N", "CH2"): (348.30, None),
+    ("N", "cCH2"): (650.24, None),
+    ("N", "CH2OH"): (440.99, None),
+    ("N", "OH"): (260.99, None),
+    ("N", "H2O"): (1481.3, 21.217),
+    ("N", "CO2"): (100.58, 49.999),
+    ("[CH3][OCH2]", "[CH2][OCH2]"): (286.27, None),
+}
+# Association energies [K] and bonding volumes [m^3]
+HASLAM_ASSOC: dict[tuple[str, str, str, str], tuple[float, float]] = {
+    ("COOH", "H", "COOH", "H"): (6427.9, 8.062e-31),
+    ("H2O", "H", "N", "e1"): (2783.7, 1.5536e-29),
+}
+WRONG_ASSOC = [("COOH", "H", "COOH", "e1")]
 
 # Curated priority-ordered SMARTS patterns (most specific multi-atom groups first).
 # Excludes glycol-ether composite groups ([CH3][OCH2], [CH2][OCH2], CH2OE) whose
@@ -284,6 +306,11 @@ def main() -> None:
                 key = (a, b) if a <= b else (b, a)
                 unlike_dict[key] = dict(val)
 
+    for (a, b), (eps_u, lr_u) in HASLAM_UNLIKE.items():
+        unlike_dict[(a, b) if a <= b else (b, a)] = (
+            {"epsilon": eps_u} if lr_u is None else {"epsilon": eps_u, "lambda_r": lr_u}
+        )
+
     unlike = [
         {"id1": a, "id2": b, **val}
         for (a, b), val in sorted(unlike_dict.items())
@@ -310,6 +337,10 @@ def main() -> None:
                 key = (*p1, *p2) if p1 <= p2 else (*p2, *p1)
                 assoc_dict[key] = (eps_a, bv)
 
+    for key in WRONG_ASSOC:
+        assoc_dict.pop(key, None)
+    assoc_dict.update(HASLAM_ASSOC)
+
     assoc = [
         {"id1": g1, "site1": s1, "id2": g2, "site2": s2, "epsilon_assoc": eps_a, "bondvol": bv}
         for (g1, s1, g2, s2), (eps_a, bv) in sorted(assoc_dict.items())
@@ -327,8 +358,9 @@ def main() -> None:
             "Papaioannou, V.; Lafitte, T.; Avendano, C.; Adjiman, C. S.; Jackson, G.; Muller, E. A.; Galindo, A. J. Chem. Phys. 2014, 140, 054107.",
             "Dufal, S.; Papaioannou, V.; Sadeqzadeh, M.; Pogiatzis, T.; Chremos, A.; Adjiman, C. S.; Jackson, G.; Galindo, A. J. Chem. Eng. Data 2014, 59, 3272-3288.",
             "Dufal, S.; Lafitte, T.; Haslam, A. J.; Galindo, A.; Clark, G. N. I.; Vega, C.; Jackson, G. Mol. Phys. 2015, 113, 948-984.",
+            "Haslam, A. J.; Gonzalez-Perez, A.; Di Lecce, S.; Khalit, S. H.; Perdomo, F. A.; Kournopoulos, S.; Kohns, M.; Lindeboom, T.; Wehbe, M.; Febra, S.; Jackson, G.; Adjiman, C. S.; Galindo, A. J. Chem. Eng. Data 2020, 65, 5862-5890.",
         ],
-        "license": "Adapted from Clapeyron.jl and GCIdentifier.jl (MIT).",
+        "license": "Adapted from Clapeyron.jl and GCIdentifier.jl (MIT), with corrections from Haslam et al. (2020).",
         "smarts_order": smarts_order,
         "groups": groups,
         "unlike": unlike,

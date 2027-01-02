@@ -31,7 +31,7 @@ from pvttool._constants import R
 from pvttool.classes.component import Component
 from pvttool.eos.cpa import CPAParameters, cpa_model
 from pvttool.classes.thermo_model import ThermoModel
-from pvttool.eos.psrk import eos_vapor_pressure
+from pvttool.eos import eos_vapor_pressure
 from pvttool.volume import saturated_liquid_volume
 
 DATA_DIR = ROOT / "src" / "pvttool" / "data"
@@ -44,8 +44,13 @@ SOURCES = [
     ("CPA_like.csv", "CPA_assoc.csv", "Clapeyron.jl CPA (Kontogeorgis et al. / DTU CERE)"),
 ]
 
-# Protected baseline: existing 14 verified entries kept verbatim.
-BASELINE = json.loads(CPA_PATH.read_text(encoding="utf-8"))["constants"]
+# Protected baseline: the 14 verified entries from the literature, kept verbatim.  Entries of an earlier run
+# of this script are left out, so that they are built again.
+BASELINE = {
+    cas: entry
+    for cas, entry in json.loads(CPA_PATH.read_text(encoding="utf-8"))["constants"].items()
+    if entry.get("source") not in {source for _, _, source in SOURCES}
+}
 
 # Explicit alias mapping for Clapeyron names where synonyms differ.
 EXTRA_ALIASES = {

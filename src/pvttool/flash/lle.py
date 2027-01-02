@@ -15,7 +15,7 @@ from pvttool.flash._split import split
 from pvttool.flash.stability import feed_potential, lle_trials
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class LLEResult:
     """Result of :func:`lle_flash`.
 

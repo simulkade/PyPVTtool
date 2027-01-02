@@ -27,7 +27,7 @@ _LINE = np.concatenate([np.logspace(-6, -1, 16)[:-1], np.linspace(0.1, 0.9, 41)[
                         1.0 - np.logspace(-1, -12, 12)])
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class ActivityLLEResult:
     """Result of :func:`activity_lle_flash`.
 
@@ -57,7 +57,7 @@ class ActivityLLEResult:
     gamma2: np.ndarray
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class SolidSolubility:
     """Result of :func:`solid_solubility`.
 
@@ -446,6 +446,17 @@ def _lle_flash(T, z, components, model, bip, tol: float = 1e-10,
     return ActivityLLEResult(x1, x2, float(beta), True, not why, gamma1, gamma2), why
 
 
+def _ln_fugacity_ratio(solute, T: float, dCp, caller: str) -> float:
+    """``ln(f_S / f_L)`` of the solute from its melting data; an error where they do not give it."""
+    if isinstance(solute, Component):
+        ln_f = solute.solid_fugacity_ratio(T, dCp=dCp)
+        if math.isfinite(ln_f):  # 0 above Tm, where dH_fus is not needed
+            return ln_f
+    raise ValueError(
+        f"{caller}: provide ln_f (0 for a liquid), or a Component with finite Tm and dH_fus"
+    )
+
+
 def solid_solubility(
     T: float,
     solute,
@@ -520,12 +531,7 @@ def solid_solubility(
         s = s / float(s.sum())
 
     if ln_f is None:
-        if isinstance(solute, Component) and math.isfinite(solute.Tm) and math.isfinite(solute.dH_fus):
-            ln_f = solute.solid_fugacity_ratio(T, dCp=dCp)
-        else:
-            raise ValueError(
-                "solid_solubility: provide ln_f (or a Component with finite Tm and dH_fus)"
-            )
+        ln_f = _ln_fugacity_ratio(solute, T, dCp, "solid_solubility")
     ln_f = float(ln_f)
     if not (math.isfinite(ln_f) and ln_f <= 0.0):
         raise ValueError(f"solid_solubility: ln_f = {ln_f} must be finite and <= 0")

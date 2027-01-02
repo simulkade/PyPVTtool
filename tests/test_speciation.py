@@ -115,6 +115,13 @@ def test_validation_errors():
         neutral_fraction(7.0, 4.0, kind="zwitter")
     with pytest.raises(ValueError, match="pKa_base <= pKa_acid"):
         neutral_fraction(7.0, (9.0, 3.0), kind="ampholyte")
+    # the mapping left out the zwitterion, the main species here, and gave 9.1e-4
+    for pka in ({"base": 9.0, "acid": 4.0}, {"base": [2.0, 9.0], "acid": 4.0}, {"base": 9.0, "acid": [4.0, 10.0]}):
+        with pytest.raises(ValueError, match="pKa_base <= pKa_acid"):
+            neutral_fraction(7.0, pka, kind="ampholyte")
+    for pka in ({}, {"base": None, "acid": None}):
+        with pytest.raises(ValueError, match="must specify"):
+            neutral_fraction(7.0, pka, kind="ampholyte")
     with pytest.raises(ValueError, match="2-element"):
         neutral_fraction(7.0, [2.0, 4.0, 6.0], kind="ampholyte")
     with pytest.raises(ValueError, match="unknown kind"):

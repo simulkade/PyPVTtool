@@ -216,7 +216,9 @@ with attributes `z_liq`, `z_vap`, `Z`, `fugacity`, and residual properties `HR`,
 | `gamma_phi` | Not an equation of state, but used as one: `thermo.activity_model` for the liquid, an ideal gas for the vapor |
 
 `gcpcsafteos` finds the groups from `Component.smiles` with RDKit (`pip install 'pvttool[groups]'`). A component that the
-groups do not cover (water, methanol) takes its own PC-SAFT parameters, with a `RuntimeWarning`.
+groups do not cover (methanol, methane, carbon dioxide, acetic acid) takes its own PC-SAFT parameters, with a
+`RuntimeWarning`. Water has a group of its own, `H2O`, but no fitted interactions with the other groups: their kij
+is 0, without a warning.
 
 `gamma_phi` is for low pressure, and for components below their critical temperatures (else a `ValueError`). Its ideal
 gas is wrong for carboxylic acids. `ppr78eos` raises a `ValueError` for a component without groups, or a pair of groups without

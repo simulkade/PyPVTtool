@@ -10,6 +10,7 @@ import numpy as np
 from pvttool.classes.mixture import Mixture
 from pvttool.classes.thermo_model import ThermoModel
 from pvttool.eos.psrk import psrkeos
+from pvttool.eos.result import EOSResult
 
 __all__ = ["eos_vapor_pressure", "fugacity_coefficient_infinite_dilution"]
 
@@ -21,6 +22,57 @@ def _phis(mixture: Mixture, thermo: ThermoModel) -> tuple[np.ndarray, np.ndarray
     rl = tl.eos(mixture, tl)
     rv = tv.eos(mixture, tv)
     return rl.fugacity, rv.fugacity, rl.z_liq, rl.z_vap
+
+
+def _liquid_result(mixture: Mixture, thermo: ThermoModel, *, compute_residuals: bool = False) -> EOSResult:
+    """The equation of state's result for a liquid.
+
+    With ``phase="liquid"`` an equation of state takes its smallest root, which is the vapour's where
+    there is no other.
+
+    Raises
+    ------
+    ValueError
+        If the only root is a vapour's.
+    """
+    tl = dataclasses.replace(thermo, phase="liquid", compute_fugacity=True, compute_residuals=compute_residuals)
+    res = tl.eos(mixture, tl)
+    if abs(res.z_vap - res.z_liq) < 1e-9 and not _single_root_is_liquid(mixture, thermo, res.z_liq):
+        names = ", ".join(str(getattr(c, "name", c))
+                          for c, x in zip(mixture.components, mixture.mole_fraction) if x > 0.0)
+        raise ValueError(
+            f"the equation of state has no liquid of {names} at T = {mixture.temperature:.6g} K and "
+            f"P = {mixture.pressure:.6g} Pa, only a vapour (Z = {res.z_liq:.4g}); use a higher pressure"
+        )
+    return res
+
+
+def _single_root_is_liquid(mixture: Mixture, thermo: ThermoModel, Z: float) -> bool:
+    from pvttool.flash._fluid import Fluid
+
+    fluid = Fluid(mixture, thermo)
+    if not np.all(np.isfinite(fluid.Tc / fluid.Pc)):
+        return True  # no critical constants to tell by
+    return bool(fluid.is_liquid(fluid.z, Z, fluid.T, fluid.P))
+
+
+def _pure_liquid_result(component, T: float, P: float, thermo: ThermoModel) -> tuple[EOSResult, float]:
+    """The result, with residual properties, for a pure liquid at ``P``, or at its vapour pressure where
+    that is higher, and the pressure used.
+
+    The two pressures differ for a volatile solute, whose reference state, the pure liquid, does not
+    exist at ``P``.  Compare fugacities then, ``phi P``, not fugacity coefficients.
+    """
+    mix = Mixture([component], T, P, np.array([1.0]))
+    phi_l, phi_v, z_l, z_v = _phis(mix, thermo)
+    if abs(z_v - z_l) < 1e-9:
+        stable = _single_root_is_liquid(mix, thermo, z_l)
+    else:
+        stable = phi_l[0] <= phi_v[0]
+    if not stable:
+        P = max(P, eos_vapor_pressure(component, T, thermo))
+        mix.pressure = P
+    return _liquid_result(mix, thermo, compute_residuals=True), P
 
 
 def eos_vapor_pressure(
@@ -92,6 +144,8 @@ def fugacity_coefficient_infinite_dilution(
 
     The solute's fugacity is then ``x phi P``; with an ideal gas over the
     liquid, its gas/liquid partition coefficient is ``phi P v_liquid / (R T)``.
+    It is not checked that the solvent is a liquid: where the equation has only a vapour or a
+    supercritical fluid at ``T`` and ``P``, the value is for that.
     """
     thermo = thermo or ThermoModel(eos=psrkeos)
     xs = np.asarray(x_solvent, dtype=float)

@@ -28,8 +28,14 @@ def _pure_ln_phi(rho: float, iso: _Isotherm, P: float) -> float:
     return float(iso.dphi_dn(rho)[0][0]) - math.log(_RHO_CONV * P / (rho * R * iso.T))
 
 
+#: Largest packing fraction scanned for the liquid spinodal, and the upper end of its last bracket.  From
+#: about 0.65 the density polynomial of the association kernel can be negative, where the association
+#: equations have no solution; the liquid spinodal is well below that.
+_ETA_SCAN, _ETA_BRACKET = 0.60, 0.62
+
+
 def _spinodal_bracket(iso: _Isotherm) -> tuple[float, float, float, float] | None:
-    eta_hi_grid = min(0.68, 0.90 * iso.eta_max)
+    eta_hi_grid = min(_ETA_SCAN, 0.90 * iso.eta_max)
     grid = np.linspace(1e-5, eta_hi_grid, 64)
 
     def df(eta: float) -> float:
@@ -45,7 +51,7 @@ def _spinodal_bracket(iso: _Isotherm) -> tuple[float, float, float, float] | Non
     else:
         eta_sV = float(brentq(df, float(grid[i0 - 1]), float(grid[i0]), xtol=1e-11, rtol=1e-11))
     if i1 == len(grid) - 1:
-        eta_hi = min(0.72, 0.97 * iso.eta_max)
+        eta_hi = min(_ETA_BRACKET, 0.97 * iso.eta_max)
         if df(eta_hi) <= 0.0:
             return None
         eta_sL = float(brentq(df, float(grid[i1]), eta_hi, xtol=1e-11, rtol=1e-11))
