@@ -3,10 +3,20 @@
 import numpy as np
 import pytest
 
-from pvttool import (BIP, Component, ThermoModel, add_components, add_mixture, bubble_pressure, phase_envelope,
-                     ppr78_kij, ppr78eos, pr78eos, vle_flash)
+from pvttool import (
+    BIP,
+    Component,
+    Mixture,
+    ThermoModel,
+    bubble_pressure,
+    phase_envelope,
+    ppr78eos,
+    pr78eos,
+    vle_flash,
+)
 from pvttool._constants import R
 from pvttool.classes.component import _identifiers
+from pvttool.eos import ppr78_kij
 
 TH = ThermoModel(eos=ppr78eos)
 
@@ -24,7 +34,7 @@ def test_kij_against_thermo():
         except ValueError:
             continue
         done += 1
-        expected = table.PPR78_kij(T, a.unifac_groups["E-PPR78"], b.unifac_groups["E-PPR78"], a.Tc, a.Pc,
+        expected = table.PPR78_kij(T, a.groups["E-PPR78"], b.groups["E-PPR78"], a.Tc, a.Pc,
                                    a.acentric_factor, b.Tc, b.Pc, b.acentric_factor, version="extended")
         assert k[0, 1] == pytest.approx(expected, rel=1e-5, abs=1e-9)
         assert k[1, 0] == pytest.approx(k[0, 1], rel=1e-10)
@@ -32,27 +42,30 @@ def test_kij_against_thermo():
 
 
 def test_it_is_pr78_with_the_predicted_kij():
-    c = add_components(["Methane", "Carbon dioxide", "n-Decane"])
+    c = Component.from_database_array(["Methane", "Carbon dioxide", "n-Decane"])
     z, T = [0.5, 0.3, 0.2], 340.0
     bip = BIP(3)
     bip.eos_cons = ppr78_kij(c, T)
-    a = ppr78eos(add_mixture(c, T, 5e6, z), TH)
-    b = pr78eos(add_mixture(c, T, 5e6, z, bip), ThermoModel(eos=pr78eos))
-    assert a[2] == pytest.approx(b[2], rel=1e-12)
-    assert abs(a[3] - b[3]) > 1.0          # the enthalpy has the temperature derivative of kij
+    a = ppr78eos(Mixture(c, T, 5e6, z), TH)
+    b = pr78eos(Mixture(c, T, 5e6, z, bip), ThermoModel(eos=pr78eos))
+    assert a.fugacity == pytest.approx(b.fugacity, rel=1e-12)
+    assert abs(a.HR - b.HR) > 1.0          # the enthalpy has the temperature derivative of kij
 
 
-@pytest.mark.parametrize("phase", [1, 2])
+@pytest.mark.parametrize("phase", ["liquid", "vapor"])
 def test_enthalpy_is_the_derivative_of_the_fugacities(phase):
-    c = add_components(["Methane", "Carbon dioxide", "n-Decane", "Water"])
+    c = Component.from_database_array(["Methane", "Carbon dioxide", "n-Decane", "Water"])
     z, T, h = np.array([0.5, 0.3, 0.15, 0.05]), 350.0, 0.05
     th = ThermoModel(eos=ppr78eos, phase=phase)
 
     def g(t):
-        return z @ np.log(ppr78eos(add_mixture(c, t, 3e6, z), th)[2])
+        return z @ np.log(ppr78eos(Mixture(c, t, 3e6, z), th).fugacity)
 
-    HR = ppr78eos(add_mixture(c, T, 3e6, z), th)[3]
-    assert HR == pytest.approx(-R * T**2 * (g(T + h) - g(T - h)) / (2 * h), rel=1e-5)
+    with pytest.warns(RuntimeWarning, match=r"\|kij\| exceeds 1\.0"):
+        HR = ppr78eos(Mixture(c, T, 3e6, z), th).HR
+        g_hi = g(T + h)
+        g_lo = g(T - h)
+    assert HR == pytest.approx(-R * T**2 * (g_hi - g_lo) / (2 * h), rel=1e-5)
 
 
 def test_predicted_kij_are_near_the_fitted_ones():
@@ -64,37 +77,38 @@ def test_predicted_kij_are_near_the_fitted_ones():
     for key, k in _database()["PR"].items():
         if set(key.split()) <= groups:
             try:
-                d.append(k - ppr78_kij(add_components(key.split()), 300.0)[0, 1])
+                d.append(k - ppr78_kij(Component.from_database_array(key.split()), 300.0)[0, 1])
             except ValueError:
                 pass
     assert len(d) > 100
     assert np.median(np.abs(d)) < 0.015
 
 
+@pytest.mark.slow
 def test_flash_and_envelope():
-    gas = add_components(["Methane", "Ethane", "Propane", "Nitrogen", "Carbon dioxide"])
-    mix = add_mixture(gas, 200.0, 3e6, [0.85, 0.06, 0.04, 0.02, 0.03])
-    y, x, V = vle_flash(mix, TH)
-    assert 0 < V < 1 and y[0] > x[0]
+    gas = Component.from_database_array(["Methane", "Ethane", "Propane", "Nitrogen", "Carbon dioxide"])
+    mix = Mixture(gas, 200.0, 3e6, [0.85, 0.06, 0.04, 0.02, 0.03])
+    vle = vle_flash(mix, TH)
+    assert 0 < vle.beta_v < 1 and vle.y[0] > vle.x[0]
     e = phase_envelope(mix, TH)
     assert e.complete and e.critical_point is not None
 
 
 def test_missing_groups_and_parameters():
     with pytest.raises(ValueError, match="'Ethanol' has no groups"):
-        ppr78_kij(add_components(["Ethanol", "Methane"]), 300.0)
+        ppr78_kij(Component.from_database_array(["Ethanol", "Methane"]), 300.0)
     with pytest.raises(ValueError, match="no interaction parameters for"):      # zeros in thermo
-        ppr78_kij(add_components(["Ethylene", "Acetylene"]), 300.0)
+        ppr78_kij(Component.from_database_array(["Ethylene", "Acetylene"]), 300.0)
 
 
 def test_a_single_component_needs_no_groups():
-    c = add_components(["Ethanol"])
-    a = bubble_pressure(add_mixture(c, 350.0, 1e5), TH)[0]
-    assert a == pytest.approx(bubble_pressure(add_mixture(c, 350.0, 1e5), ThermoModel(eos=pr78eos))[0], rel=1e-9)
+    c = Component.from_database_array(["Ethanol"])
+    a = bubble_pressure(Mixture(c, 350.0, 1e5), TH).P
+    assert a == pytest.approx(bubble_pressure(Mixture(c, 350.0, 1e5), ThermoModel(eos=pr78eos)).P, rel=1e-9)
 
 
 def test_extreme_kij_warns():
-    pair = add_components(["2-Methylpropane", "2-Butyne"])
+    pair = Component.from_database_array(["2-Methylpropane", "2-Butyne"])
     with pytest.warns(RuntimeWarning, match=r"\|kij\| exceeds 1\.0"):
         k = ppr78_kij(pair, 400.0)
     assert abs(k[0, 1]) > 1.0
@@ -102,7 +116,7 @@ def test_extreme_kij_warns():
 
 @pytest.mark.parametrize("T", [0.0, -50.0, np.nan, np.inf])
 def test_non_positive_temperature_raises(T):
-    pair = add_components(["Methane", "Ethane"])
+    pair = Component.from_database_array(["Methane", "Ethane"])
     with pytest.raises(ValueError, match="temperature must be positive"):
         ppr78_kij(pair, T)
 
@@ -111,6 +125,6 @@ def test_zero_A_nonzero_B_guard(monkeypatch):
     from pvttool.eos import ppr78
 
     monkeypatch.setattr(ppr78, "_table", lambda: (frozenset({"CH4", "CO2"}), {("CH4", "CO2"): (0.0, 12.0), ("CO2", "CH4"): (0.0, 12.0)}))
-    pair = add_components(["Methane", "Carbon dioxide"])
+    pair = Component.from_database_array(["Methane", "Carbon dioxide"])
     with pytest.raises(ValueError, match="A=0, B=12.0"):
         ppr78._groups(pair)

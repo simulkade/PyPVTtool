@@ -53,13 +53,17 @@ class BinarySolubility:
     state: str
 
 
-def solid_fugacity_ratio(T, Tm, dH_fus, dCp=0.0) -> np.ndarray:
+def solid_fugacity_ratio(T, Tm, dH_fus, dCp: float | str = 0.0) -> np.ndarray:
     """ln of the solid/liquid fugacity ratio of a pure component, ``ln(f_S / f_L)`` [-]: the
     ``ln_f`` of :func:`binary_solubility`.  It is the logarithm, not the ratio itself.
 
+    For numeric ``dCp``:
     ``-(dH_fus/R) (1/T - 1/Tm) + (dCp/R) (Tm/T - 1 - ln(Tm/T))`` below the melting point, and 0
     at and above it, where the component is a liquid.  The effect of pressure and solid-solid
     transitions are left out.
+
+    For ``dCp="entropy"`` (Yalkowsky / Walden approximation ``dCp = dS_fus = dH_fus / Tm``):
+    ``-(dH_fus / (R Tm)) ln(Tm / T)``, which is strictly ``<= 0`` for all ``0 < T < Tm``.
 
     Parameters
     ----------
@@ -68,10 +72,11 @@ def solid_fugacity_ratio(T, Tm, dH_fus, dCp=0.0) -> np.ndarray:
     dH_fus : array_like
         Enthalpy of fusion at ``Tm`` [J/mol].  If it is not known, Walden's rule estimates it
         for rigid organic molecules: ``56.5 * Tm``.
-    dCp : array_like, optional
-        Heat capacity of the liquid less that of the solid [J/(mol K)], taken as constant.
-        A very large constant ``dCp`` (e.g. ``dCp > dH_fus / Tm``) can yield an unphysical
-        positive ``ln(f_S / f_L)`` below ``Tm``; a ``RuntimeWarning`` is emitted in that case.
+    dCp : array_like or {"entropy"}, optional
+        Heat capacity of the liquid less that of the solid [J/(mol K)], taken as constant, or
+        ``"entropy"`` to set ``dCp = dH_fus / Tm``.  A very large constant numeric ``dCp``
+        (e.g. ``dCp > dH_fus / Tm``) can yield an unphysical positive ``ln(f_S / f_L)`` below
+        ``Tm``; a ``RuntimeWarning`` is emitted in that case.
 
     Returns
     -------
@@ -81,8 +86,22 @@ def solid_fugacity_ratio(T, Tm, dH_fus, dCp=0.0) -> np.ndarray:
     Raises
     ------
     ValueError
-        If a temperature is not positive or ``dH_fus`` is negative.
+        If a temperature is not positive, ``dH_fus`` is negative, or ``dCp`` is an unknown string.
     """
+    if isinstance(dCp, str):
+        if dCp != "entropy":
+            raise ValueError(
+                f"solid_fugacity_ratio: unknown dCp option {dCp!r}; expected a number or 'entropy'"
+            )
+        T, Tm, dH_fus = (np.asarray(v, dtype=float) for v in (T, Tm, dH_fus))
+        if np.any(T <= 0) or np.any(Tm <= 0):
+            raise ValueError("solid_fugacity_ratio: temperatures must be positive [K]")
+        if np.any(dH_fus < 0):
+            raise ValueError("solid_fugacity_ratio: dH_fus must not be negative")
+        with np.errstate(invalid="ignore", divide="ignore"):
+            ln_f = -(dH_fus / (R * Tm)) * np.log(Tm / T)
+        return np.where(T >= Tm, 0.0, ln_f)
+
     T, Tm, dH_fus, dCp = (np.asarray(v, dtype=float) for v in (T, Tm, dH_fus, dCp))
     if np.any(T <= 0) or np.any(Tm <= 0):
         raise ValueError("solid_fugacity_ratio: temperatures must be positive [K]")
@@ -99,6 +118,38 @@ def solid_fugacity_ratio(T, Tm, dH_fus, dCp=0.0) -> np.ndarray:
             stacklevel=2,
         )
     return out
+
+
+def solid_vapor_pressure(T, p_liquid, Tm, dH_fus, dCp: float | str = 0.0) -> np.ndarray:
+    """Sublimation (solid) vapor pressure [Pa] from subcooled liquid vapor pressure.
+
+    ``P_sat,S(T) = P_sat,L(T) * (f_S / f_L)`` below ``Tm``, and ``P_sat,L(T)`` at and above ``Tm``.
+
+    Parameters
+    ----------
+    T : array_like
+        Temperature [K].
+    p_liquid : array_like
+        Pure (subcooled) liquid vapor pressure [Pa] at ``T``.
+    Tm, dH_fus : array_like
+        Melting temperature [K] and enthalpy of fusion [J/mol].
+    dCp : array_like or {"entropy"}, optional
+        Passed to :func:`solid_fugacity_ratio`.
+
+    Returns
+    -------
+    np.ndarray
+        Solid vapor pressure [Pa].
+
+    Raises
+    ------
+    ValueError
+        If any ``p_liquid`` is negative, or arguments to :func:`solid_fugacity_ratio` are invalid.
+    """
+    p_liq = np.asarray(p_liquid, dtype=float)
+    if np.any(p_liq < 0):
+        raise ValueError("solid_vapor_pressure: p_liquid must not be negative")
+    return p_liq * np.exp(solid_fugacity_ratio(T, Tm, dH_fus, dCp=dCp))
 
 
 def _ln_a(ln_gamma, x1, x2=None):

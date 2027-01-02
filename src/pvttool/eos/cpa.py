@@ -21,10 +21,11 @@ from scipy.optimize import brentq
 from pvttool._constants import OMEGA_A_SRK, OMEGA_B_SRK, R
 from pvttool._jet import Jet2, jet_exp, jet_outer, jet_sqrt
 from pvttool.classes.mixture import Mixture
-from pvttool.classes.thermo_model import ThermoModel
+from pvttool.classes.thermo_model import Phase, ThermoModel
 from pvttool.eos._association import BONDING_PAIRS, SCHEMES, has_donor, lookup_cross_assoc, solve_unbonded
-from pvttool.eos._cubic import PROPERTIES, SRK, coefficients, polish, soave_alpha
+from pvttool.eos._cubic import SRK, coefficients, polish, soave_alpha
 from pvttool.eos._roots import DensityRootError, select_z_roots
+from pvttool.eos.result import EOSResult
 
 _DATA = Path(__file__).parent.parent / "data" / "cpa.json"
 
@@ -337,10 +338,10 @@ def _find_liquid_root(
 
     lo = 0.0
     xi = hi
-    tol_f = 1e-12 * max(P_spec, 1.0)
+    tol_f = 1e-12 * P_spec if P_spec > 0.0 else 1e-12
     for _ in range(80):
         f, df = _eval_xi(xi, P_spec, T, a, b, w_a, D0_a, ww_a)
-        if abs(f) <= tol_f or (lo > 0.0 and hi - lo <= 1e-14 * max(xi, 1.0)):
+        if abs(f) <= tol_f or (lo > 0.0 and hi - lo <= 1e-12 * xi):
             return xi
         if df > 0.0:
             if f > 0.0:
@@ -355,7 +356,7 @@ def _find_liquid_root(
             else:
                 if not (0.0 < cand < hi):
                     cand = 0.5 * xi
-            if abs(cand - xi) <= 1e-14 * max(xi, 1.0):
+            if abs(cand - xi) <= 1e-12 * xi:
                 return cand
             xi = cand
         else:
@@ -394,11 +395,11 @@ def _find_vapor_root(
     """Safeguarded Newton solver for the vapor root in ``xi = b / v in (0, xi_max)``."""
     lo = 0.0
     hi = xi_max
-    xi = min(max(b * P_spec / (R * T), 1e-15), 0.5 * xi_max)
-    tol_f = 1e-12 * max(P_spec, 1.0)
+    xi = min(max(b * P_spec / (R * T), 1e-30), 0.5 * xi_max)
+    tol_f = 1e-12 * P_spec if P_spec > 0.0 else 1e-12
     for _ in range(80):
         f, df = _eval_xi(xi, P_spec, T, a, b, w_a, D0_a, ww_a)
-        if abs(f) <= tol_f or (lo > 0.0 and hi - lo <= 1e-14 * max(xi, 1.0)):
+        if abs(f) <= tol_f or (lo > 0.0 and hi - lo <= 1e-12 * xi):
             return xi
         if df > 0.0:
             if f < 0.0:
@@ -412,7 +413,7 @@ def _find_vapor_root(
             else:
                 if not (lo < cand < hi):
                     cand = 0.5 * (lo + hi)
-            if abs(cand - xi) <= 1e-14 * max(xi, 1.0):
+            if abs(cand - xi) <= 1e-12 * xi:
                 return cand
             xi = cand
         else:
@@ -434,7 +435,7 @@ def _find_vapor_root(
                     return None
                 return float(brentq(
                     lambda z: _eval_xi(z, P_spec, T, a, b, w_a, D0_a, ww_a)[0],
-                    lo, xi_spin, xtol=1e-13, rtol=1e-13,
+                    lo, xi_spin, xtol=1e-300, rtol=1e-12,
                 ))
     return xi
 
@@ -454,7 +455,7 @@ def _solve_roots_xi(
     xi_V = _find_vapor_root(P_spec, T, a, b, w_a, D0_a, ww_a, xi_max)
 
     # Extra safeguard: verify we did not skip a narrow spinodal loop below xi_L.
-    if xi_L is not None and (xi_V is None or abs(xi_V - xi_L) <= 1e-9 * max(xi_L, 1.0)):
+    if xi_L is not None and (xi_V is None or abs(xi_V - xi_L) <= 1e-9 * xi_L):
         xi_mid = 0.5 * xi_L
         if xi_mid > 0.0:
             _, df_mid = _eval_xi(xi_mid, P_spec, T, a, b, w_a, D0_a, ww_a)
@@ -470,7 +471,7 @@ def _solve_roots_xi(
                     if f_spin >= 0.0:
                         xi_V = float(brentq(
                             lambda z: _eval_xi(z, P_spec, T, a, b, w_a, D0_a, ww_a)[0],
-                            0.0, xi_spin, xtol=1e-13, rtol=1e-13,
+                            0.0, xi_spin, xtol=1e-300, rtol=1e-12,
                         ))
                 except ValueError:
                     pass
@@ -509,7 +510,7 @@ def _evaluate_cpa(
     bip = mixture.bip
     a0, bi, c1, Tc, eps, beta, schemes = _component_params(components)
     alpha = soave_alpha(c1, Tc)
-    need_dT = thermo.residual_switch == 1
+    need_dT = thermo.compute_residuals
 
     b = float(x @ bi)
     if not need_dT:
@@ -547,7 +548,7 @@ def _evaluate_cpa(
         if z_liq < z_vap:
             z = float(polish(z_liq, *c))
             z_liq = z if B < z < z_vap else z_liq
-        Z = z_liq if thermo.phase == 1 else z_vap
+        Z = z_liq if thermo.phase == "liquid" else z_vap
         v = Z * R * T / P_spec
         X_all = np.ones(m_tot, dtype=float)
         h = 0.0
@@ -563,7 +564,7 @@ def _evaluate_cpa(
         D0_a = D0[np.ix_(active, active)]
         ww_a = np.outer(w_a, w_a)
         z_liq, z_vap = _solve_roots_xi(P_spec, T, a, b, w_a, D0_a, ww_a)
-        Z = z_liq if thermo.phase == 1 else z_vap
+        Z = z_liq if thermo.phase == "liquid" else z_vap
         v = Z * R * T / P_spec
         X_a, h, dX_dv, M_mat = _solve_association(v, b, w_a, D0_a, ww_a, need_dX_dv=need_dT)
         X_all = np.ones(m_tot, dtype=float)
@@ -575,7 +576,7 @@ def _evaluate_cpa(
         D2_a = D2[np.ix_(active, active)] if need_dT else None
 
     fugacity = np.zeros(len(components), dtype=float)
-    if thermo.fugacity_switch == 1:
+    if thermo.compute_fugacity:
         ln1pbv = math.log(1.0 + b / v)
         if a != 0.0:
             da_dn = 2.0 * (aij @ x)
@@ -597,8 +598,12 @@ def _evaluate_cpa(
         fugacity = np.exp(ln_phi_srk + ln_phi_ass - math.log(Z))
 
     if not need_dT:
-        props = dict.fromkeys(PROPERTIES, float("nan"))
-        return z_liq, z_vap, fugacity, props["HR"], props, comp_idx, mult, X_all
+        return EOSResult(
+            z_liq=float(z_liq),
+            z_vap=float(z_vap),
+            Z=float(Z),
+            fugacity=fugacity,
+        ), comp_idx, mult, X_all
 
     # Exact residual properties from F = F_srk + F_ass and its temperature/volume derivatives.
     T_j = Jet2(T, 1.0, 0.0)
@@ -639,18 +644,28 @@ def _evaluate_cpa(
     VR = R * T * (Z - 1.0) / P_spec
     Cv_R = -R * T * (2.0 * F_T + T * F_TT)
     Cp_R = Cv_R - T * dPdT * dPdT / dPdv - R
-    props = {
-        "HR": HR, "SR": SR, "GR": GR, "VR": VR,
-        "Cp_R": Cp_R, "Cv_R": Cv_R, "dP_dT": dPdT, "dP_dv": dPdv,
-    }
-    return z_liq, z_vap, fugacity, HR, props, comp_idx, mult, X_all
+    res = EOSResult(
+        z_liq=float(z_liq),
+        z_vap=float(z_vap),
+        Z=float(Z),
+        fugacity=fugacity,
+        HR=float(HR),
+        SR=float(SR),
+        GR=float(GR),
+        VR=float(VR),
+        Cp_R=float(Cp_R),
+        Cv_R=float(Cv_R),
+        dP_dT=float(dPdT),
+        dP_dv=float(dPdv),
+    )
+    return res, comp_idx, mult, X_all
 
 
 def cpa_model(
     *,
     combining_rule: str = "CR1",
     cross_assoc: dict | None = None,
-) -> Callable[[Mixture, ThermoModel], tuple[float, float, np.ndarray, float, dict]]:
+) -> Callable[[Mixture, ThermoModel], EOSResult]:
     """Build a simplified CPA (sCPA) equation-of-state function.
 
     Parameters
@@ -665,7 +680,7 @@ def cpa_model(
     Returns
     -------
     Callable
-        EOS function with signature ``(mixture, thermo) -> (z_liq, z_vap, fugacity, HR, props)``.
+        EOS function with signature ``(mixture, thermo) -> EOSResult``.
     """
     if combining_rule not in ("CR1", "ECR"):
         raise ValueError(f"cpa_model: unknown combining_rule {combining_rule!r}; expected 'CR1' or 'ECR'")
@@ -675,11 +690,11 @@ def cpa_model(
     def eos(
         mixture: Mixture,
         thermo: ThermoModel,
-    ) -> tuple[float, float, np.ndarray, float, dict]:
+    ) -> EOSResult:
         """Simplified Cubic Plus Association (sCPA) equation of state."""
         return _evaluate_cpa(
             mixture, thermo, combining_rule=combining_rule, cross_assoc=overrides,
-        )[:5]
+        )[0]
 
     eos.__name__ = f"cpa_{combining_rule.lower()}"
     eos.combining_rule = combining_rule
@@ -694,9 +709,9 @@ cpaeos = cpa_model()
 def cpa_monomer_fraction(
     mixture: Mixture,
     thermo: ThermoModel | None = None,
-    phase: int | None = None,
+    phase: Phase | None = None,
     *,
-    combining_rule: str = "CR1",
+    combining_rule: str | None = None,
     cross_assoc: dict | None = None,
 ) -> np.ndarray:
     """Fraction of each component's molecules that are unbonded (monomers).
@@ -709,17 +724,17 @@ def cpa_monomer_fraction(
     """
     if thermo is not None:
         eos_fn = thermo.eos
-        if combining_rule == "CR1" and hasattr(eos_fn, "combining_rule"):
-            combining_rule = eos_fn.combining_rule
+        rule = combining_rule if combining_rule is not None else getattr(eos_fn, "combining_rule", "CR1")
         if cross_assoc is None and hasattr(eos_fn, "cross_assoc"):
             cross_assoc = eos_fn.cross_assoc
         ph = phase if phase is not None else thermo.phase
     else:
-        ph = phase if phase is not None else 1
+        rule = "CR1" if combining_rule is None else combining_rule
+        ph = "liquid" if phase is None else phase
 
-    th = ThermoModel(eos=cpaeos, phase=ph, fugacity_switch=0, residual_switch=0)
-    _, _, _, _, _, comp_idx, mult, X_all = _evaluate_cpa(
-        mixture, th, combining_rule=combining_rule, cross_assoc=cross_assoc,
+    th = ThermoModel(eos=cpaeos, phase=ph, compute_fugacity=False, compute_residuals=False)
+    _, comp_idx, mult, X_all = _evaluate_cpa(
+        mixture, th, combining_rule=rule, cross_assoc=cross_assoc,
     )
     x_mono = np.ones(len(mixture.components), dtype=float)
     for k in range(len(comp_idx)):

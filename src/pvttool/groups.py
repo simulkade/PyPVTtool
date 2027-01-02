@@ -28,8 +28,10 @@ import numpy as np
 
 from pvttool._constants import R
 from pvttool.activity.unifac import UnifacError, unifac_parameters
-from pvttool.classes.component import Component, _size
+from pvttool.classes.component import Component, _lee_kesler_psat_coefs, _size
 from pvttool.eos.pure import P_ATM
+
+__all__ = ["NoGroups", "unifac_groups", "estimate_component"]
 
 #: The ugropy model whose groups each variant takes.
 _UGROPY_MODEL = {
@@ -402,8 +404,7 @@ def estimate_component(
             UserWarning,
             stacklevel=2,
         )
-    a = [x + omega * y for x, y in zip(f0, f1)]
-    psat = [math.log(Pc) + a[0] + a[2] * math.log(Tc), -a[1] * Tc, -a[2], a[3] / Tc**6, 6.0]
+    psat = _lee_kesler_psat_coefs(Tc, Pc, omega)
 
     c = Component.from_critical(
         name or smiles, Tc, Pc, omega, MW=float(j.molecular_weight.magnitude) / 1e3,
@@ -425,10 +426,10 @@ def estimate_component(
     c.dgf_ig = float(j.ig_gibbs_formation.magnitude) * 1e3
     for variant in _UGROPY_MODEL:
         try:
-            c.unifac_groups[variant] = unifac_groups(smiles, variant)
+            c.groups[variant] = unifac_groups(smiles, variant)
         except NoGroups:
             pass
-    c.uniquacR, c.uniquacQ = _size(c.unifac_groups)
+    c.uniquac_r, c.uniquac_q = _size(c.groups)
     return c
 
 

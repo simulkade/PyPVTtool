@@ -19,6 +19,7 @@ from pvttool._jet import Jet2, fd_jet, jet_log
 from pvttool.classes.mixture import Mixture
 from pvttool.classes.thermo_model import ThermoModel
 from pvttool.eos._roots import select_z_roots
+from pvttool.eos.result import EOSResult
 from pvttool.mixing_rules import mix_parameters, mix_parameters_dT
 
 #: The keys of the residual properties. ``dP_dT`` is at constant volume, ``dP_dv`` at constant temperature.
@@ -131,26 +132,27 @@ def evaluate(
     alpha: Callable[[float], np.ndarray],
     kij: Callable[[float], np.ndarray] | None = None,
     volume_shift: np.ndarray | None = None,
-) -> tuple[float, float, np.ndarray, float, dict]:
+) -> EOSResult:
     """Roots, fugacity coefficients and residual properties at the mixture's state.
 
-    ``alpha(T)`` gives each component's ``a(T) / a(Tc)``.  When ``residual_switch == 1``, temperature
-    derivatives of the mixture's ``a(T)`` and ``b(T)`` are propagated exactly via 2nd-order Taylor
-    jets (falling back to central differences only for custom user-supplied callables without ``_dT``).
-    ``kij(T)``, if given, takes the place of the ``kij`` of the mixture's ``bip``.
-    ``volume_shift``, if given, is a per-component Péneloux translation ``c_i`` [m³/mol] subtracted
-    from the molar volume (shifting ``Z``, ``ln phi_i`` by ``-c_i P / (R T)``, ``HR`` and ``GR`` by
-    ``-c P``, and ``VR`` by ``-c``).
-    The return value is that of :func:`pvttool.preos`.
+    ``alpha(T)`` gives each component's ``a(T) / a(Tc)``.  When ``compute_residuals`` is True,
+    temperature derivatives of the mixture's ``a(T)`` and ``b(T)`` are propagated exactly via
+    2nd-order Taylor jets (falling back to central differences only for custom user-supplied
+    callables without ``_dT``).  ``kij(T)``, if given, takes the place of the ``kij`` of the
+    mixture's ``bip``.  ``volume_shift``, if given, is a per-component Péneloux translation
+    ``c_i`` [m³/mol] subtracted from the molar volume (shifting ``Z``, ``ln phi_i`` by
+    ``-c_i P / (R T)``, ``HR`` and ``GR`` by ``-c P``, and ``VR`` by ``-c``).
     """
     T, p = mixture.temperature, mixture.pressure
     Tc, Pc, _ = critical_constants(mixture)
     u, w = cubic.u, cubic.w
     bi = cubic.omega_b * R * Tc / Pc
     ac = cubic.omega_a * (R * Tc) ** 2 / Pc
-    Q = {3: cubic.mhv1, 4: cubic.mhv2, 6: cubic.mhv1, 7: cubic.mhv1}.get(thermo.mixing_rule, (0.0, 0.0))
+    Q = {"mhv1": cubic.mhv1, "mhv2": cubic.mhv2, "umr": cubic.mhv1, "vtpr": cubic.mhv1}.get(
+        thermo.mixing_rule, (0.0, 0.0)
+    )
 
-    if thermo.residual_switch != 1:
+    if not thermo.compute_residuals:
         a, b, alpha_bar, b_bar = mix_parameters(
             mixture, thermo, ac * alpha(T), bi, cubic.s1, Q,
             None if kij is None else kij(T),
@@ -170,7 +172,7 @@ def evaluate(
     if z_liq < z_vap:
         z = float(polish(z_liq, *c))
         z_liq = z if B < z < z_vap else z_liq
-    Z = z_liq if thermo.phase == 1 else z_vap
+    Z = z_liq if thermo.phase == "liquid" else z_vap
     I = attraction(Z, B, u, w)
 
     if volume_shift is not None:
@@ -182,16 +184,16 @@ def evaluate(
     else:
         ci = None
         c_mix = 0.0
+    Z_out = z_liq if thermo.phase == "liquid" else z_vap
 
     fugacity = np.zeros(len(bi))
-    if thermo.fugacity_switch == 1:
+    if thermo.compute_fugacity:
         fugacity = np.exp(b_bar / b * (Z - 1.0) - np.log(Z - B) - alpha_bar * I)
         if ci is not None:
             fugacity = fugacity * np.exp(-ci * p / (R * T))
 
-    if thermo.residual_switch != 1:
-        props = dict.fromkeys(PROPERTIES, float("nan"))
-        return z_liq, z_vap, fugacity, props["HR"], props
+    if not thermo.compute_residuals:
+        return EOSResult(z_liq=float(z_liq), z_vap=float(z_vap), Z=float(Z_out), fugacity=fugacity)
 
     da, d2a = float(a_jet.d1), float(a_jet.d2)
     db, d2b = float(b_jet.d1), float(b_jet.d2)
@@ -215,6 +217,17 @@ def evaluate(
     if ci is not None:
         HR = HR - c_mix * p
         VR = VR - c_mix
-    props = {"HR": HR, "SR": SR, "GR": HR - T * SR, "VR": VR,
-             "Cp_R": Cv_R - T * dPdT**2 / dPdv - R, "Cv_R": Cv_R, "dP_dT": dPdT, "dP_dv": dPdv}
-    return z_liq, z_vap, fugacity, HR, props
+    return EOSResult(
+        z_liq=float(z_liq),
+        z_vap=float(z_vap),
+        Z=float(Z_out),
+        fugacity=fugacity,
+        HR=float(HR),
+        SR=float(SR),
+        GR=float(HR - T * SR),
+        VR=float(VR),
+        Cp_R=float(Cv_R - T * dPdT**2 / dPdv - R),
+        Cv_R=float(Cv_R),
+        dP_dT=float(dPdT),
+        dP_dv=float(dPdv),
+    )

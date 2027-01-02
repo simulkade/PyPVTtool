@@ -1,0 +1,6358 @@
+{
+  "description": "Neutral organic and small-molecule SAFT-gamma-Mie functional group parameters (sigma [A], epsilon [K], epsilon_assoc [K], bondvol [m^3]), unlike interaction parameters, association parameters, and RDKit SMARTS patterns. Ionic groups excluded.",
+  "references": [
+    "Lafitte, T.; Apostolakou, A.; Avendano, C.; Galindo, A.; Adjiman, C. S.; Muller, E. A.; Jackson, G. J. Chem. Phys. 2013, 139, 154504.",
+    "Papaioannou, V.; Lafitte, T.; Avendano, C.; Adjiman, C. S.; Jackson, G.; Muller, E. A.; Galindo, A. J. Chem. Phys. 2014, 140, 054107.",
+    "Dufal, S.; Papaioannou, V.; Sadeqzadeh, M.; Pogiatzis, T.; Chremos, A.; Adjiman, C. S.; Jackson, G.; Galindo, A. J. Chem. Eng. Data 2014, 59, 3272-3288.",
+    "Dufal, S.; Lafitte, T.; Haslam, A. J.; Galindo, A.; Clark, G. N. I.; Vega, C.; Jackson, G. Mol. Phys. 2015, 113, 948-984."
+  ],
+  "license": "Adapted from Clapeyron.jl and GCIdentifier.jl (MIT).",
+  "smarts_order": [
+    "H2O",
+    "CH4",
+    "CO2",
+    "N2",
+    "CH3OH",
+    "CH3COCH3",
+    "aCCOOH",
+    "aCCOaC",
+    "aCNHaC",
+    "aCOH",
+    "aCNH2",
+    "COOH",
+    "COO",
+    "CH3CO",
+    "CH2OH",
+    "CHOH",
+    "cCHOH",
+    "aCCH3",
+    "aCCH2",
+    "aCCH",
+    "afC",
+    "aCH",
+    "aN",
+    "cCHNH",
+    "cCHN",
+    "cC=O",
+    "cCH=",
+    "cC=",
+    "cCH2",
+    "cCH",
+    "cNH",
+    "cN",
+    "cyO",
+    "OH",
+    "cO",
+    "NH2",
+    "NH",
+    "N",
+    "CH2=",
+    "CH=",
+    "C=",
+    "CH3",
+    "CH2",
+    "CH",
+    "C"
+  ],
+  "groups": {
+    "CH3": {
+      "vst": 1,
+      "S": 0.57255,
+      "sigma": 4.0772,
+      "epsilon": 256.77,
+      "lambda_r": 15.05,
+      "lambda_a": 6.0,
+      "molarweight": 15.0345,
+      "sites": [],
+      "smarts": "[CX4H3]"
+    },
+    "CH2": {
+      "vst": 1,
+      "S": 0.22932,
+      "sigma": 4.8801,
+      "epsilon": 473.39,
+      "lambda_r": 19.871,
+      "lambda_a": 6.0,
+      "molarweight": 14.0266,
+      "sites": [],
+      "smarts": "[CX4H2;!R]"
+    },
+    "CH": {
+      "vst": 1,
+      "S": 0.0721,
+      "sigma": 5.295,
+      "epsilon": 95.621,
+      "lambda_r": 8.0,
+      "lambda_a": 6.0,
+      "molarweight": 13.0186,
+      "sites": [],
+      "smarts": "[CX4H1;!R]"
+    },
+    "C": {
+      "vst": 1,
+      "S": 0.04072,
+      "sigma": 5.6571,
+      "epsilon": 50.02,
+      "lambda_r": 8.0,
+      "lambda_a": 6.0,
+      "molarweight": 12.0107,
+      "sites": [],
+      "smarts": "[CX4H0;!R]"
+    },
+    "aCH": {
+      "vst": 1,
+      "S": 0.32184,
+      "sigma": 4.0578,
+      "epsilon": 371.53,
+      "lambda_r": 14.756,
+      "lambda_a": 6.0,
+      "molarweight": 13.0186,
+      "sites": [
+        [
+          "e1",
+          1
+        ]
+      ],
+      "smarts": "[cX3H1]"
+    },
+    "aCH_5": {
+      "vst": 1,
+      "S": 0.32184,
+      "sigma": 4.0578,
+      "epsilon": 371.53,
+      "lambda_r": 14.756,
+      "lambda_a": 6.0,
+      "molarweight": 13.0186,
+      "sites": [
+        [
+          "e1",
+          1
+        ]
+      ]
+    },
+    "aCCH2": {
+      "vst": 1,
+      "S": 0.20859,
+      "sigma": 5.2648,
+      "epsilon": 591.56,
+      "lambda_r": 8.5433,
+      "lambda_a": 6.0,
+      "molarweight": 26.0373,
+      "sites": [
+        [
+          "e1",
+          1
+        ]
+      ],
+      "smarts": "[cX3H0][CX4H2]"
+    },
+    "aCCH": {
+      "vst": 1,
+      "S": 0.2065,
+      "sigma": 4.3128,
+      "epsilon": 61.325,
+      "lambda_r": 8.0,
+      "lambda_a": 6.0,
+      "molarweight": 25.0293,
+      "sites": [
+        [
+          "e1",
+          1
+        ]
+      ],
+      "smarts": "[cX3H0][CX4H1]"
+    },
+    "CH2=": {
+      "vst": 1,
+      "S": 0.4489,
+      "sigma": 4.3175,
+      "epsilon": 300.9,
+      "lambda_r": 20.271,
+      "lambda_a": 6.0,
+      "molarweight": 14.0266,
+      "sites": [],
+      "smarts": "[CX3H2;!R]"
+    },
+    "CH=": {
+      "vst": 1,
+      "S": 0.20037,
+      "sigma": 4.7488,
+      "epsilon": 952.54,
+      "lambda_r": 15.974,
+      "lambda_a": 6.0,
+      "molarweight": 13.0186,
+      "sites": [],
+      "smarts": "[CX3H1;!R;!$([CX3H1]=O)]"
+    },
+    "cCH2": {
+      "vst": 1,
+      "S": 0.24751,
+      "sigma": 4.7852,
+      "epsilon": 477.36,
+      "lambda_r": 20.386,
+      "lambda_a": 6.0,
+      "molarweight": 14.0266,
+      "sites": [],
+      "smarts": "[CX4H2;R]"
+    },
+    "cCH2_5": {
+      "vst": 1,
+      "S": 0.24751,
+      "sigma": 4.7852,
+      "epsilon": 477.36,
+      "lambda_r": 20.386,
+      "lambda_a": 6.0,
+      "molarweight": 14.0266,
+      "sites": []
+    },
+    "COOH": {
+      "vst": 1,
+      "S": 0.55593,
+      "sigma": 4.3331,
+      "epsilon": 405.78,
+      "lambda_r": 8.0,
+      "lambda_a": 6.0,
+      "molarweight": 45.0174,
+      "sites": [
+        [
+          "H",
+          1
+        ],
+        [
+          "e1",
+          2
+        ],
+        [
+          "e2",
+          2
+        ]
+      ],
+      "smarts": "[OX2H1][CX3H0](=[OX1])"
+    },
+    "CH3COCH3": {
+      "vst": 3,
+      "S": 0.72135,
+      "sigma": 3.598,
+      "epsilon": 286.02,
+      "lambda_r": 17.433,
+      "lambda_a": 6.0,
+      "molarweight": 58.0791,
+      "sites": [
+        [
+          "H",
+          1
+        ],
+        [
+          "e1",
+          1
+        ],
+        [
+          "e2",
+          1
+        ]
+      ],
+      "smarts": "[CX4H3][CX3H0](=[OX1])[CX4H3]"
+    },
+    "COO": {
+      "vst": 1,
+      "S": 0.65264,
+      "sigma": 3.9939,
+      "epsilon": 868.92,
+      "lambda_r": 31.189,
+      "lambda_a": 6.0,
+      "molarweight": 44.0095,
+      "sites": [
+        [
+          "e1",
+          2
+        ]
+      ],
+      "smarts": "[CX3H0;!$([CX3](~O)(~O)~O)](=[OX1])[OX2H0;!R]"
+    },
+    "H2O": {
+      "vst": 1,
+      "S": 1.0,
+      "sigma": 3.0063,
+      "epsilon": 266.68,
+      "lambda_r": 17.02,
+      "lambda_a": 6.0,
+      "molarweight": 18.0153,
+      "sites": [
+        [
+          "H",
+          2
+        ],
+        [
+          "e1",
+          2
+        ]
+      ],
+      "smarts": "[OX2H2]"
+    },
+    "CH3OH": {
+      "vst": 2,
+      "S": 0.83517,
+      "sigma": 3.2462,
+      "epsilon": 307.69,
+      "lambda_r": 19.235,
+      "lambda_a": 6.0,
+      "molarweight": 32.0419,
+      "sites": [
+        [
+          "H",
+          1
+        ],
+        [
+          "e1",
+          2
+        ]
+      ],
+      "smarts": "[CX4H3][OX2H1]"
+    },
+    "CH4": {
+      "vst": 1,
+      "S": 1.0,
+      "sigma": 3.737,
+      "epsilon": 152.58,
+      "lambda_r": 12.504,
+      "lambda_a": 6.0,
+      "molarweight": 16.0425,
+      "sites": [],
+      "smarts": "[CH4]"
+    },
+    "CO2": {
+      "vst": 2,
+      "S": 0.8468,
+      "sigma": 3.05,
+      "epsilon": 207.89,
+      "lambda_r": 26.408,
+      "lambda_a": 5.055,
+      "molarweight": 44.0095,
+      "sites": [
+        [
+          "e1",
+          1
+        ],
+        [
+          "e2",
+          1
+        ]
+      ],
+      "smarts": "[CX2](=O)=O"
+    },
+    "OH": {
+      "vst": 1,
+      "S": 0.9634,
+      "sigma": 2.799,
+      "epsilon": 410.31,
+      "lambda_r": 20.702,
+      "lambda_a": 6.0,
+      "molarweight": 17.0073,
+      "sites": [
+        [
+          "H",
+          1
+        ],
+        [
+          "e1",
+          2
+        ]
+      ],
+      "smarts": "[OX2H1;!$([OX2H1]-[#6]=[O]);!$([OX2H1]-a)]"
+    },
+    "CH2OH": {
+      "vst": 2,
+      "S": 0.58538,
+      "sigma": 3.4054,
+      "epsilon": 407.22,
+      "lambda_r": 22.699,
+      "lambda_a": 6.0,
+      "molarweight": 31.0339,
+      "sites": [
+        [
+          "H",
+          1
+        ],
+        [
+          "e1",
+          2
+        ]
+      ],
+      "smarts": "[CX4H2;!R][OX2H1]"
+    },
+    "CHOH": {
+      "vst": 2,
+      "S": 0.18963,
+      "sigma": 4.5381,
+      "epsilon": 599.66,
+      "lambda_r": 18.185,
+      "lambda_a": 6.0,
+      "molarweight": 30.026,
+      "sites": [
+        [
+          "H",
+          1
+        ],
+        [
+          "e1",
+          2
+        ]
+      ],
+      "smarts": "[CX4H1;!R][OX2H1]"
+    },
+    "NH2": {
+      "vst": 1,
+      "S": 0.79675,
+      "sigma": 3.2477,
+      "epsilon": 284.78,
+      "lambda_r": 10.254,
+      "lambda_a": 6.0,
+      "molarweight": 16.0226,
+      "sites": [
+        [
+          "H",
+          2
+        ],
+        [
+          "e1",
+          1
+        ]
+      ],
+      "smarts": "[NX3H2]"
+    },
+    "NH": {
+      "vst": 1,
+      "S": 0.36589,
+      "sigma": 3.2568,
+      "epsilon": 100.0,
+      "lambda_r": 19.999,
+      "lambda_a": 6.0,
+      "molarweight": 15.0146,
+      "sites": [
+        [
+          "H",
+          1
+        ],
+        [
+          "e1",
+          1
+        ]
+      ],
+      "smarts": "[NX3H1;!R]"
+    },
+    "N": {
+      "vst": 1,
+      "S": 0.15069,
+      "sigma": 3.0755,
+      "epsilon": 62.971,
+      "lambda_r": 8.8971,
+      "lambda_a": 6.0,
+      "molarweight": 14.0067,
+      "sites": [
+        [
+          "e1",
+          1
+        ]
+      ],
+      "smarts": "[#7X3H0;!$([#7](~O)~O);!R]"
+    },
+    "cNH": {
+      "vst": 1,
+      "S": 0.16529,
+      "sigma": 4.981,
+      "epsilon": 631.92,
+      "lambda_r": 19.491,
+      "lambda_a": 6.0,
+      "molarweight": 15.0146,
+      "sites": [
+        [
+          "H",
+          1
+        ],
+        [
+          "e1",
+          1
+        ]
+      ],
+      "smarts": "[#7X3H1;R]"
+    },
+    "cNH_5": {
+      "vst": 1,
+      "S": 0.16529,
+      "sigma": 4.981,
+      "epsilon": 631.92,
+      "lambda_r": 19.491,
+      "lambda_a": 6.0,
+      "molarweight": 15.0146,
+      "sites": [
+        [
+          "H",
+          1
+        ],
+        [
+          "e1",
+          1
+        ]
+      ]
+    },
+    "cN": {
+      "vst": 1,
+      "S": 0.0719,
+      "sigma": 4.612,
+      "epsilon": 174.04,
+      "lambda_r": 7.0024,
+      "lambda_a": 6.0,
+      "molarweight": 14.0067,
+      "sites": [
+        [
+          "e1",
+          1
+        ]
+      ],
+      "smarts": "[#7X3H0;R]"
+    },
+    "cN_5": {
+      "vst": 1,
+      "S": 0.0719,
+      "sigma": 4.612,
+      "epsilon": 174.04,
+      "lambda_r": 7.0024,
+      "lambda_a": 6.0,
+      "molarweight": 14.0067,
+      "sites": [
+        [
+          "e1",
+          1
+        ]
+      ]
+    },
+    "cN_2": {
+      "vst": 1,
+      "S": 0.0719,
+      "sigma": 4.612,
+      "epsilon": 174.04,
+      "lambda_r": 7.0024,
+      "lambda_a": 6.0,
+      "molarweight": 14.0067,
+      "sites": [
+        [
+          "e1",
+          1
+        ]
+      ]
+    },
+    "C=": {
+      "vst": 1,
+      "S": 0.1533,
+      "sigma": 4.033,
+      "epsilon": 1500.0,
+      "lambda_r": 8.0,
+      "lambda_a": 6.0,
+      "molarweight": 12.0107,
+      "sites": [],
+      "smarts": "[CX3H0;!R;!$([CX3H0]=O)]"
+    },
+    "aCCH3": {
+      "vst": 1,
+      "S": 0.31655,
+      "sigma": 5.4874,
+      "epsilon": 651.41,
+      "lambda_r": 23.627,
+      "lambda_a": 6.0,
+      "molarweight": 27.0452,
+      "sites": [
+        [
+          "e1",
+          1
+        ]
+      ],
+      "smarts": "[cX3H0][CX4H3]"
+    },
+    "aCCH3_5": {
+      "vst": 1,
+      "S": 0.31655,
+      "sigma": 5.4874,
+      "epsilon": 651.41,
+      "lambda_r": 23.627,
+      "lambda_a": 6.0,
+      "molarweight": 27.0452,
+      "sites": [
+        [
+          "e1",
+          1
+        ]
+      ]
+    },
+    "aCOH": {
+      "vst": 1,
+      "S": 0.74544,
+      "sigma": 3.3521,
+      "epsilon": 431.1,
+      "lambda_r": 19.205,
+      "lambda_a": 6.0,
+      "molarweight": 29.018,
+      "sites": [
+        [
+          "H",
+          1
+        ],
+        [
+          "e1",
+          2
+        ],
+        [
+          "e2",
+          1
+        ]
+      ],
+      "smarts": "[cX3H0;R][OX2H1]"
+    },
+    "cCH": {
+      "vst": 1,
+      "S": 0.0961,
+      "sigma": 5.4116,
+      "epsilon": 699.92,
+      "lambda_r": 8.0,
+      "lambda_a": 6.0,
+      "molarweight": 13.0186,
+      "sites": [],
+      "smarts": "[CX4H1;R]"
+    },
+    "cCHNH": {
+      "vst": 1,
+      "S": 0.15346,
+      "sigma": 5.5,
+      "epsilon": 691.56,
+      "lambda_r": 9.2374,
+      "lambda_a": 6.0,
+      "molarweight": 28.0333,
+      "sites": [
+        [
+          "H",
+          1
+        ],
+        [
+          "e1",
+          1
+        ]
+      ],
+      "smarts": "[CX4H1;R][NX3H1;!R]"
+    },
+    "cCHN": {
+      "vst": 1,
+      "S": 0.10264,
+      "sigma": 4.445,
+      "epsilon": 709.99,
+      "lambda_r": 8.0016,
+      "lambda_a": 6.0,
+      "molarweight": 27.0253,
+      "sites": [
+        [
+          "e1",
+          1
+        ]
+      ],
+      "smarts": "[CX4H1;R][NX3H0;!R]"
+    },
+    "aCCOaC": {
+      "vst": 3,
+      "S": 0.18086,
+      "sigma": 4.067,
+      "epsilon": 656.71,
+      "lambda_r": 9.8317,
+      "lambda_a": 6.0,
+      "molarweight": 52.0315,
+      "sites": [],
+      "smarts": "[cX3H0][CX3;!R](=[OX1])[cX3H0]"
+    },
+    "aCCOOH": {
+      "vst": 2,
+      "S": 0.6553,
+      "sigma": 3.3942,
+      "epsilon": 313.35,
+      "lambda_r": 8.0,
+      "lambda_a": 6.0,
+      "molarweight": 57.0281,
+      "sites": [
+        [
+          "H",
+          1
+        ],
+        [
+          "e1",
+          2
+        ],
+        [
+          "e2",
+          2
+        ]
+      ],
+      "smarts": "[OX2H1][CX3](=[OX1])[cX3H0]"
+    },
+    "aCNHaC": {
+      "vst": 1,
+      "S": 0.54263,
+      "sigma": 3.3218,
+      "epsilon": 303.35,
+      "lambda_r": 8.2761,
+      "lambda_a": 6.0,
+      "molarweight": 39.036,
+      "sites": [
+        [
+          "H",
+          1
+        ],
+        [
+          "e1",
+          1
+        ]
+      ],
+      "smarts": "[cX3H0][NX3H1;!R][cX3H0]"
+    },
+    "CH3CO": {
+      "vst": 2,
+      "S": 0.54685,
+      "sigma": 3.9112,
+      "epsilon": 525.22,
+      "lambda_r": 19.05,
+      "lambda_a": 6.0,
+      "molarweight": 43.0446,
+      "sites": [
+        [
+          "e1",
+          2
+        ]
+      ],
+      "smarts": "[CX4H3][CX3H0;!R](=[OX1])"
+    },
+    "[CH3][OCH2]": {
+      "vst": 1,
+      "S": 0.40981,
+      "sigma": 2.8566,
+      "epsilon": 330.18,
+      "lambda_r": 10.127,
+      "lambda_a": 6.0,
+      "molarweight": 15.0345,
+      "sites": []
+    },
+    "[CH2][OCH2]": {
+      "vst": 1,
+      "S": 0.40981,
+      "sigma": 2.8566,
+      "epsilon": 248.2,
+      "lambda_r": 10.127,
+      "lambda_a": 6.0,
+      "molarweight": 14.0266,
+      "sites": []
+    },
+    "cO": {
+      "vst": 1,
+      "S": 0.475,
+      "sigma": 3.0,
+      "epsilon": 586.52,
+      "lambda_r": 26.87,
+      "lambda_a": 6.0,
+      "molarweight": 15.9994,
+      "sites": [
+        [
+          "e1",
+          1
+        ]
+      ],
+      "smarts": "[OX2H0;!R;!$([OX2H0]-[#6]=[#8])]"
+    },
+    "CH2OE": {
+      "vst": 1,
+      "S": 0.22932,
+      "sigma": 4.8801,
+      "epsilon": 473.39,
+      "lambda_r": 19.871,
+      "lambda_a": 6.0,
+      "molarweight": 14.0266,
+      "sites": []
+    },
+    "N2": {
+      "vst": 1,
+      "S": 1.4214,
+      "sigma": 3.176,
+      "epsilon": 72.438,
+      "lambda_r": 9.8749,
+      "lambda_a": 6.0,
+      "molarweight": 28.0134,
+      "sites": [],
+      "smarts": "[N]#[N]"
+    },
+    "cC=O": {
+      "vst": 1,
+      "S": 0.5544550671714208,
+      "sigma": 4.7,
+      "epsilon": 767.8043193130934,
+      "lambda_r": 10.08289222222115,
+      "lambda_a": 6.0,
+      "molarweight": 28.0101,
+      "sites": [
+        [
+          "e1",
+          2
+        ]
+      ],
+      "smarts": "[CX3;R;!a](=[OX1])"
+    },
+    "cC=O_2": {
+      "vst": 1,
+      "S": 0.5544550671714208,
+      "sigma": 4.7,
+      "epsilon": 767.8043193130934,
+      "lambda_r": 10.08289222222115,
+      "lambda_a": 6.0,
+      "molarweight": 28.0101,
+      "sites": [
+        [
+          "e1",
+          2
+        ]
+      ]
+    },
+    "cCH=": {
+      "vst": 1,
+      "S": 0.2450334347237294,
+      "sigma": 4.408353631803658,
+      "epsilon": 482.1980629390457,
+      "lambda_r": 15.902635602118888,
+      "lambda_a": 6.0,
+      "molarweight": 13.0186,
+      "sites": [],
+      "smarts": "[CX3H1;R;!a;$([CX3H1;R;!a]=[#6;R])]"
+    },
+    "cC=": {
+      "vst": 1,
+      "S": 0.16701504675618675,
+      "sigma": 3.615732034023422,
+      "epsilon": 400.0,
+      "lambda_r": 9.083774181717477,
+      "lambda_a": 6.0,
+      "molarweight": 12.0107,
+      "sites": [],
+      "smarts": "[CX3H0;R;!a;$([CX3H0;R;!a]=[#6;R])]"
+    },
+    "aN": {
+      "vst": 1,
+      "S": 0.08480964367901125,
+      "sigma": 5.999727026166633,
+      "epsilon": 80.47495894484928,
+      "lambda_r": 100.0,
+      "lambda_a": 6.0,
+      "molarweight": 14.0067,
+      "sites": [
+        [
+          "e1",
+          1
+        ]
+      ],
+      "smarts": "[nX2H0]"
+    },
+    "aN_5": {
+      "vst": 1,
+      "S": 0.08480964367901125,
+      "sigma": 5.999727026166633,
+      "epsilon": 80.47495894484928,
+      "lambda_r": 100.0,
+      "lambda_a": 6.0,
+      "molarweight": 14.0067,
+      "sites": [
+        [
+          "e1",
+          1
+        ]
+      ]
+    },
+    "aN2": {
+      "vst": 1,
+      "S": 0.08480964367901125,
+      "sigma": 5.999727026166633,
+      "epsilon": 80.47495894484928,
+      "lambda_r": 100.0,
+      "lambda_a": 6.0,
+      "molarweight": 14.0067,
+      "sites": [
+        [
+          "e1",
+          1
+        ]
+      ]
+    },
+    "aCNH2": {
+      "vst": 1,
+      "S": 0.2667600645229138,
+      "sigma": 5.196282503117258,
+      "epsilon": 701.7336432138454,
+      "lambda_r": 90.1021581139686,
+      "lambda_a": 6.0,
+      "molarweight": 28.0333,
+      "sites": [
+        [
+          "H",
+          2
+        ],
+        [
+          "e1",
+          1
+        ]
+      ],
+      "smarts": "[cX3H0;R][NX3H2]"
+    },
+    "afC": {
+      "vst": 1,
+      "S": 0.0728329006117466,
+      "sigma": 4.79830502172637,
+      "epsilon": 1704.411087621271,
+      "lambda_r": 8.0,
+      "lambda_a": 6.0,
+      "molarweight": 12.0107,
+      "sites": [
+        [
+          "e1",
+          1
+        ]
+      ],
+      "smarts": "[c;R2;H0]"
+    },
+    "afCp": {
+      "vst": 1,
+      "S": 0.0728329006117466,
+      "sigma": 4.79830502172637,
+      "epsilon": 1704.411087621271,
+      "lambda_r": 8.0,
+      "lambda_a": 6.0,
+      "molarweight": 12.0107,
+      "sites": [
+        [
+          "e1",
+          1
+        ]
+      ]
+    },
+    "cyO": {
+      "vst": 1,
+      "S": 0.417062879028113,
+      "sigma": 4.817062873391947,
+      "epsilon": 616.3027264943147,
+      "lambda_r": 10.779880812442599,
+      "lambda_a": 6.0,
+      "molarweight": 15.9994,
+      "sites": [
+        [
+          "e1",
+          2
+        ]
+      ],
+      "smarts": "[OX2H0;R]"
+    },
+    "cCHOH": {
+      "vst": 1,
+      "S": 0.68123,
+      "sigma": 2.8134,
+      "epsilon": 372.79,
+      "lambda_r": 18.185,
+      "lambda_a": 6.0,
+      "molarweight": 30.026,
+      "sites": [
+        [
+          "H",
+          1
+        ],
+        [
+          "e1",
+          2
+        ]
+      ],
+      "smarts": "[CX4H1;R][OX2H1]"
+    },
+    "cCHOHn": {
+      "vst": 1,
+      "S": 0.68123,
+      "sigma": 2.8134,
+      "epsilon": 372.79,
+      "lambda_r": 18.185,
+      "lambda_a": 6.0,
+      "molarweight": 30.026,
+      "sites": [
+        [
+          "H",
+          1
+        ],
+        [
+          "e1",
+          2
+        ]
+      ]
+    }
+  },
+  "unlike": [
+    {
+      "id1": "C",
+      "id2": "CH",
+      "epsilon": 2.0
+    },
+    {
+      "id1": "C",
+      "id2": "CH2",
+      "epsilon": 300.07
+    },
+    {
+      "id1": "C",
+      "id2": "CH2OH",
+      "epsilon": 0.0
+    },
+    {
+      "id1": "C",
+      "id2": "CH3",
+      "epsilon": 339.91
+    },
+    {
+      "id1": "C",
+      "id2": "CHOH",
+      "epsilon": 0.0
+    },
+    {
+      "id1": "C",
+      "id2": "COO",
+      "epsilon": 0.0
+    },
+    {
+      "id1": "C",
+      "id2": "H2O",
+      "epsilon": 420.82
+    },
+    {
+      "id1": "C",
+      "id2": "OH",
+      "epsilon": 0.0
+    },
+    {
+      "id1": "C",
+      "id2": "cCH2",
+      "epsilon": 0.0
+    },
+    {
+      "id1": "C=",
+      "id2": "CH",
+      "epsilon": 378.72
+    },
+    {
+      "id1": "C=",
+      "id2": "CH2",
+      "epsilon": 286.58
+    },
+    {
+      "id1": "C=",
+      "id2": "CH2=",
+      "epsilon": 203.76
+    },
+    {
+      "id1": "C=",
+      "id2": "CH2OH",
+      "epsilon": 799.66
+    },
+    {
+      "id1": "C=",
+      "id2": "CH3",
+      "epsilon": 281.4
+    },
+    {
+      "id1": "C=",
+      "id2": "CH3COCH3",
+      "epsilon": 516.31
+    },
+    {
+      "id1": "C=",
+      "id2": "CH=",
+      "epsilon": 1195.3
+    },
+    {
+      "id1": "C=",
+      "id2": "CHOH",
+      "epsilon": 245.07
+    },
+    {
+      "id1": "C=",
+      "id2": "COO",
+      "epsilon": 868.11
+    },
+    {
+      "id1": "C=",
+      "id2": "COOH",
+      "epsilon": 609.87
+    },
+    {
+      "id1": "C=",
+      "id2": "H2O",
+      "epsilon": 310.91,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "C=",
+      "id2": "OH",
+      "epsilon": 784.51
+    },
+    {
+      "id1": "C=",
+      "id2": "cCH2",
+      "epsilon": 846.19
+    },
+    {
+      "id1": "CH",
+      "id2": "CH2",
+      "epsilon": 506.21
+    },
+    {
+      "id1": "CH",
+      "id2": "CH2=",
+      "epsilon": 426.76
+    },
+    {
+      "id1": "CH",
+      "id2": "CH2OH",
+      "epsilon": 329.22
+    },
+    {
+      "id1": "CH",
+      "id2": "CH3",
+      "epsilon": 387.48
+    },
+    {
+      "id1": "CH",
+      "id2": "CH3CO",
+      "epsilon": 321.91
+    },
+    {
+      "id1": "CH",
+      "id2": "CH3COCH3",
+      "epsilon": 637.29
+    },
+    {
+      "id1": "CH",
+      "id2": "CH=",
+      "epsilon": 502.99
+    },
+    {
+      "id1": "CH",
+      "id2": "CHOH",
+      "epsilon": 0.0
+    },
+    {
+      "id1": "CH",
+      "id2": "COO",
+      "epsilon": 353.65
+    },
+    {
+      "id1": "CH",
+      "id2": "COOH",
+      "epsilon": 504.99
+    },
+    {
+      "id1": "CH",
+      "id2": "H2O",
+      "epsilon": 275.75
+    },
+    {
+      "id1": "CH",
+      "id2": "OH",
+      "epsilon": 198.08
+    },
+    {
+      "id1": "CH",
+      "id2": "aCCH",
+      "epsilon": 67.51
+    },
+    {
+      "id1": "CH",
+      "id2": "aCCH2",
+      "epsilon": 65.41
+    },
+    {
+      "id1": "CH",
+      "id2": "aCCOOH",
+      "epsilon": 0.0
+    },
+    {
+      "id1": "CH",
+      "id2": "aCH",
+      "epsilon": 441.43
+    },
+    {
+      "id1": "CH",
+      "id2": "aCNHaC",
+      "epsilon": 878.88
+    },
+    {
+      "id1": "CH",
+      "id2": "cCH2",
+      "epsilon": 570.45
+    },
+    {
+      "id1": "CH2",
+      "id2": "CH2=",
+      "epsilon": 386.8
+    },
+    {
+      "id1": "CH2",
+      "id2": "CH2OH",
+      "epsilon": 423.17
+    },
+    {
+      "id1": "CH2",
+      "id2": "CH3",
+      "epsilon": 350.77
+    },
+    {
+      "id1": "CH2",
+      "id2": "CH3CO",
+      "epsilon": 431.49
+    },
+    {
+      "id1": "CH2",
+      "id2": "CH3COCH3",
+      "epsilon": 299.48,
+      "lambda_r": 11.594
+    },
+    {
+      "id1": "CH2",
+      "id2": "CH3OH",
+      "epsilon": 341.41,
+      "lambda_r": 17.05
+    },
+    {
+      "id1": "CH2",
+      "id2": "CH4",
+      "epsilon": 243.13,
+      "lambda_r": 12.642
+    },
+    {
+      "id1": "CH2",
+      "id2": "CH=",
+      "epsilon": 459.4
+    },
+    {
+      "id1": "CH2",
+      "id2": "CHOH",
+      "epsilon": 517.64
+    },
+    {
+      "id1": "CH2",
+      "id2": "CO2",
+      "epsilon": 276.45
+    },
+    {
+      "id1": "CH2",
+      "id2": "COO",
+      "epsilon": 498.86
+    },
+    {
+      "id1": "CH2",
+      "id2": "COOH",
+      "epsilon": 413.74
+    },
+    {
+      "id1": "CH2",
+      "id2": "H2O",
+      "epsilon": 423.63,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "CH2",
+      "id2": "NH",
+      "epsilon": 394.58
+    },
+    {
+      "id1": "CH2",
+      "id2": "NH2",
+      "epsilon": 348.39
+    },
+    {
+      "id1": "CH2",
+      "id2": "OH",
+      "epsilon": 396.27
+    },
+    {
+      "id1": "CH2",
+      "id2": "[CH2][OCH2]",
+      "epsilon": 353.78
+    },
+    {
+      "id1": "CH2",
+      "id2": "[CH3][OCH2]",
+      "epsilon": 408.05
+    },
+    {
+      "id1": "CH2",
+      "id2": "aCCH",
+      "epsilon": 345.8
+    },
+    {
+      "id1": "CH2",
+      "id2": "aCCH2",
+      "epsilon": 454.16
+    },
+    {
+      "id1": "CH2",
+      "id2": "aCCH3",
+      "epsilon": 569.18
+    },
+    {
+      "id1": "CH2",
+      "id2": "aCCH3_5",
+      "epsilon": 569.18
+    },
+    {
+      "id1": "CH2",
+      "id2": "aCCOOH",
+      "epsilon": 323.72
+    },
+    {
+      "id1": "CH2",
+      "id2": "aCH",
+      "epsilon": 415.64
+    },
+    {
+      "id1": "CH2",
+      "id2": "aCH_5",
+      "epsilon": 494.93,
+      "lambda_r": 18.279
+    },
+    {
+      "id1": "CH2",
+      "id2": "aCNH2",
+      "epsilon": 261.98,
+      "lambda_r": 11.077
+    },
+    {
+      "id1": "CH2",
+      "id2": "aCNHaC",
+      "epsilon": 347.75
+    },
+    {
+      "id1": "CH2",
+      "id2": "aCOH",
+      "epsilon": 484.02
+    },
+    {
+      "id1": "CH2",
+      "id2": "aN",
+      "epsilon": 975.05,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "CH2",
+      "id2": "aN2",
+      "epsilon": 975.05,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "CH2",
+      "id2": "aN_5",
+      "epsilon": 1193.7,
+      "lambda_r": 11.0
+    },
+    {
+      "id1": "CH2",
+      "id2": "afC",
+      "epsilon": 709.778,
+      "lambda_r": 10.1
+    },
+    {
+      "id1": "CH2",
+      "id2": "afCp",
+      "epsilon": 709.778,
+      "lambda_r": 10.1
+    },
+    {
+      "id1": "CH2",
+      "id2": "cC=O",
+      "epsilon": 618.41,
+      "lambda_r": 77.074
+    },
+    {
+      "id1": "CH2",
+      "id2": "cC=O_2",
+      "epsilon": 618.41,
+      "lambda_r": 77.074
+    },
+    {
+      "id1": "CH2",
+      "id2": "cCH",
+      "epsilon": 522.57
+    },
+    {
+      "id1": "CH2",
+      "id2": "cCH2",
+      "epsilon": 469.67
+    },
+    {
+      "id1": "CH2",
+      "id2": "cCH2_5",
+      "epsilon": 469.67
+    },
+    {
+      "id1": "CH2",
+      "id2": "cCHN",
+      "epsilon": 893.5
+    },
+    {
+      "id1": "CH2",
+      "id2": "cCHNH",
+      "epsilon": 309.95
+    },
+    {
+      "id1": "CH2",
+      "id2": "cCHOH",
+      "epsilon": 398.89
+    },
+    {
+      "id1": "CH2",
+      "id2": "cCHOHn",
+      "epsilon": 398.89
+    },
+    {
+      "id1": "CH2",
+      "id2": "cN",
+      "epsilon": 508.54
+    },
+    {
+      "id1": "CH2",
+      "id2": "cNH",
+      "epsilon": 429.49
+    },
+    {
+      "id1": "CH2",
+      "id2": "cNH_5",
+      "epsilon": 311.53,
+      "lambda_r": 18.758
+    },
+    {
+      "id1": "CH2",
+      "id2": "cN_2",
+      "epsilon": 508.54
+    },
+    {
+      "id1": "CH2",
+      "id2": "cN_5",
+      "epsilon": 508.54
+    },
+    {
+      "id1": "CH2",
+      "id2": "cO",
+      "epsilon": 470.56,
+      "lambda_r": 40.0
+    },
+    {
+      "id1": "CH2",
+      "id2": "cyO",
+      "epsilon": 470.56,
+      "lambda_r": 40.0
+    },
+    {
+      "id1": "CH2=",
+      "id2": "CH2OH",
+      "epsilon": 375.51
+    },
+    {
+      "id1": "CH2=",
+      "id2": "CH3",
+      "epsilon": 333.48
+    },
+    {
+      "id1": "CH2=",
+      "id2": "CH3COCH3",
+      "epsilon": 288.2
+    },
+    {
+      "id1": "CH2=",
+      "id2": "CH=",
+      "epsilon": 275.75
+    },
+    {
+      "id1": "CH2=",
+      "id2": "CHOH",
+      "epsilon": 449.83
+    },
+    {
+      "id1": "CH2=",
+      "id2": "H2O",
+      "epsilon": 387.25,
+      "lambda_r": 94.463
+    },
+    {
+      "id1": "CH2OE",
+      "id2": "CH2OH",
+      "epsilon": 404.74,
+      "lambda_r": 21.23
+    },
+    {
+      "id1": "CH2OE",
+      "id2": "CH3",
+      "epsilon": 350.77
+    },
+    {
+      "id1": "CH2OE",
+      "id2": "H2O",
+      "epsilon": 283.38,
+      "lambda_r": 11.885
+    },
+    {
+      "id1": "CH2OE",
+      "id2": "aCCH3",
+      "epsilon": 569.18
+    },
+    {
+      "id1": "CH2OE",
+      "id2": "aCCH3_5",
+      "epsilon": 569.18
+    },
+    {
+      "id1": "CH2OE",
+      "id2": "aCH",
+      "epsilon": 415.64
+    },
+    {
+      "id1": "CH2OE",
+      "id2": "aCH_5",
+      "epsilon": 494.93,
+      "lambda_r": 18.279
+    },
+    {
+      "id1": "CH2OE",
+      "id2": "aCNH2",
+      "epsilon": 261.98,
+      "lambda_r": 11.077
+    },
+    {
+      "id1": "CH2OE",
+      "id2": "aN",
+      "epsilon": 975.05,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "CH2OE",
+      "id2": "aN2",
+      "epsilon": 975.05,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "CH2OE",
+      "id2": "aN_5",
+      "epsilon": 1193.7,
+      "lambda_r": 11.0
+    },
+    {
+      "id1": "CH2OE",
+      "id2": "afC",
+      "epsilon": 709.778,
+      "lambda_r": 10.1
+    },
+    {
+      "id1": "CH2OE",
+      "id2": "afCp",
+      "epsilon": 709.778,
+      "lambda_r": 10.1
+    },
+    {
+      "id1": "CH2OE",
+      "id2": "cC=O",
+      "epsilon": 618.41,
+      "lambda_r": 77.074
+    },
+    {
+      "id1": "CH2OE",
+      "id2": "cC=O_2",
+      "epsilon": 618.41,
+      "lambda_r": 77.074
+    },
+    {
+      "id1": "CH2OE",
+      "id2": "cCH",
+      "epsilon": 522.57
+    },
+    {
+      "id1": "CH2OE",
+      "id2": "cCH2",
+      "epsilon": 469.67
+    },
+    {
+      "id1": "CH2OE",
+      "id2": "cCH2_5",
+      "epsilon": 469.67
+    },
+    {
+      "id1": "CH2OE",
+      "id2": "cCHOH",
+      "epsilon": 398.89
+    },
+    {
+      "id1": "CH2OE",
+      "id2": "cCHOHn",
+      "epsilon": 398.89
+    },
+    {
+      "id1": "CH2OE",
+      "id2": "cN",
+      "epsilon": 508.54
+    },
+    {
+      "id1": "CH2OE",
+      "id2": "cNH",
+      "epsilon": 429.49
+    },
+    {
+      "id1": "CH2OE",
+      "id2": "cNH_5",
+      "epsilon": 311.53,
+      "lambda_r": 18.758
+    },
+    {
+      "id1": "CH2OE",
+      "id2": "cN_2",
+      "epsilon": 508.54
+    },
+    {
+      "id1": "CH2OE",
+      "id2": "cN_5",
+      "epsilon": 508.54
+    },
+    {
+      "id1": "CH2OE",
+      "id2": "cO",
+      "epsilon": 325.94,
+      "lambda_r": 10.054
+    },
+    {
+      "id1": "CH2OE",
+      "id2": "cyO",
+      "epsilon": 470.56,
+      "lambda_r": 40.0
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "CH3",
+      "epsilon": 333.2
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "CH3COCH3",
+      "epsilon": 338.47
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "CH=",
+      "epsilon": 414.91
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "CHOH",
+      "epsilon": 389.23
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "COOH",
+      "epsilon": 488.18
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "H2O",
+      "epsilon": 353.37
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "NH",
+      "epsilon": 313.25
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "NH2",
+      "epsilon": 528.21,
+      "lambda_r": 52.305
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "aCCH",
+      "epsilon": 436.14
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "aCCH2",
+      "epsilon": 434.37
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "aCCH3",
+      "epsilon": 486.62
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "aCCH3_5",
+      "epsilon": 486.62
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "aCCOOH",
+      "epsilon": 172.57,
+      "lambda_r": 9.2665
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "aCH",
+      "epsilon": 386.05
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "aCH_5",
+      "epsilon": 338.47,
+      "lambda_r": 34.432
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "aCNH2",
+      "epsilon": 253.4,
+      "lambda_r": 10.289
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "aCNHaC",
+      "epsilon": 485.03,
+      "lambda_r": 8.0012
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "aCOH",
+      "epsilon": 307.89,
+      "lambda_r": 41.331
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "aN",
+      "epsilon": 768.84,
+      "lambda_r": 10.353
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "aN2",
+      "epsilon": 333.41,
+      "lambda_r": 10.353
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "aN_5",
+      "epsilon": 764.85,
+      "lambda_r": 12.444
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "afC",
+      "epsilon": 517.83,
+      "lambda_r": 10.042
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "afCp",
+      "epsilon": 356.37,
+      "lambda_r": 10.042
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "cC=O",
+      "epsilon": 676.05,
+      "lambda_r": 29.89
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "cC=O_2",
+      "epsilon": 587.81,
+      "lambda_r": 32.423
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "cCH",
+      "epsilon": 242.45
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "cCH2",
+      "epsilon": 424.64
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "cCH2_5",
+      "epsilon": 424.64
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "cCHOH",
+      "epsilon": 368.6
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "cCHOHn",
+      "epsilon": 368.6
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "cN",
+      "epsilon": 1096.0
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "cNH",
+      "epsilon": 250.6,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "cNH_5",
+      "epsilon": 420.85,
+      "lambda_r": 69.858
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "cN_2",
+      "epsilon": 1096.0
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "cN_5",
+      "epsilon": 251.36,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "cO",
+      "epsilon": 606.8
+    },
+    {
+      "id1": "CH2OH",
+      "id2": "cyO",
+      "epsilon": 399.54,
+      "lambda_r": 17.865
+    },
+    {
+      "id1": "CH3",
+      "id2": "CH3CO",
+      "epsilon": 344.57
+    },
+    {
+      "id1": "CH3",
+      "id2": "CH3COCH3",
+      "epsilon": 233.48,
+      "lambda_r": 14.449
+    },
+    {
+      "id1": "CH3",
+      "id2": "CH3OH",
+      "epsilon": 275.76,
+      "lambda_r": 15.537
+    },
+    {
+      "id1": "CH3",
+      "id2": "CH4",
+      "epsilon": 193.97,
+      "lambda_r": 12.628
+    },
+    {
+      "id1": "CH3",
+      "id2": "CH=",
+      "epsilon": 252.41
+    },
+    {
+      "id1": "CH3",
+      "id2": "CHOH",
+      "epsilon": 479.38
+    },
+    {
+      "id1": "CH3",
+      "id2": "CO2",
+      "epsilon": 205.7
+    },
+    {
+      "id1": "CH3",
+      "id2": "COO",
+      "epsilon": 402.75
+    },
+    {
+      "id1": "CH3",
+      "id2": "COOH",
+      "epsilon": 255.99
+    },
+    {
+      "id1": "CH3",
+      "id2": "H2O",
+      "epsilon": 358.18,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "CH3",
+      "id2": "NH",
+      "epsilon": 530.87
+    },
+    {
+      "id1": "CH3",
+      "id2": "NH2",
+      "epsilon": 244.15
+    },
+    {
+      "id1": "CH3",
+      "id2": "OH",
+      "epsilon": 314.67
+    },
+    {
+      "id1": "CH3",
+      "id2": "[CH2][OCH2]",
+      "epsilon": 261.63
+    },
+    {
+      "id1": "CH3",
+      "id2": "[CH3][OCH2]",
+      "epsilon": 301.77
+    },
+    {
+      "id1": "CH3",
+      "id2": "aCCH",
+      "epsilon": 455.85
+    },
+    {
+      "id1": "CH3",
+      "id2": "aCCH2",
+      "epsilon": 396.91
+    },
+    {
+      "id1": "CH3",
+      "id2": "aCCH3",
+      "epsilon": 358.58
+    },
+    {
+      "id1": "CH3",
+      "id2": "aCCH3_5",
+      "epsilon": 358.58
+    },
+    {
+      "id1": "CH3",
+      "id2": "aCCOOH",
+      "epsilon": 370.75
+    },
+    {
+      "id1": "CH3",
+      "id2": "aCH",
+      "epsilon": 305.81
+    },
+    {
+      "id1": "CH3",
+      "id2": "aCH_5",
+      "epsilon": 556.95,
+      "lambda_r": 19.801
+    },
+    {
+      "id1": "CH3",
+      "id2": "aCNH2",
+      "epsilon": 458.84,
+      "lambda_r": 10.215
+    },
+    {
+      "id1": "CH3",
+      "id2": "aCNHaC",
+      "epsilon": 647.64
+    },
+    {
+      "id1": "CH3",
+      "id2": "aCOH",
+      "epsilon": 413.25
+    },
+    {
+      "id1": "CH3",
+      "id2": "aN",
+      "epsilon": 564.54,
+      "lambda_r": 11.042
+    },
+    {
+      "id1": "CH3",
+      "id2": "aN2",
+      "epsilon": 564.54,
+      "lambda_r": 11.042
+    },
+    {
+      "id1": "CH3",
+      "id2": "aN_5",
+      "epsilon": 960.87,
+      "lambda_r": 8.1231
+    },
+    {
+      "id1": "CH3",
+      "id2": "afC",
+      "epsilon": 476.07,
+      "lambda_r": 8.5539
+    },
+    {
+      "id1": "CH3",
+      "id2": "afCp",
+      "epsilon": 217.3,
+      "lambda_r": 67.497
+    },
+    {
+      "id1": "CH3",
+      "id2": "cC=",
+      "epsilon": 500.0
+    },
+    {
+      "id1": "CH3",
+      "id2": "cC=O",
+      "epsilon": 442.07,
+      "lambda_r": 90.455
+    },
+    {
+      "id1": "CH3",
+      "id2": "cC=O_2",
+      "epsilon": 442.07,
+      "lambda_r": 90.455
+    },
+    {
+      "id1": "CH3",
+      "id2": "cCH",
+      "epsilon": 690.17
+    },
+    {
+      "id1": "CH3",
+      "id2": "cCH2",
+      "epsilon": 355.95
+    },
+    {
+      "id1": "CH3",
+      "id2": "cCH2_5",
+      "epsilon": 355.95
+    },
+    {
+      "id1": "CH3",
+      "id2": "cCHN",
+      "epsilon": 761.79
+    },
+    {
+      "id1": "CH3",
+      "id2": "cCHNH",
+      "epsilon": 406.97
+    },
+    {
+      "id1": "CH3",
+      "id2": "cCHOH",
+      "epsilon": 281.09
+    },
+    {
+      "id1": "CH3",
+      "id2": "cCHOHn",
+      "epsilon": 281.09
+    },
+    {
+      "id1": "CH3",
+      "id2": "cN",
+      "epsilon": 710.0
+    },
+    {
+      "id1": "CH3",
+      "id2": "cNH",
+      "epsilon": 583.72
+    },
+    {
+      "id1": "CH3",
+      "id2": "cNH_5",
+      "epsilon": 460.19,
+      "lambda_r": 25.161
+    },
+    {
+      "id1": "CH3",
+      "id2": "cN_2",
+      "epsilon": 710.0
+    },
+    {
+      "id1": "CH3",
+      "id2": "cN_5",
+      "epsilon": 710.0
+    },
+    {
+      "id1": "CH3",
+      "id2": "cO",
+      "epsilon": 379.5,
+      "lambda_r": 21.085
+    },
+    {
+      "id1": "CH3",
+      "id2": "cyO",
+      "epsilon": 379.5,
+      "lambda_r": 21.085
+    },
+    {
+      "id1": "CH3CO",
+      "id2": "aCCH2",
+      "epsilon": 663.71,
+      "lambda_r": 30.712
+    },
+    {
+      "id1": "CH3CO",
+      "id2": "aCCH3",
+      "epsilon": 552.62,
+      "lambda_r": 36.429
+    },
+    {
+      "id1": "CH3CO",
+      "id2": "aCCOOH",
+      "epsilon": 568.75,
+      "lambda_r": 85.0
+    },
+    {
+      "id1": "CH3CO",
+      "id2": "aCH",
+      "epsilon": 426.72,
+      "lambda_r": 18.03
+    },
+    {
+      "id1": "CH3CO",
+      "id2": "aCNHaC",
+      "epsilon": 710.53,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "CH3COCH3",
+      "id2": "CH=",
+      "epsilon": 437.75
+    },
+    {
+      "id1": "CH3COCH3",
+      "id2": "CHOH",
+      "epsilon": 340.81
+    },
+    {
+      "id1": "CH3COCH3",
+      "id2": "COO",
+      "epsilon": 547.44
+    },
+    {
+      "id1": "CH3COCH3",
+      "id2": "COOH",
+      "epsilon": 393.71
+    },
+    {
+      "id1": "CH3COCH3",
+      "id2": "H2O",
+      "epsilon": 287.26
+    },
+    {
+      "id1": "CH3COCH3",
+      "id2": "OH",
+      "epsilon": 340.81
+    },
+    {
+      "id1": "CH3COCH3",
+      "id2": "aCCH",
+      "epsilon": 459.22
+    },
+    {
+      "id1": "CH3COCH3",
+      "id2": "aCCH2",
+      "epsilon": 394.83
+    },
+    {
+      "id1": "CH3COCH3",
+      "id2": "aCCOOH",
+      "epsilon": 316.6
+    },
+    {
+      "id1": "CH3COCH3",
+      "id2": "aCH",
+      "epsilon": 333.11
+    },
+    {
+      "id1": "CH3COCH3",
+      "id2": "aCNHaC",
+      "epsilon": 261.23,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "CH3COCH3",
+      "id2": "aCOH",
+      "epsilon": 389.74
+    },
+    {
+      "id1": "CH3COCH3",
+      "id2": "cCH2",
+      "epsilon": 352.19
+    },
+    {
+      "id1": "CH3OH",
+      "id2": "CH4",
+      "epsilon": 233.21
+    },
+    {
+      "id1": "CH3OH",
+      "id2": "CO2",
+      "epsilon": 157.83,
+      "lambda_r": 8.3462
+    },
+    {
+      "id1": "CH3OH",
+      "id2": "H2O",
+      "epsilon": 278.45
+    },
+    {
+      "id1": "CH3OH",
+      "id2": "aCCOOH",
+      "epsilon": 290.16,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "CH3OH",
+      "id2": "aCH_5",
+      "epsilon": 338.47,
+      "lambda_r": 34.432
+    },
+    {
+      "id1": "CH3OH",
+      "id2": "aCNH2",
+      "epsilon": 253.4,
+      "lambda_r": 10.289
+    },
+    {
+      "id1": "CH3OH",
+      "id2": "aCNHaC",
+      "epsilon": 398.1
+    },
+    {
+      "id1": "CH3OH",
+      "id2": "aN",
+      "epsilon": 768.84,
+      "lambda_r": 10.353
+    },
+    {
+      "id1": "CH3OH",
+      "id2": "aN2",
+      "epsilon": 333.41,
+      "lambda_r": 10.353
+    },
+    {
+      "id1": "CH3OH",
+      "id2": "aN_5",
+      "epsilon": 764.85,
+      "lambda_r": 12.444
+    },
+    {
+      "id1": "CH3OH",
+      "id2": "afC",
+      "epsilon": 517.83,
+      "lambda_r": 10.042
+    },
+    {
+      "id1": "CH3OH",
+      "id2": "afCp",
+      "epsilon": 356.37,
+      "lambda_r": 10.042
+    },
+    {
+      "id1": "CH3OH",
+      "id2": "cC=O",
+      "epsilon": 676.05,
+      "lambda_r": 29.89
+    },
+    {
+      "id1": "CH3OH",
+      "id2": "cC=O_2",
+      "epsilon": 587.81,
+      "lambda_r": 32.423
+    },
+    {
+      "id1": "CH3OH",
+      "id2": "cCHOH",
+      "epsilon": 368.6
+    },
+    {
+      "id1": "CH3OH",
+      "id2": "cCHOHn",
+      "epsilon": 368.6
+    },
+    {
+      "id1": "CH3OH",
+      "id2": "cN",
+      "epsilon": 1096.0
+    },
+    {
+      "id1": "CH3OH",
+      "id2": "cNH",
+      "epsilon": 250.6,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "CH3OH",
+      "id2": "cNH_5",
+      "epsilon": 420.85,
+      "lambda_r": 69.858
+    },
+    {
+      "id1": "CH3OH",
+      "id2": "cN_2",
+      "epsilon": 1096.0
+    },
+    {
+      "id1": "CH3OH",
+      "id2": "cN_5",
+      "epsilon": 251.36,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "CH3OH",
+      "id2": "cO",
+      "epsilon": 399.54,
+      "lambda_r": 17.865
+    },
+    {
+      "id1": "CH3OH",
+      "id2": "cyO",
+      "epsilon": 399.54,
+      "lambda_r": 17.865
+    },
+    {
+      "id1": "CH4",
+      "id2": "CO2",
+      "epsilon": 144.72,
+      "lambda_r": 11.95
+    },
+    {
+      "id1": "CH4",
+      "id2": "H2O",
+      "epsilon": 175.41
+    },
+    {
+      "id1": "CH4",
+      "id2": "[CH2][OCH2]",
+      "epsilon": 182.18
+    },
+    {
+      "id1": "CH4",
+      "id2": "[CH3][OCH2]",
+      "epsilon": 210.13
+    },
+    {
+      "id1": "CH=",
+      "id2": "CHOH",
+      "epsilon": 540.83
+    },
+    {
+      "id1": "CH=",
+      "id2": "COO",
+      "epsilon": 818.79
+    },
+    {
+      "id1": "CH=",
+      "id2": "COOH",
+      "epsilon": 453.13
+    },
+    {
+      "id1": "CH=",
+      "id2": "H2O",
+      "epsilon": 332.21,
+      "lambda_r": 17.309
+    },
+    {
+      "id1": "CH=",
+      "id2": "OH",
+      "epsilon": 625.17
+    },
+    {
+      "id1": "CH=",
+      "id2": "cCH2",
+      "epsilon": 398.35
+    },
+    {
+      "id1": "CHOH",
+      "id2": "H2O",
+      "epsilon": 479.16
+    },
+    {
+      "id1": "CHOH",
+      "id2": "aCCH",
+      "epsilon": 138.39
+    },
+    {
+      "id1": "CHOH",
+      "id2": "aCCH2",
+      "epsilon": 357.91
+    },
+    {
+      "id1": "CHOH",
+      "id2": "aCCH3",
+      "epsilon": 762.86
+    },
+    {
+      "id1": "CHOH",
+      "id2": "aCCOOH",
+      "epsilon": 81.542,
+      "lambda_r": 79.266
+    },
+    {
+      "id1": "CHOH",
+      "id2": "aCH",
+      "epsilon": 512.16
+    },
+    {
+      "id1": "CHOH",
+      "id2": "aCH_5",
+      "epsilon": 338.47,
+      "lambda_r": 34.432
+    },
+    {
+      "id1": "CHOH",
+      "id2": "aCNH2",
+      "epsilon": 253.4,
+      "lambda_r": 10.289
+    },
+    {
+      "id1": "CHOH",
+      "id2": "aCNHaC",
+      "epsilon": 451.48,
+      "lambda_r": 8.181
+    },
+    {
+      "id1": "CHOH",
+      "id2": "aN",
+      "epsilon": 768.84,
+      "lambda_r": 10.353
+    },
+    {
+      "id1": "CHOH",
+      "id2": "aN2",
+      "epsilon": 333.41,
+      "lambda_r": 10.353
+    },
+    {
+      "id1": "CHOH",
+      "id2": "aN_5",
+      "epsilon": 764.85,
+      "lambda_r": 12.444
+    },
+    {
+      "id1": "CHOH",
+      "id2": "afC",
+      "epsilon": 517.83,
+      "lambda_r": 10.042
+    },
+    {
+      "id1": "CHOH",
+      "id2": "afCp",
+      "epsilon": 356.37,
+      "lambda_r": 10.042
+    },
+    {
+      "id1": "CHOH",
+      "id2": "cC=O",
+      "epsilon": 676.05,
+      "lambda_r": 29.89
+    },
+    {
+      "id1": "CHOH",
+      "id2": "cC=O_2",
+      "epsilon": 587.81,
+      "lambda_r": 32.423
+    },
+    {
+      "id1": "CHOH",
+      "id2": "cCH2",
+      "epsilon": 554.5
+    },
+    {
+      "id1": "CHOH",
+      "id2": "cCHOH",
+      "epsilon": 368.6
+    },
+    {
+      "id1": "CHOH",
+      "id2": "cCHOHn",
+      "epsilon": 368.6
+    },
+    {
+      "id1": "CHOH",
+      "id2": "cN",
+      "epsilon": 1096.0
+    },
+    {
+      "id1": "CHOH",
+      "id2": "cNH",
+      "epsilon": 250.6,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "CHOH",
+      "id2": "cNH_5",
+      "epsilon": 420.85,
+      "lambda_r": 69.858
+    },
+    {
+      "id1": "CHOH",
+      "id2": "cN_2",
+      "epsilon": 1096.0
+    },
+    {
+      "id1": "CHOH",
+      "id2": "cN_5",
+      "epsilon": 251.36,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "CHOH",
+      "id2": "cO",
+      "epsilon": 399.54,
+      "lambda_r": 17.865
+    },
+    {
+      "id1": "CHOH",
+      "id2": "cyO",
+      "epsilon": 399.54,
+      "lambda_r": 17.865
+    },
+    {
+      "id1": "CO2",
+      "id2": "H2O",
+      "epsilon": 226.38
+    },
+    {
+      "id1": "CO2",
+      "id2": "NH",
+      "epsilon": 100.01,
+      "lambda_r": 49.529
+    },
+    {
+      "id1": "CO2",
+      "id2": "NH2",
+      "epsilon": 200.62,
+      "lambda_r": 49.975
+    },
+    {
+      "id1": "CO2",
+      "id2": "[CH2][OCH2]",
+      "epsilon": 283.78
+    },
+    {
+      "id1": "CO2",
+      "id2": "[CH3][OCH2]",
+      "epsilon": 327.31
+    },
+    {
+      "id1": "CO2",
+      "id2": "cCH",
+      "epsilon": 294.99
+    },
+    {
+      "id1": "CO2",
+      "id2": "cCH2",
+      "epsilon": 269.68
+    },
+    {
+      "id1": "CO2",
+      "id2": "cCHNH",
+      "epsilon": 100.53,
+      "lambda_r": 31.234
+    },
+    {
+      "id1": "CO2",
+      "id2": "cN",
+      "epsilon": 90.102,
+      "lambda_r": 35.343
+    },
+    {
+      "id1": "CO2",
+      "id2": "cNH",
+      "epsilon": 80.101,
+      "lambda_r": 39.706
+    },
+    {
+      "id1": "COO",
+      "id2": "H2O",
+      "epsilon": 396.81,
+      "lambda_r": 15.14
+    },
+    {
+      "id1": "COO",
+      "id2": "OH",
+      "epsilon": 490.95
+    },
+    {
+      "id1": "COO",
+      "id2": "aCCOOH",
+      "epsilon": 331.78
+    },
+    {
+      "id1": "COO",
+      "id2": "aCNHaC",
+      "epsilon": 809.96
+    },
+    {
+      "id1": "COO",
+      "id2": "cCH2",
+      "epsilon": 498.6
+    },
+    {
+      "id1": "COOH",
+      "id2": "H2O",
+      "epsilon": 289.76
+    },
+    {
+      "id1": "COOH",
+      "id2": "aCCH",
+      "epsilon": 599.28
+    },
+    {
+      "id1": "COOH",
+      "id2": "aCCH2",
+      "epsilon": 473.66
+    },
+    {
+      "id1": "COOH",
+      "id2": "aCH",
+      "epsilon": 331.61,
+      "lambda_r": 9.0687
+    },
+    {
+      "id1": "H2O",
+      "id2": "NH",
+      "epsilon": 646.1,
+      "lambda_r": 13.195
+    },
+    {
+      "id1": "H2O",
+      "id2": "NH2",
+      "epsilon": 358.55
+    },
+    {
+      "id1": "H2O",
+      "id2": "OH",
+      "epsilon": 375.92
+    },
+    {
+      "id1": "H2O",
+      "id2": "aCCH",
+      "epsilon": 314.03
+    },
+    {
+      "id1": "H2O",
+      "id2": "aCCH2",
+      "epsilon": 329.03
+    },
+    {
+      "id1": "H2O",
+      "id2": "aCCH3",
+      "epsilon": 360.7
+    },
+    {
+      "id1": "H2O",
+      "id2": "aCCH3_5",
+      "epsilon": 360.7
+    },
+    {
+      "id1": "H2O",
+      "id2": "aCCOOH",
+      "epsilon": 228.58,
+      "lambda_r": 9.5614
+    },
+    {
+      "id1": "H2O",
+      "id2": "aCH",
+      "epsilon": 357.78,
+      "lambda_r": 38.64
+    },
+    {
+      "id1": "H2O",
+      "id2": "aCH_5",
+      "epsilon": 357.78,
+      "lambda_r": 38.64
+    },
+    {
+      "id1": "H2O",
+      "id2": "aCNH2",
+      "epsilon": 648.34
+    },
+    {
+      "id1": "H2O",
+      "id2": "aCOH",
+      "epsilon": 238.77,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "H2O",
+      "id2": "aN",
+      "epsilon": 1117.8,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "H2O",
+      "id2": "aN2",
+      "epsilon": 374.59,
+      "lambda_r": 71.687
+    },
+    {
+      "id1": "H2O",
+      "id2": "aN_5",
+      "epsilon": 1117.8,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "H2O",
+      "id2": "afC",
+      "epsilon": 248.439,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "H2O",
+      "id2": "afCp",
+      "epsilon": 200.12,
+      "lambda_r": 42.249
+    },
+    {
+      "id1": "H2O",
+      "id2": "cC=O",
+      "epsilon": 292.73,
+      "lambda_r": 66.528
+    },
+    {
+      "id1": "H2O",
+      "id2": "cC=O_2",
+      "epsilon": 355.73,
+      "lambda_r": 22.25
+    },
+    {
+      "id1": "H2O",
+      "id2": "cCH",
+      "epsilon": 377.16,
+      "lambda_r": 22.265
+    },
+    {
+      "id1": "H2O",
+      "id2": "cCH2",
+      "epsilon": 350.99,
+      "lambda_r": 28.0
+    },
+    {
+      "id1": "H2O",
+      "id2": "cCH2_5",
+      "epsilon": 150.0,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "H2O",
+      "id2": "cCH=",
+      "epsilon": 142.504395893562
+    },
+    {
+      "id1": "H2O",
+      "id2": "cCHN",
+      "epsilon": 1067.9,
+      "lambda_r": 8.001
+    },
+    {
+      "id1": "H2O",
+      "id2": "cCHNH",
+      "epsilon": 855.01,
+      "lambda_r": 32.132
+    },
+    {
+      "id1": "H2O",
+      "id2": "cCHOH",
+      "epsilon": 346.97
+    },
+    {
+      "id1": "H2O",
+      "id2": "cCHOHn",
+      "epsilon": 392.72
+    },
+    {
+      "id1": "H2O",
+      "id2": "cN",
+      "epsilon": 2990.0,
+      "lambda_r": 66.109
+    },
+    {
+      "id1": "H2O",
+      "id2": "cNH",
+      "epsilon": 523.83,
+      "lambda_r": 8.4243
+    },
+    {
+      "id1": "H2O",
+      "id2": "cNH_5",
+      "epsilon": 411.87,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "H2O",
+      "id2": "cN_2",
+      "epsilon": 1219.6,
+      "lambda_r": 8.0012
+    },
+    {
+      "id1": "H2O",
+      "id2": "cN_5",
+      "epsilon": 699.99,
+      "lambda_r": 58.067
+    },
+    {
+      "id1": "H2O",
+      "id2": "cO",
+      "epsilon": 350.09,
+      "lambda_r": 14.872
+    },
+    {
+      "id1": "H2O",
+      "id2": "cyO",
+      "epsilon": 525.86,
+      "lambda_r": 10.0
+    },
+    {
+      "id1": "NH",
+      "id2": "NH2",
+      "epsilon": 381.98
+    },
+    {
+      "id1": "NH",
+      "id2": "OH",
+      "epsilon": 188.61
+    },
+    {
+      "id1": "NH",
+      "id2": "cCH2",
+      "epsilon": 549.43
+    },
+    {
+      "id1": "NH2",
+      "id2": "OH",
+      "epsilon": 241.94
+    },
+    {
+      "id1": "NH2",
+      "id2": "cCH2",
+      "epsilon": 332.15
+    },
+    {
+      "id1": "NH2",
+      "id2": "cCHNH",
+      "epsilon": 101.61
+    },
+    {
+      "id1": "OH",
+      "id2": "cCH2",
+      "epsilon": 376.57
+    },
+    {
+      "id1": "aCCH",
+      "id2": "aCCH2",
+      "epsilon": 462.04
+    },
+    {
+      "id1": "aCCH",
+      "id2": "aCH",
+      "epsilon": 429.16
+    },
+    {
+      "id1": "aCCH2",
+      "id2": "aCCOOH",
+      "epsilon": 168.69
+    },
+    {
+      "id1": "aCCH2",
+      "id2": "aCH",
+      "epsilon": 416.69
+    },
+    {
+      "id1": "aCCH3",
+      "id2": "aCCOOH",
+      "epsilon": 455.68
+    },
+    {
+      "id1": "aCCH3",
+      "id2": "aCH",
+      "epsilon": 471.23
+    },
+    {
+      "id1": "aCCH3",
+      "id2": "aCH_5",
+      "epsilon": 471.23
+    },
+    {
+      "id1": "aCCH3",
+      "id2": "aCNH2",
+      "epsilon": 478.37,
+      "lambda_r": 19.762
+    },
+    {
+      "id1": "aCCH3",
+      "id2": "aCNHaC",
+      "epsilon": 941.03
+    },
+    {
+      "id1": "aCCH3",
+      "id2": "aN",
+      "epsilon": 1283.5,
+      "lambda_r": 30.202
+    },
+    {
+      "id1": "aCCH3",
+      "id2": "aN2",
+      "epsilon": 1283.5,
+      "lambda_r": 30.202
+    },
+    {
+      "id1": "aCCH3",
+      "id2": "aN_5",
+      "epsilon": 1283.5,
+      "lambda_r": 30.202
+    },
+    {
+      "id1": "aCCH3",
+      "id2": "afC",
+      "epsilon": 759.983,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "aCCH3",
+      "id2": "afCp",
+      "epsilon": 759.983,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "aCCH3",
+      "id2": "cC=O",
+      "epsilon": 754.42,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "aCCH3",
+      "id2": "cC=O_2",
+      "epsilon": 754.42,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "aCCH3",
+      "id2": "cCHOH",
+      "epsilon": 247.3,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "aCCH3",
+      "id2": "cCHOHn",
+      "epsilon": 247.3,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "aCCH3",
+      "id2": "cN",
+      "epsilon": 133.98
+    },
+    {
+      "id1": "aCCH3",
+      "id2": "cNH",
+      "epsilon": 306.21,
+      "lambda_r": 8.6477
+    },
+    {
+      "id1": "aCCH3",
+      "id2": "cNH_5",
+      "epsilon": 589.92,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "aCCH3",
+      "id2": "cN_2",
+      "epsilon": 133.98
+    },
+    {
+      "id1": "aCCH3",
+      "id2": "cN_5",
+      "epsilon": 133.98
+    },
+    {
+      "id1": "aCCH3",
+      "id2": "cO",
+      "epsilon": 579.28,
+      "lambda_r": 35.675
+    },
+    {
+      "id1": "aCCH3",
+      "id2": "cyO",
+      "epsilon": 579.28,
+      "lambda_r": 35.675
+    },
+    {
+      "id1": "aCCH3_5",
+      "id2": "aCH",
+      "epsilon": 471.23
+    },
+    {
+      "id1": "aCCH3_5",
+      "id2": "aCH_5",
+      "epsilon": 471.23
+    },
+    {
+      "id1": "aCCH3_5",
+      "id2": "aCNH2",
+      "epsilon": 478.37,
+      "lambda_r": 19.762
+    },
+    {
+      "id1": "aCCH3_5",
+      "id2": "aN",
+      "epsilon": 1283.5,
+      "lambda_r": 30.202
+    },
+    {
+      "id1": "aCCH3_5",
+      "id2": "aN2",
+      "epsilon": 1283.5,
+      "lambda_r": 30.202
+    },
+    {
+      "id1": "aCCH3_5",
+      "id2": "aN_5",
+      "epsilon": 1283.5,
+      "lambda_r": 30.202
+    },
+    {
+      "id1": "aCCH3_5",
+      "id2": "afC",
+      "epsilon": 1338.5,
+      "lambda_r": 9.5861
+    },
+    {
+      "id1": "aCCH3_5",
+      "id2": "afCp",
+      "epsilon": 1338.5,
+      "lambda_r": 9.5861
+    },
+    {
+      "id1": "aCCH3_5",
+      "id2": "cC=O",
+      "epsilon": 754.42,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "aCCH3_5",
+      "id2": "cC=O_2",
+      "epsilon": 754.42,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "aCCH3_5",
+      "id2": "cCHOH",
+      "epsilon": 247.3,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "aCCH3_5",
+      "id2": "cCHOHn",
+      "epsilon": 247.3,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "aCCH3_5",
+      "id2": "cN",
+      "epsilon": 133.98
+    },
+    {
+      "id1": "aCCH3_5",
+      "id2": "cNH",
+      "epsilon": 306.21,
+      "lambda_r": 8.6477
+    },
+    {
+      "id1": "aCCH3_5",
+      "id2": "cNH_5",
+      "epsilon": 589.92,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "aCCH3_5",
+      "id2": "cN_2",
+      "epsilon": 133.98
+    },
+    {
+      "id1": "aCCH3_5",
+      "id2": "cN_5",
+      "epsilon": 133.98
+    },
+    {
+      "id1": "aCCH3_5",
+      "id2": "cO",
+      "epsilon": 579.28,
+      "lambda_r": 35.675
+    },
+    {
+      "id1": "aCCH3_5",
+      "id2": "cyO",
+      "epsilon": 579.28,
+      "lambda_r": 35.675
+    },
+    {
+      "id1": "aCCOOH",
+      "id2": "aCH",
+      "epsilon": 340.7
+    },
+    {
+      "id1": "aCCOOH",
+      "id2": "aCNHaC",
+      "epsilon": 102.98
+    },
+    {
+      "id1": "aCCOOH",
+      "id2": "cCH",
+      "epsilon": 246.61
+    },
+    {
+      "id1": "aCCOOH",
+      "id2": "cCH2",
+      "epsilon": 389.9
+    },
+    {
+      "id1": "aCH",
+      "id2": "aCNH2",
+      "epsilon": 505.33,
+      "lambda_r": 60.125
+    },
+    {
+      "id1": "aCH",
+      "id2": "aCNHaC",
+      "epsilon": 549.72
+    },
+    {
+      "id1": "aCH",
+      "id2": "aCOH",
+      "epsilon": 448.75
+    },
+    {
+      "id1": "aCH",
+      "id2": "aN",
+      "epsilon": 1043.99,
+      "lambda_r": 34.368
+    },
+    {
+      "id1": "aCH",
+      "id2": "aN2",
+      "epsilon": 1043.99,
+      "lambda_r": 34.368
+    },
+    {
+      "id1": "aCH",
+      "id2": "aN_5",
+      "epsilon": 804.045,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "aCH",
+      "id2": "afC",
+      "epsilon": 489.49,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "aCH",
+      "id2": "afCp",
+      "epsilon": 489.49,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "aCH",
+      "id2": "cC=O",
+      "epsilon": 723.73,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "aCH",
+      "id2": "cC=O_2",
+      "epsilon": 723.73,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "aCH",
+      "id2": "cCHOH",
+      "epsilon": 231.22,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "aCH",
+      "id2": "cCHOHn",
+      "epsilon": 231.22,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "aCH",
+      "id2": "cN",
+      "epsilon": 752.18,
+      "lambda_r": 97.132
+    },
+    {
+      "id1": "aCH",
+      "id2": "cNH",
+      "epsilon": 336.54,
+      "lambda_r": 9.0
+    },
+    {
+      "id1": "aCH",
+      "id2": "cNH_5",
+      "epsilon": 255.21,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "aCH",
+      "id2": "cN_2",
+      "epsilon": 752.18,
+      "lambda_r": 97.132
+    },
+    {
+      "id1": "aCH",
+      "id2": "cN_5",
+      "epsilon": 752.18,
+      "lambda_r": 97.132
+    },
+    {
+      "id1": "aCH",
+      "id2": "cO",
+      "epsilon": 525.47,
+      "lambda_r": 33.429
+    },
+    {
+      "id1": "aCH",
+      "id2": "cyO",
+      "epsilon": 525.47,
+      "lambda_r": 33.429
+    },
+    {
+      "id1": "aCH_5",
+      "id2": "aCNH2",
+      "epsilon": 505.33,
+      "lambda_r": 60.125
+    },
+    {
+      "id1": "aCH_5",
+      "id2": "aN",
+      "epsilon": 1043.99,
+      "lambda_r": 34.368
+    },
+    {
+      "id1": "aCH_5",
+      "id2": "aN2",
+      "epsilon": 1043.99,
+      "lambda_r": 34.368
+    },
+    {
+      "id1": "aCH_5",
+      "id2": "aN_5",
+      "epsilon": 1399.4,
+      "lambda_r": 20.305
+    },
+    {
+      "id1": "aCH_5",
+      "id2": "afC",
+      "epsilon": 1024.2,
+      "lambda_r": 39.96
+    },
+    {
+      "id1": "aCH_5",
+      "id2": "afCp",
+      "epsilon": 1024.2,
+      "lambda_r": 39.96
+    },
+    {
+      "id1": "aCH_5",
+      "id2": "cC=O",
+      "epsilon": 723.73,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "aCH_5",
+      "id2": "cC=O_2",
+      "epsilon": 723.73,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "aCH_5",
+      "id2": "cCHOH",
+      "epsilon": 231.22,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "aCH_5",
+      "id2": "cCHOHn",
+      "epsilon": 231.22,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "aCH_5",
+      "id2": "cN",
+      "epsilon": 752.18,
+      "lambda_r": 97.132
+    },
+    {
+      "id1": "aCH_5",
+      "id2": "cNH",
+      "epsilon": 336.54,
+      "lambda_r": 9.0
+    },
+    {
+      "id1": "aCH_5",
+      "id2": "cNH_5",
+      "epsilon": 245.44,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "aCH_5",
+      "id2": "cN_2",
+      "epsilon": 752.18,
+      "lambda_r": 97.132
+    },
+    {
+      "id1": "aCH_5",
+      "id2": "cN_5",
+      "epsilon": 752.18,
+      "lambda_r": 97.132
+    },
+    {
+      "id1": "aCH_5",
+      "id2": "cO",
+      "epsilon": 525.47,
+      "lambda_r": 33.429
+    },
+    {
+      "id1": "aCH_5",
+      "id2": "cyO",
+      "epsilon": 525.47,
+      "lambda_r": 33.429
+    },
+    {
+      "id1": "aCNH2",
+      "id2": "aN",
+      "epsilon": 66.644,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "aCNH2",
+      "id2": "aN2",
+      "epsilon": 66.644,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "aCNH2",
+      "id2": "aN_5",
+      "epsilon": 66.644,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "aCNH2",
+      "id2": "afC",
+      "epsilon": 484.53,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "aCNH2",
+      "id2": "afCp",
+      "epsilon": 484.53,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "aCNH2",
+      "id2": "cC=O",
+      "epsilon": 306.63
+    },
+    {
+      "id1": "aCNH2",
+      "id2": "cC=O_2",
+      "epsilon": 306.63
+    },
+    {
+      "id1": "aCNH2",
+      "id2": "cCHOH",
+      "epsilon": 395.36
+    },
+    {
+      "id1": "aCNH2",
+      "id2": "cCHOHn",
+      "epsilon": 395.36
+    },
+    {
+      "id1": "aCNH2",
+      "id2": "cN",
+      "epsilon": 708.36,
+      "lambda_r": 8.3492
+    },
+    {
+      "id1": "aCNH2",
+      "id2": "cNH",
+      "epsilon": 708.36,
+      "lambda_r": 8.3492
+    },
+    {
+      "id1": "aCNH2",
+      "id2": "cNH_5",
+      "epsilon": 400.34,
+      "lambda_r": 93.295
+    },
+    {
+      "id1": "aCNH2",
+      "id2": "cN_2",
+      "epsilon": 708.36,
+      "lambda_r": 8.3492
+    },
+    {
+      "id1": "aCNH2",
+      "id2": "cN_5",
+      "epsilon": 708.36,
+      "lambda_r": 8.3492
+    },
+    {
+      "id1": "aCNH2",
+      "id2": "cO",
+      "epsilon": 512.25
+    },
+    {
+      "id1": "aCNH2",
+      "id2": "cyO",
+      "epsilon": 512.25
+    },
+    {
+      "id1": "aCNHaC",
+      "id2": "cCH2",
+      "epsilon": 564.85
+    },
+    {
+      "id1": "aN",
+      "id2": "afC",
+      "epsilon": 0.0
+    },
+    {
+      "id1": "aN",
+      "id2": "afCp",
+      "epsilon": 0.0
+    },
+    {
+      "id1": "aN",
+      "id2": "cCH2",
+      "epsilon": 880.86,
+      "lambda_r": 30.0
+    },
+    {
+      "id1": "aN",
+      "id2": "cCH2_5",
+      "epsilon": 880.86,
+      "lambda_r": 30.0
+    },
+    {
+      "id1": "aN",
+      "id2": "cCHOH",
+      "epsilon": 987.28
+    },
+    {
+      "id1": "aN",
+      "id2": "cCHOHn",
+      "epsilon": 987.28
+    },
+    {
+      "id1": "aN",
+      "id2": "cN",
+      "epsilon": 837.93,
+      "lambda_r": 54.259
+    },
+    {
+      "id1": "aN",
+      "id2": "cNH",
+      "epsilon": 1884.3,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "aN",
+      "id2": "cNH_5",
+      "epsilon": 1884.3,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "aN",
+      "id2": "cN_2",
+      "epsilon": 837.93,
+      "lambda_r": 54.259
+    },
+    {
+      "id1": "aN",
+      "id2": "cN_5",
+      "epsilon": 837.93,
+      "lambda_r": 54.259
+    },
+    {
+      "id1": "aN",
+      "id2": "cO",
+      "epsilon": 1419.9,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "aN",
+      "id2": "cyO",
+      "epsilon": 1419.9,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "aN2",
+      "id2": "afC",
+      "epsilon": 0.0
+    },
+    {
+      "id1": "aN2",
+      "id2": "afCp",
+      "epsilon": 0.0
+    },
+    {
+      "id1": "aN2",
+      "id2": "cCH2",
+      "epsilon": 880.86,
+      "lambda_r": 30.0
+    },
+    {
+      "id1": "aN2",
+      "id2": "cCH2_5",
+      "epsilon": 880.86,
+      "lambda_r": 30.0
+    },
+    {
+      "id1": "aN2",
+      "id2": "cCHOH",
+      "epsilon": 987.28
+    },
+    {
+      "id1": "aN2",
+      "id2": "cCHOHn",
+      "epsilon": 987.28
+    },
+    {
+      "id1": "aN2",
+      "id2": "cN",
+      "epsilon": 837.93,
+      "lambda_r": 54.259
+    },
+    {
+      "id1": "aN2",
+      "id2": "cNH",
+      "epsilon": 1884.3,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "aN2",
+      "id2": "cNH_5",
+      "epsilon": 1884.3,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "aN2",
+      "id2": "cN_2",
+      "epsilon": 837.93,
+      "lambda_r": 54.259
+    },
+    {
+      "id1": "aN2",
+      "id2": "cN_5",
+      "epsilon": 837.93,
+      "lambda_r": 54.259
+    },
+    {
+      "id1": "aN2",
+      "id2": "cO",
+      "epsilon": 1419.9,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "aN2",
+      "id2": "cyO",
+      "epsilon": 1419.9,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "aN_5",
+      "id2": "afC",
+      "epsilon": 0.0
+    },
+    {
+      "id1": "aN_5",
+      "id2": "afCp",
+      "epsilon": 0.0
+    },
+    {
+      "id1": "aN_5",
+      "id2": "cCH2",
+      "epsilon": 880.86,
+      "lambda_r": 30.0
+    },
+    {
+      "id1": "aN_5",
+      "id2": "cCH2_5",
+      "epsilon": 880.86,
+      "lambda_r": 30.0
+    },
+    {
+      "id1": "aN_5",
+      "id2": "cCHOH",
+      "epsilon": 987.28
+    },
+    {
+      "id1": "aN_5",
+      "id2": "cCHOHn",
+      "epsilon": 987.28
+    },
+    {
+      "id1": "aN_5",
+      "id2": "cN",
+      "epsilon": 837.93,
+      "lambda_r": 54.259
+    },
+    {
+      "id1": "aN_5",
+      "id2": "cNH",
+      "epsilon": 1884.3,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "aN_5",
+      "id2": "cNH_5",
+      "epsilon": 1884.3,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "aN_5",
+      "id2": "cN_2",
+      "epsilon": 837.93,
+      "lambda_r": 54.259
+    },
+    {
+      "id1": "aN_5",
+      "id2": "cN_5",
+      "epsilon": 837.93,
+      "lambda_r": 54.259
+    },
+    {
+      "id1": "aN_5",
+      "id2": "cO",
+      "epsilon": 1419.9,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "aN_5",
+      "id2": "cyO",
+      "epsilon": 1419.9,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "afC",
+      "id2": "cC=O",
+      "epsilon": 2689.3,
+      "lambda_r": 12.8
+    },
+    {
+      "id1": "afC",
+      "id2": "cC=O_2",
+      "epsilon": 2689.3,
+      "lambda_r": 12.8
+    },
+    {
+      "id1": "afC",
+      "id2": "cCHOH",
+      "epsilon": 965.78
+    },
+    {
+      "id1": "afC",
+      "id2": "cCHOHn",
+      "epsilon": 965.78
+    },
+    {
+      "id1": "afC",
+      "id2": "cN",
+      "epsilon": 174.51,
+      "lambda_r": 33.045
+    },
+    {
+      "id1": "afC",
+      "id2": "cNH",
+      "epsilon": 2475.0,
+      "lambda_r": 11.623
+    },
+    {
+      "id1": "afC",
+      "id2": "cNH_5",
+      "epsilon": 601.67,
+      "lambda_r": 39.862
+    },
+    {
+      "id1": "afC",
+      "id2": "cN_2",
+      "epsilon": 174.51,
+      "lambda_r": 33.045
+    },
+    {
+      "id1": "afC",
+      "id2": "cN_5",
+      "epsilon": 174.51,
+      "lambda_r": 33.045
+    },
+    {
+      "id1": "afC",
+      "id2": "cO",
+      "epsilon": 2000.0,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "afC",
+      "id2": "cyO",
+      "epsilon": 2000.0,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "afCp",
+      "id2": "cC=O",
+      "epsilon": 2689.3,
+      "lambda_r": 12.8
+    },
+    {
+      "id1": "afCp",
+      "id2": "cC=O_2",
+      "epsilon": 2689.3,
+      "lambda_r": 12.8
+    },
+    {
+      "id1": "afCp",
+      "id2": "cCHOH",
+      "epsilon": 965.78
+    },
+    {
+      "id1": "afCp",
+      "id2": "cCHOHn",
+      "epsilon": 965.78
+    },
+    {
+      "id1": "afCp",
+      "id2": "cN",
+      "epsilon": 174.51,
+      "lambda_r": 33.045
+    },
+    {
+      "id1": "afCp",
+      "id2": "cNH",
+      "epsilon": 2475.0,
+      "lambda_r": 11.623
+    },
+    {
+      "id1": "afCp",
+      "id2": "cNH_5",
+      "epsilon": 601.67,
+      "lambda_r": 39.862
+    },
+    {
+      "id1": "afCp",
+      "id2": "cN_2",
+      "epsilon": 174.51,
+      "lambda_r": 33.045
+    },
+    {
+      "id1": "afCp",
+      "id2": "cN_5",
+      "epsilon": 174.51,
+      "lambda_r": 33.045
+    },
+    {
+      "id1": "afCp",
+      "id2": "cO",
+      "epsilon": 2000.0,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "afCp",
+      "id2": "cyO",
+      "epsilon": 2000.0,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "cC=",
+      "id2": "cCH2",
+      "epsilon": 411.29419784016164
+    },
+    {
+      "id1": "cC=",
+      "id2": "cCH2_5",
+      "epsilon": 411.29419784016164
+    },
+    {
+      "id1": "cC=",
+      "id2": "cCH=",
+      "epsilon": 369.08842476810037
+    },
+    {
+      "id1": "cC=O",
+      "id2": "cCH2",
+      "epsilon": 553.89,
+      "lambda_r": 40.0
+    },
+    {
+      "id1": "cC=O",
+      "id2": "cCH2_5",
+      "epsilon": 926.96,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "cC=O",
+      "id2": "cCH=",
+      "epsilon": 692.9401407609139,
+      "lambda_r": 40.0
+    },
+    {
+      "id1": "cC=O",
+      "id2": "cCHOH",
+      "epsilon": 488.28
+    },
+    {
+      "id1": "cC=O",
+      "id2": "cCHOHn",
+      "epsilon": 488.28
+    },
+    {
+      "id1": "cC=O",
+      "id2": "cN",
+      "epsilon": 160.66,
+      "lambda_r": 43.426
+    },
+    {
+      "id1": "cC=O",
+      "id2": "cNH",
+      "epsilon": 524.93
+    },
+    {
+      "id1": "cC=O",
+      "id2": "cNH_5",
+      "epsilon": 524.93
+    },
+    {
+      "id1": "cC=O",
+      "id2": "cN_2",
+      "epsilon": 160.66,
+      "lambda_r": 43.426
+    },
+    {
+      "id1": "cC=O",
+      "id2": "cN_5",
+      "epsilon": 160.66,
+      "lambda_r": 43.426
+    },
+    {
+      "id1": "cC=O",
+      "id2": "cO",
+      "epsilon": 1142.7,
+      "lambda_r": 32.072
+    },
+    {
+      "id1": "cC=O",
+      "id2": "cyO",
+      "epsilon": 1142.7,
+      "lambda_r": 32.072
+    },
+    {
+      "id1": "cC=O_2",
+      "id2": "cCH2",
+      "epsilon": 553.89,
+      "lambda_r": 40.0
+    },
+    {
+      "id1": "cC=O_2",
+      "id2": "cCH2_5",
+      "epsilon": 926.96,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "cC=O_2",
+      "id2": "cCH=",
+      "epsilon": 692.9401407609139,
+      "lambda_r": 40.0
+    },
+    {
+      "id1": "cC=O_2",
+      "id2": "cCHOH",
+      "epsilon": 488.28
+    },
+    {
+      "id1": "cC=O_2",
+      "id2": "cCHOHn",
+      "epsilon": 488.28
+    },
+    {
+      "id1": "cC=O_2",
+      "id2": "cN",
+      "epsilon": 160.66,
+      "lambda_r": 43.426
+    },
+    {
+      "id1": "cC=O_2",
+      "id2": "cNH",
+      "epsilon": 524.93
+    },
+    {
+      "id1": "cC=O_2",
+      "id2": "cNH_5",
+      "epsilon": 524.93
+    },
+    {
+      "id1": "cC=O_2",
+      "id2": "cN_2",
+      "epsilon": 160.66,
+      "lambda_r": 43.426
+    },
+    {
+      "id1": "cC=O_2",
+      "id2": "cN_5",
+      "epsilon": 160.66,
+      "lambda_r": 43.426
+    },
+    {
+      "id1": "cC=O_2",
+      "id2": "cO",
+      "epsilon": 1142.7,
+      "lambda_r": 32.072
+    },
+    {
+      "id1": "cC=O_2",
+      "id2": "cyO",
+      "epsilon": 1142.7,
+      "lambda_r": 32.072
+    },
+    {
+      "id1": "cCH",
+      "id2": "cCH2",
+      "epsilon": 321.71
+    },
+    {
+      "id1": "cCH",
+      "id2": "cCH2_5",
+      "epsilon": 321.71
+    },
+    {
+      "id1": "cCH",
+      "id2": "cCHOH",
+      "epsilon": 39.771
+    },
+    {
+      "id1": "cCH",
+      "id2": "cCHOHn",
+      "epsilon": 39.771
+    },
+    {
+      "id1": "cCH2",
+      "id2": "cCH=",
+      "epsilon": 463.15302223186166
+    },
+    {
+      "id1": "cCH2",
+      "id2": "cCHN",
+      "epsilon": 750.06
+    },
+    {
+      "id1": "cCH2",
+      "id2": "cCHNH",
+      "epsilon": 486.88
+    },
+    {
+      "id1": "cCH2",
+      "id2": "cCHOH",
+      "epsilon": 377.75
+    },
+    {
+      "id1": "cCH2",
+      "id2": "cCHOHn",
+      "epsilon": 377.75
+    },
+    {
+      "id1": "cCH2",
+      "id2": "cN",
+      "epsilon": 536.66
+    },
+    {
+      "id1": "cCH2",
+      "id2": "cNH",
+      "epsilon": 605.45
+    },
+    {
+      "id1": "cCH2",
+      "id2": "cNH_5",
+      "epsilon": 605.45
+    },
+    {
+      "id1": "cCH2",
+      "id2": "cN_2",
+      "epsilon": 536.66
+    },
+    {
+      "id1": "cCH2",
+      "id2": "cN_5",
+      "epsilon": 536.66
+    },
+    {
+      "id1": "cCH2",
+      "id2": "cO",
+      "epsilon": 535.27,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "cCH2",
+      "id2": "cyO",
+      "epsilon": 535.27,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "cCH2_5",
+      "id2": "cCH=",
+      "epsilon": 463.15302223186166
+    },
+    {
+      "id1": "cCH2_5",
+      "id2": "cCHOH",
+      "epsilon": 377.75
+    },
+    {
+      "id1": "cCH2_5",
+      "id2": "cCHOHn",
+      "epsilon": 377.75
+    },
+    {
+      "id1": "cCH2_5",
+      "id2": "cN",
+      "epsilon": 536.66
+    },
+    {
+      "id1": "cCH2_5",
+      "id2": "cNH",
+      "epsilon": 605.45
+    },
+    {
+      "id1": "cCH2_5",
+      "id2": "cNH_5",
+      "epsilon": 605.45
+    },
+    {
+      "id1": "cCH2_5",
+      "id2": "cN_2",
+      "epsilon": 536.66
+    },
+    {
+      "id1": "cCH2_5",
+      "id2": "cN_5",
+      "epsilon": 536.66
+    },
+    {
+      "id1": "cCH2_5",
+      "id2": "cO",
+      "epsilon": 535.27,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "cCH2_5",
+      "id2": "cyO",
+      "epsilon": 535.27,
+      "lambda_r": 100.0
+    },
+    {
+      "id1": "cCHOH",
+      "id2": "cN",
+      "epsilon": 743.23
+    },
+    {
+      "id1": "cCHOH",
+      "id2": "cNH",
+      "epsilon": 356.07
+    },
+    {
+      "id1": "cCHOH",
+      "id2": "cNH_5",
+      "epsilon": 356.07
+    },
+    {
+      "id1": "cCHOH",
+      "id2": "cN_2",
+      "epsilon": 743.23
+    },
+    {
+      "id1": "cCHOH",
+      "id2": "cN_5",
+      "epsilon": 743.23
+    },
+    {
+      "id1": "cCHOH",
+      "id2": "cO",
+      "epsilon": 648.5,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "cCHOH",
+      "id2": "cyO",
+      "epsilon": 648.5,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "cCHOHn",
+      "id2": "cN",
+      "epsilon": 743.23
+    },
+    {
+      "id1": "cCHOHn",
+      "id2": "cNH",
+      "epsilon": 356.07
+    },
+    {
+      "id1": "cCHOHn",
+      "id2": "cNH_5",
+      "epsilon": 356.07
+    },
+    {
+      "id1": "cCHOHn",
+      "id2": "cN_2",
+      "epsilon": 743.23
+    },
+    {
+      "id1": "cCHOHn",
+      "id2": "cN_5",
+      "epsilon": 743.23
+    },
+    {
+      "id1": "cCHOHn",
+      "id2": "cO",
+      "epsilon": 648.5,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "cCHOHn",
+      "id2": "cyO",
+      "epsilon": 648.5,
+      "lambda_r": 8.0
+    },
+    {
+      "id1": "cN",
+      "id2": "cNH",
+      "epsilon": 812.26
+    },
+    {
+      "id1": "cN",
+      "id2": "cNH_5",
+      "epsilon": 812.26
+    },
+    {
+      "id1": "cN",
+      "id2": "cO",
+      "epsilon": 799.55
+    },
+    {
+      "id1": "cN",
+      "id2": "cyO",
+      "epsilon": 799.55
+    },
+    {
+      "id1": "cNH",
+      "id2": "cN_2",
+      "epsilon": 804.85,
+      "lambda_r": 88.736
+    },
+    {
+      "id1": "cNH",
+      "id2": "cN_5",
+      "epsilon": 812.26
+    },
+    {
+      "id1": "cNH",
+      "id2": "cO",
+      "epsilon": 1079.76
+    },
+    {
+      "id1": "cNH",
+      "id2": "cyO",
+      "epsilon": 1079.76
+    },
+    {
+      "id1": "cNH_5",
+      "id2": "cN_2",
+      "epsilon": 804.85,
+      "lambda_r": 88.736
+    },
+    {
+      "id1": "cNH_5",
+      "id2": "cN_5",
+      "epsilon": 812.26
+    },
+    {
+      "id1": "cNH_5",
+      "id2": "cO",
+      "epsilon": 1079.76
+    },
+    {
+      "id1": "cNH_5",
+      "id2": "cyO",
+      "epsilon": 1079.76
+    },
+    {
+      "id1": "cN_2",
+      "id2": "cO",
+      "epsilon": 799.55
+    },
+    {
+      "id1": "cN_2",
+      "id2": "cyO",
+      "epsilon": 799.55
+    },
+    {
+      "id1": "cN_5",
+      "id2": "cO",
+      "epsilon": 799.55
+    },
+    {
+      "id1": "cN_5",
+      "id2": "cyO",
+      "epsilon": 799.55
+    }
+  ],
+  "assoc": [
+    {
+      "id1": "CH2OH",
+      "site1": "H",
+      "id2": "CH2OH",
+      "site2": "e1",
+      "epsilon_assoc": 2097.9,
+      "bondvol": 6.2309e-29
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "H",
+      "id2": "CH3COCH3",
+      "site2": "e1",
+      "epsilon_assoc": 1844.8,
+      "bondvol": 9.9195e-28
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "H",
+      "id2": "CHOH",
+      "site2": "e1",
+      "epsilon_assoc": 2500.0,
+      "bondvol": 1.0444e-29
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "H",
+      "id2": "COOH",
+      "site2": "e1",
+      "epsilon_assoc": 1062.1,
+      "bondvol": 2.1067e-28
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "H",
+      "id2": "COOH",
+      "site2": "e2",
+      "epsilon_assoc": 997.89,
+      "bondvol": 2.2707e-28
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "H",
+      "id2": "H2O",
+      "site2": "e1",
+      "epsilon_assoc": 621.68,
+      "bondvol": 4.25e-28
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "H",
+      "id2": "N",
+      "site2": "e1",
+      "epsilon_assoc": 1247.2,
+      "bondvol": 2.8683e-28
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "H",
+      "id2": "NH",
+      "site2": "e1",
+      "epsilon_assoc": 1390.1,
+      "bondvol": 9.4793e-28
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "H",
+      "id2": "NH2",
+      "site2": "e1",
+      "epsilon_assoc": 2403.8,
+      "bondvol": 2.6192e-29
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "H",
+      "id2": "aCCOOH",
+      "site2": "e1",
+      "epsilon_assoc": 1284.9,
+      "bondvol": 2.9788e-27
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "H",
+      "id2": "aCCOOH",
+      "site2": "e2",
+      "epsilon_assoc": 3889.3,
+      "bondvol": 4.3712e-31
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "H",
+      "id2": "aCNH2",
+      "site2": "e1",
+      "epsilon_assoc": 2792.63,
+      "bondvol": 5.00338e-29
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "H",
+      "id2": "aCOH",
+      "site2": "e1",
+      "epsilon_assoc": 250.03,
+      "bondvol": 2.5e-29
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "H",
+      "id2": "aN",
+      "site2": "e1",
+      "epsilon_assoc": 2211.73,
+      "bondvol": 7.5671e-29
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "H",
+      "id2": "aN2",
+      "site2": "e1",
+      "epsilon_assoc": 2211.73,
+      "bondvol": 7.5671e-29
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "H",
+      "id2": "aN_5",
+      "site2": "e1",
+      "epsilon_assoc": 3788.8,
+      "bondvol": 4.9176e-30
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "H",
+      "id2": "cC=O",
+      "site2": "e1",
+      "epsilon_assoc": 1085.05,
+      "bondvol": 9.3366e-28
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "H",
+      "id2": "cC=O_2",
+      "site2": "e1",
+      "epsilon_assoc": 1085.05,
+      "bondvol": 9.3366e-28
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "H",
+      "id2": "cCHOH",
+      "site2": "e1",
+      "epsilon_assoc": 1702.2,
+      "bondvol": 1.3481e-28
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "H",
+      "id2": "cCHOHn",
+      "site2": "e1",
+      "epsilon_assoc": 1702.2,
+      "bondvol": 1.3481e-28
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "H",
+      "id2": "cN",
+      "site2": "e1",
+      "epsilon_assoc": 965.78,
+      "bondvol": 1.6334e-28
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "H",
+      "id2": "cNH",
+      "site2": "e1",
+      "epsilon_assoc": 1908.17,
+      "bondvol": 1.7267e-29
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "H",
+      "id2": "cNH_5",
+      "site2": "e1",
+      "epsilon_assoc": 3496.84,
+      "bondvol": 2.1897e-30
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "H",
+      "id2": "cN_5",
+      "site2": "e1",
+      "epsilon_assoc": 702.83,
+      "bondvol": 5.0411e-29
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "H",
+      "id2": "cO",
+      "site2": "e1",
+      "epsilon_assoc": 1472.5,
+      "bondvol": 4.3315e-28
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "H",
+      "id2": "cyO",
+      "site2": "e1",
+      "epsilon_assoc": 1805.2,
+      "bondvol": 9.6999e-29
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "e1",
+      "id2": "CH3COCH3",
+      "site2": "H",
+      "epsilon_assoc": 686.93,
+      "bondvol": 5.8599e-28
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "e1",
+      "id2": "CHOH",
+      "site2": "H",
+      "epsilon_assoc": 1464.1,
+      "bondvol": 5.9155e-28
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "e1",
+      "id2": "COOH",
+      "site2": "H",
+      "epsilon_assoc": 3238.4,
+      "bondvol": 3.605e-29
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "e1",
+      "id2": "H2O",
+      "site2": "H",
+      "epsilon_assoc": 2153.2,
+      "bondvol": 1.474e-28
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "e1",
+      "id2": "NH",
+      "site2": "H",
+      "epsilon_assoc": 341.13,
+      "bondvol": 1.4998e-27
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "e1",
+      "id2": "NH2",
+      "site2": "H",
+      "epsilon_assoc": 629.88,
+      "bondvol": 3.4608e-28
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "e1",
+      "id2": "aCCOOH",
+      "site2": "H",
+      "epsilon_assoc": 1284.9,
+      "bondvol": 2.9788e-27
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "e1",
+      "id2": "aCNH2",
+      "site2": "H",
+      "epsilon_assoc": 2114.42,
+      "bondvol": 5.00004e-29
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "e1",
+      "id2": "aCOH",
+      "site2": "H",
+      "epsilon_assoc": 2182.7,
+      "bondvol": 4.026e-28
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "e1",
+      "id2": "cCHOH",
+      "site2": "H",
+      "epsilon_assoc": 2150.1,
+      "bondvol": 5.6873e-29
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "e1",
+      "id2": "cCHOHn",
+      "site2": "H",
+      "epsilon_assoc": 2150.1,
+      "bondvol": 5.6873e-29
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "e1",
+      "id2": "cNH",
+      "site2": "H",
+      "epsilon_assoc": 2487.44,
+      "bondvol": 1.2763e-30
+    },
+    {
+      "id1": "CH2OH",
+      "site1": "e1",
+      "id2": "cNH_5",
+      "site2": "H",
+      "epsilon_assoc": 2073.44,
+      "bondvol": 5.0143e-29
+    },
+    {
+      "id1": "CH3CO",
+      "site1": "e1",
+      "id2": "aCCOOH",
+      "site2": "H",
+      "epsilon_assoc": 2828.1,
+      "bondvol": 4.7677e-29
+    },
+    {
+      "id1": "CH3COCH3",
+      "site1": "H",
+      "id2": "CH3COCH3",
+      "site2": "e1",
+      "epsilon_assoc": 980.2,
+      "bondvol": 2.8652e-27
+    },
+    {
+      "id1": "CH3COCH3",
+      "site1": "H",
+      "id2": "CHOH",
+      "site2": "e1",
+      "epsilon_assoc": 1186.9,
+      "bondvol": 7.3108e-28
+    },
+    {
+      "id1": "CH3COCH3",
+      "site1": "H",
+      "id2": "H2O",
+      "site2": "e1",
+      "epsilon_assoc": 1386.8,
+      "bondvol": 1.8883e-28
+    },
+    {
+      "id1": "CH3COCH3",
+      "site1": "H",
+      "id2": "OH",
+      "site2": "e1",
+      "epsilon_assoc": 1177.4,
+      "bondvol": 3.2375e-28
+    },
+    {
+      "id1": "CH3COCH3",
+      "site1": "H",
+      "id2": "aCOH",
+      "site2": "e1",
+      "epsilon_assoc": 1053.1,
+      "bondvol": 5e-28
+    },
+    {
+      "id1": "CH3COCH3",
+      "site1": "e1",
+      "id2": "CHOH",
+      "site2": "H",
+      "epsilon_assoc": 1323.1,
+      "bondvol": 6.3537e-28
+    },
+    {
+      "id1": "CH3COCH3",
+      "site1": "e1",
+      "id2": "H2O",
+      "site2": "H",
+      "epsilon_assoc": 1588.7,
+      "bondvol": 7.7277e-28
+    },
+    {
+      "id1": "CH3COCH3",
+      "site1": "e1",
+      "id2": "OH",
+      "site2": "H",
+      "epsilon_assoc": 1492.9,
+      "bondvol": 9.8639e-28
+    },
+    {
+      "id1": "CH3COCH3",
+      "site1": "e1",
+      "id2": "aCCOOH",
+      "site2": "H",
+      "epsilon_assoc": 2732.9,
+      "bondvol": 4.7838e-28
+    },
+    {
+      "id1": "CH3COCH3",
+      "site1": "e1",
+      "id2": "aCNHaC",
+      "site2": "H",
+      "epsilon_assoc": 2208.9,
+      "bondvol": 7.5072e-28
+    },
+    {
+      "id1": "CH3COCH3",
+      "site1": "e1",
+      "id2": "aCOH",
+      "site2": "H",
+      "epsilon_assoc": 2162.2,
+      "bondvol": 9.3551e-28
+    },
+    {
+      "id1": "CH3COCH3",
+      "site1": "e2",
+      "id2": "H2O",
+      "site2": "H",
+      "epsilon_assoc": 417.24,
+      "bondvol": 1.3043e-27
+    },
+    {
+      "id1": "CH3OH",
+      "site1": "H",
+      "id2": "CH3OH",
+      "site2": "e1",
+      "epsilon_assoc": 2062.1,
+      "bondvol": 1.0657e-28
+    },
+    {
+      "id1": "CH3OH",
+      "site1": "H",
+      "id2": "H2O",
+      "site2": "e1",
+      "epsilon_assoc": 1993.5,
+      "bondvol": 1.0411e-28
+    },
+    {
+      "id1": "CH3OH",
+      "site1": "H",
+      "id2": "aCCOOH",
+      "site2": "e1",
+      "epsilon_assoc": 1400.7,
+      "bondvol": 4.9532e-28
+    },
+    {
+      "id1": "CH3OH",
+      "site1": "H",
+      "id2": "aCNH2",
+      "site2": "e1",
+      "epsilon_assoc": 2792.63,
+      "bondvol": 5.00338e-29
+    },
+    {
+      "id1": "CH3OH",
+      "site1": "H",
+      "id2": "aCNHaC",
+      "site2": "e1",
+      "epsilon_assoc": 2346.0,
+      "bondvol": 3.1536e-30
+    },
+    {
+      "id1": "CH3OH",
+      "site1": "H",
+      "id2": "aN",
+      "site2": "e1",
+      "epsilon_assoc": 2211.73,
+      "bondvol": 7.5671e-29
+    },
+    {
+      "id1": "CH3OH",
+      "site1": "H",
+      "id2": "aN2",
+      "site2": "e1",
+      "epsilon_assoc": 2211.73,
+      "bondvol": 7.5671e-29
+    },
+    {
+      "id1": "CH3OH",
+      "site1": "H",
+      "id2": "aN_5",
+      "site2": "e1",
+      "epsilon_assoc": 3788.8,
+      "bondvol": 4.9176e-30
+    },
+    {
+      "id1": "CH3OH",
+      "site1": "H",
+      "id2": "cC=O",
+      "site2": "e1",
+      "epsilon_assoc": 1085.05,
+      "bondvol": 9.3366e-28
+    },
+    {
+      "id1": "CH3OH",
+      "site1": "H",
+      "id2": "cC=O_2",
+      "site2": "e1",
+      "epsilon_assoc": 1085.05,
+      "bondvol": 9.3366e-28
+    },
+    {
+      "id1": "CH3OH",
+      "site1": "H",
+      "id2": "cCHOH",
+      "site2": "e1",
+      "epsilon_assoc": 1702.2,
+      "bondvol": 1.3481e-28
+    },
+    {
+      "id1": "CH3OH",
+      "site1": "H",
+      "id2": "cCHOHn",
+      "site2": "e1",
+      "epsilon_assoc": 1702.2,
+      "bondvol": 1.3481e-28
+    },
+    {
+      "id1": "CH3OH",
+      "site1": "H",
+      "id2": "cN",
+      "site2": "e1",
+      "epsilon_assoc": 965.78,
+      "bondvol": 1.6334e-28
+    },
+    {
+      "id1": "CH3OH",
+      "site1": "H",
+      "id2": "cNH",
+      "site2": "e1",
+      "epsilon_assoc": 1908.17,
+      "bondvol": 1.7267e-29
+    },
+    {
+      "id1": "CH3OH",
+      "site1": "H",
+      "id2": "cNH_5",
+      "site2": "e1",
+      "epsilon_assoc": 3496.84,
+      "bondvol": 2.1897e-30
+    },
+    {
+      "id1": "CH3OH",
+      "site1": "H",
+      "id2": "cN_5",
+      "site2": "e1",
+      "epsilon_assoc": 702.83,
+      "bondvol": 5.0411e-29
+    },
+    {
+      "id1": "CH3OH",
+      "site1": "H",
+      "id2": "cO",
+      "site2": "e1",
+      "epsilon_assoc": 1472.5,
+      "bondvol": 4.3315e-28
+    },
+    {
+      "id1": "CH3OH",
+      "site1": "H",
+      "id2": "cyO",
+      "site2": "e1",
+      "epsilon_assoc": 1805.2,
+      "bondvol": 9.6999e-29
+    },
+    {
+      "id1": "CH3OH",
+      "site1": "e1",
+      "id2": "H2O",
+      "site2": "H",
+      "epsilon_assoc": 1993.5,
+      "bondvol": 1.0411e-28
+    },
+    {
+      "id1": "CH3OH",
+      "site1": "e1",
+      "id2": "aCCOOH",
+      "site2": "H",
+      "epsilon_assoc": 871.46,
+      "bondvol": 2.5605e-31
+    },
+    {
+      "id1": "CH3OH",
+      "site1": "e1",
+      "id2": "aCNH2",
+      "site2": "H",
+      "epsilon_assoc": 2114.42,
+      "bondvol": 5.00004e-29
+    },
+    {
+      "id1": "CH3OH",
+      "site1": "e1",
+      "id2": "aCNHaC",
+      "site2": "H",
+      "epsilon_assoc": 2346.0,
+      "bondvol": 3.1536e-30
+    },
+    {
+      "id1": "CH3OH",
+      "site1": "e1",
+      "id2": "cCHOH",
+      "site2": "H",
+      "epsilon_assoc": 2150.1,
+      "bondvol": 5.6873e-29
+    },
+    {
+      "id1": "CH3OH",
+      "site1": "e1",
+      "id2": "cCHOHn",
+      "site2": "H",
+      "epsilon_assoc": 2150.1,
+      "bondvol": 5.6873e-29
+    },
+    {
+      "id1": "CH3OH",
+      "site1": "e1",
+      "id2": "cNH",
+      "site2": "H",
+      "epsilon_assoc": 2487.44,
+      "bondvol": 1.2763e-30
+    },
+    {
+      "id1": "CH3OH",
+      "site1": "e1",
+      "id2": "cNH_5",
+      "site2": "H",
+      "epsilon_assoc": 2073.44,
+      "bondvol": 5.0143e-29
+    },
+    {
+      "id1": "CHOH",
+      "site1": "H",
+      "id2": "CHOH",
+      "site2": "e1",
+      "epsilon_assoc": 2480.6,
+      "bondvol": 8.474e-30
+    },
+    {
+      "id1": "CHOH",
+      "site1": "H",
+      "id2": "H2O",
+      "site2": "e1",
+      "epsilon_assoc": 2289.1,
+      "bondvol": 6.3813e-29
+    },
+    {
+      "id1": "CHOH",
+      "site1": "H",
+      "id2": "aCCOOH",
+      "site2": "e1",
+      "epsilon_assoc": 2278.5,
+      "bondvol": 7.3698e-29
+    },
+    {
+      "id1": "CHOH",
+      "site1": "H",
+      "id2": "aCCOOH",
+      "site2": "e2",
+      "epsilon_assoc": 2278.5,
+      "bondvol": 7.3698e-29
+    },
+    {
+      "id1": "CHOH",
+      "site1": "H",
+      "id2": "aCNH2",
+      "site2": "e1",
+      "epsilon_assoc": 2792.63,
+      "bondvol": 5.00338e-29
+    },
+    {
+      "id1": "CHOH",
+      "site1": "H",
+      "id2": "aN",
+      "site2": "e1",
+      "epsilon_assoc": 2211.73,
+      "bondvol": 7.5671e-29
+    },
+    {
+      "id1": "CHOH",
+      "site1": "H",
+      "id2": "aN2",
+      "site2": "e1",
+      "epsilon_assoc": 2211.73,
+      "bondvol": 7.5671e-29
+    },
+    {
+      "id1": "CHOH",
+      "site1": "H",
+      "id2": "aN_5",
+      "site2": "e1",
+      "epsilon_assoc": 3788.8,
+      "bondvol": 4.9176e-30
+    },
+    {
+      "id1": "CHOH",
+      "site1": "H",
+      "id2": "cC=O",
+      "site2": "e1",
+      "epsilon_assoc": 1085.05,
+      "bondvol": 9.3366e-28
+    },
+    {
+      "id1": "CHOH",
+      "site1": "H",
+      "id2": "cC=O_2",
+      "site2": "e1",
+      "epsilon_assoc": 1085.05,
+      "bondvol": 9.3366e-28
+    },
+    {
+      "id1": "CHOH",
+      "site1": "H",
+      "id2": "cCHOH",
+      "site2": "e1",
+      "epsilon_assoc": 1702.2,
+      "bondvol": 1.3481e-28
+    },
+    {
+      "id1": "CHOH",
+      "site1": "H",
+      "id2": "cCHOHn",
+      "site2": "e1",
+      "epsilon_assoc": 1702.2,
+      "bondvol": 1.3481e-28
+    },
+    {
+      "id1": "CHOH",
+      "site1": "H",
+      "id2": "cN",
+      "site2": "e1",
+      "epsilon_assoc": 965.78,
+      "bondvol": 1.6334e-28
+    },
+    {
+      "id1": "CHOH",
+      "site1": "H",
+      "id2": "cNH",
+      "site2": "e1",
+      "epsilon_assoc": 1908.17,
+      "bondvol": 1.7267e-29
+    },
+    {
+      "id1": "CHOH",
+      "site1": "H",
+      "id2": "cNH_5",
+      "site2": "e1",
+      "epsilon_assoc": 3496.84,
+      "bondvol": 2.1897e-30
+    },
+    {
+      "id1": "CHOH",
+      "site1": "H",
+      "id2": "cN_5",
+      "site2": "e1",
+      "epsilon_assoc": 702.83,
+      "bondvol": 5.0411e-29
+    },
+    {
+      "id1": "CHOH",
+      "site1": "H",
+      "id2": "cO",
+      "site2": "e1",
+      "epsilon_assoc": 1472.5,
+      "bondvol": 4.3315e-28
+    },
+    {
+      "id1": "CHOH",
+      "site1": "H",
+      "id2": "cyO",
+      "site2": "e1",
+      "epsilon_assoc": 1805.2,
+      "bondvol": 9.6999e-29
+    },
+    {
+      "id1": "CHOH",
+      "site1": "e1",
+      "id2": "H2O",
+      "site2": "H",
+      "epsilon_assoc": 2140.9,
+      "bondvol": 1.9478e-29
+    },
+    {
+      "id1": "CHOH",
+      "site1": "e1",
+      "id2": "aCCOOH",
+      "site2": "H",
+      "epsilon_assoc": 2278.5,
+      "bondvol": 7.3698e-29
+    },
+    {
+      "id1": "CHOH",
+      "site1": "e1",
+      "id2": "aCNH2",
+      "site2": "H",
+      "epsilon_assoc": 2114.42,
+      "bondvol": 5.00004e-29
+    },
+    {
+      "id1": "CHOH",
+      "site1": "e1",
+      "id2": "cCHOH",
+      "site2": "H",
+      "epsilon_assoc": 2150.1,
+      "bondvol": 5.6873e-29
+    },
+    {
+      "id1": "CHOH",
+      "site1": "e1",
+      "id2": "cCHOHn",
+      "site2": "H",
+      "epsilon_assoc": 2150.1,
+      "bondvol": 5.6873e-29
+    },
+    {
+      "id1": "CHOH",
+      "site1": "e1",
+      "id2": "cNH",
+      "site2": "H",
+      "epsilon_assoc": 2487.44,
+      "bondvol": 1.2763e-30
+    },
+    {
+      "id1": "CHOH",
+      "site1": "e1",
+      "id2": "cNH_5",
+      "site2": "H",
+      "epsilon_assoc": 2073.44,
+      "bondvol": 5.0143e-29
+    },
+    {
+      "id1": "CO2",
+      "site1": "e1",
+      "id2": "H2O",
+      "site2": "e1",
+      "epsilon_assoc": 1398.1,
+      "bondvol": 9.1419e-29
+    },
+    {
+      "id1": "CO2",
+      "site1": "e1",
+      "id2": "N",
+      "site2": "e1",
+      "epsilon_assoc": 4270.8,
+      "bondvol": 4.634e-31
+    },
+    {
+      "id1": "CO2",
+      "site1": "e1",
+      "id2": "NH",
+      "site2": "e1",
+      "epsilon_assoc": 6012.1,
+      "bondvol": 1.4157e-31
+    },
+    {
+      "id1": "CO2",
+      "site1": "e1",
+      "id2": "NH2",
+      "site2": "e1",
+      "epsilon_assoc": 4023.9,
+      "bondvol": 1.2035e-28
+    },
+    {
+      "id1": "CO2",
+      "site1": "e1",
+      "id2": "cCHNH",
+      "site2": "e1",
+      "epsilon_assoc": 2246.0,
+      "bondvol": 1.4057e-31
+    },
+    {
+      "id1": "CO2",
+      "site1": "e1",
+      "id2": "cN",
+      "site2": "e1",
+      "epsilon_assoc": 3388.6,
+      "bondvol": 1.031e-27
+    },
+    {
+      "id1": "CO2",
+      "site1": "e1",
+      "id2": "cNH",
+      "site2": "e1",
+      "epsilon_assoc": 5696.6,
+      "bondvol": 4.6758e-30
+    },
+    {
+      "id1": "CO2",
+      "site1": "e2",
+      "id2": "N",
+      "site2": "e1",
+      "epsilon_assoc": 7439.8,
+      "bondvol": 6.748e-33
+    },
+    {
+      "id1": "CO2",
+      "site1": "e2",
+      "id2": "NH",
+      "site2": "e1",
+      "epsilon_assoc": 7420.5,
+      "bondvol": 4.3534e-31
+    },
+    {
+      "id1": "CO2",
+      "site1": "e2",
+      "id2": "NH2",
+      "site2": "e1",
+      "epsilon_assoc": 5981.4,
+      "bondvol": 1.0036e-30
+    },
+    {
+      "id1": "CO2",
+      "site1": "e2",
+      "id2": "cCHNH",
+      "site2": "e1",
+      "epsilon_assoc": 3870.8,
+      "bondvol": 6.4457e-27
+    },
+    {
+      "id1": "CO2",
+      "site1": "e2",
+      "id2": "cN",
+      "site2": "e1",
+      "epsilon_assoc": 3004.9,
+      "bondvol": 6.5921e-28
+    },
+    {
+      "id1": "CO2",
+      "site1": "e2",
+      "id2": "cNH",
+      "site2": "e1",
+      "epsilon_assoc": 6017.9,
+      "bondvol": 1.1003e-30
+    },
+    {
+      "id1": "COO",
+      "site1": "e1",
+      "id2": "H2O",
+      "site2": "H",
+      "epsilon_assoc": 1245.8,
+      "bondvol": 4.5498e-28
+    },
+    {
+      "id1": "COO",
+      "site1": "e1",
+      "id2": "OH",
+      "site2": "H",
+      "epsilon_assoc": 1920.1,
+      "bondvol": 1.1485e-28
+    },
+    {
+      "id1": "COO",
+      "site1": "e1",
+      "id2": "aCCOOH",
+      "site2": "H",
+      "epsilon_assoc": 1772.3,
+      "bondvol": 9.4509e-28
+    },
+    {
+      "id1": "COOH",
+      "site1": "H",
+      "id2": "COOH",
+      "site2": "e1",
+      "epsilon_assoc": 6427.9,
+      "bondvol": 8.062e-31
+    },
+    {
+      "id1": "COOH",
+      "site1": "H",
+      "id2": "H2O",
+      "site2": "e1",
+      "epsilon_assoc": 2567.7,
+      "bondvol": 2.7009e-28
+    },
+    {
+      "id1": "COOH",
+      "site1": "e1",
+      "id2": "H2O",
+      "site2": "H",
+      "epsilon_assoc": 1451.8,
+      "bondvol": 2.8089e-28
+    },
+    {
+      "id1": "COOH",
+      "site1": "e2",
+      "id2": "H2O",
+      "site2": "H",
+      "epsilon_assoc": 1252.6,
+      "bondvol": 1.5098e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "H2O",
+      "site2": "e1",
+      "epsilon_assoc": 1985.4,
+      "bondvol": 1.0169e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "NH",
+      "site2": "e1",
+      "epsilon_assoc": 3890.4,
+      "bondvol": 9.28e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "NH2",
+      "site2": "e1",
+      "epsilon_assoc": 1460.0,
+      "bondvol": 1.796e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "OH",
+      "site2": "e1",
+      "epsilon_assoc": 2225.6,
+      "bondvol": 1.1453e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "aCCH",
+      "site2": "e1",
+      "epsilon_assoc": 563.56,
+      "bondvol": 3.3961e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "aCCH2",
+      "site2": "e1",
+      "epsilon_assoc": 563.56,
+      "bondvol": 3.3961e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "aCCH3",
+      "site2": "e1",
+      "epsilon_assoc": 563.56,
+      "bondvol": 3.3961e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "aCCH3_5",
+      "site2": "e1",
+      "epsilon_assoc": 563.56,
+      "bondvol": 3.3961e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "aCCOOH",
+      "site2": "e1",
+      "epsilon_assoc": 882.05,
+      "bondvol": 9.8434e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "aCCOOH",
+      "site2": "e2",
+      "epsilon_assoc": 882.05,
+      "bondvol": 9.8434e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "aCH",
+      "site2": "e1",
+      "epsilon_assoc": 563.56,
+      "bondvol": 3.3961e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "aCH_5",
+      "site2": "e1",
+      "epsilon_assoc": 563.56,
+      "bondvol": 3.3961e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "aCNH2",
+      "site2": "e1",
+      "epsilon_assoc": 1374.2,
+      "bondvol": 3.7628e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "aCOH",
+      "site2": "e1",
+      "epsilon_assoc": 1798.2,
+      "bondvol": 1.0392e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "aCOH",
+      "site2": "e2",
+      "epsilon_assoc": 563.56,
+      "bondvol": 3.3961e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "aN",
+      "site2": "e1",
+      "epsilon_assoc": 1992.5,
+      "bondvol": 1.4861e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "aN2",
+      "site2": "e1",
+      "epsilon_assoc": 3178.8,
+      "bondvol": 4.5265e-31
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "aN_5",
+      "site2": "e1",
+      "epsilon_assoc": 2303.8,
+      "bondvol": 1.4861e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "afC",
+      "site2": "e1",
+      "epsilon_assoc": 1500.9,
+      "bondvol": 2.5958e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "afCp",
+      "site2": "e1",
+      "epsilon_assoc": 738.74,
+      "bondvol": 4.9202e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "cC=O",
+      "site2": "e1",
+      "epsilon_assoc": 1436.7,
+      "bondvol": 2.3113e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "cC=O_2",
+      "site2": "e1",
+      "epsilon_assoc": 300.13,
+      "bondvol": 1.0002e-27
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "cCHN",
+      "site2": "e1",
+      "epsilon_assoc": 4115.4,
+      "bondvol": 2.307e-31
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "cCHNH",
+      "site2": "e1",
+      "epsilon_assoc": 5903.8,
+      "bondvol": 2.075e-33
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "cCHOH",
+      "site2": "e1",
+      "epsilon_assoc": 1688.2,
+      "bondvol": 1.6242e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "cCHOHn",
+      "site2": "e1",
+      "epsilon_assoc": 1370.0,
+      "bondvol": 1.8007e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "cN",
+      "site2": "e1",
+      "epsilon_assoc": 5203.7,
+      "bondvol": 3.74e-32
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "cNH",
+      "site2": "e1",
+      "epsilon_assoc": 2838.4,
+      "bondvol": 3.7395e-29
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "cNH_5",
+      "site2": "e1",
+      "epsilon_assoc": 2111.2,
+      "bondvol": 3.7395e-29
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "cN_2",
+      "site2": "e1",
+      "epsilon_assoc": 500.01,
+      "bondvol": 5.3314e-27
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "cN_5",
+      "site2": "e1",
+      "epsilon_assoc": 481.4,
+      "bondvol": 1.3791e-31
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "cO",
+      "site2": "e1",
+      "epsilon_assoc": 2193.2,
+      "bondvol": 5.001e-29
+    },
+    {
+      "id1": "H2O",
+      "site1": "H",
+      "id2": "cyO",
+      "site2": "e1",
+      "epsilon_assoc": 1276.6,
+      "bondvol": 9.1821e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "e1",
+      "id2": "NH",
+      "site2": "H",
+      "epsilon_assoc": 1064.5,
+      "bondvol": 4.0082e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "e1",
+      "id2": "NH2",
+      "site2": "H",
+      "epsilon_assoc": 1988.3,
+      "bondvol": 5.5824e-29
+    },
+    {
+      "id1": "H2O",
+      "site1": "e1",
+      "id2": "OH",
+      "site2": "H",
+      "epsilon_assoc": 500.0,
+      "bondvol": 1.3831e-27
+    },
+    {
+      "id1": "H2O",
+      "site1": "e1",
+      "id2": "aCCOOH",
+      "site2": "H",
+      "epsilon_assoc": 5192.5,
+      "bondvol": 1.1186e-32
+    },
+    {
+      "id1": "H2O",
+      "site1": "e1",
+      "id2": "aCNH2",
+      "site2": "H",
+      "epsilon_assoc": 1171.3,
+      "bondvol": 5.469e-29
+    },
+    {
+      "id1": "H2O",
+      "site1": "e1",
+      "id2": "aCOH",
+      "site2": "H",
+      "epsilon_assoc": 2500.0,
+      "bondvol": 5.247e-29
+    },
+    {
+      "id1": "H2O",
+      "site1": "e1",
+      "id2": "cCHNH",
+      "site2": "H",
+      "epsilon_assoc": 5477.7,
+      "bondvol": 9.582e-33
+    },
+    {
+      "id1": "H2O",
+      "site1": "e1",
+      "id2": "cCHOH",
+      "site2": "H",
+      "epsilon_assoc": 1815.9,
+      "bondvol": 1.3142e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "e1",
+      "id2": "cCHOHn",
+      "site2": "H",
+      "epsilon_assoc": 1719.3,
+      "bondvol": 3.5535e-28
+    },
+    {
+      "id1": "H2O",
+      "site1": "e1",
+      "id2": "cNH",
+      "site2": "H",
+      "epsilon_assoc": 1701.0,
+      "bondvol": 1.6177e-30
+    },
+    {
+      "id1": "H2O",
+      "site1": "e1",
+      "id2": "cNH_5",
+      "site2": "H",
+      "epsilon_assoc": 2335.9,
+      "bondvol": 1.6177e-30
+    },
+    {
+      "id1": "N",
+      "site1": "e1",
+      "id2": "OH",
+      "site2": "H",
+      "epsilon_assoc": 1357.2,
+      "bondvol": 5.9919e-28
+    },
+    {
+      "id1": "NH",
+      "site1": "H",
+      "id2": "NH",
+      "site2": "e1",
+      "epsilon_assoc": 1370.3,
+      "bondvol": 1.0062e-29
+    },
+    {
+      "id1": "NH",
+      "site1": "H",
+      "id2": "NH2",
+      "site2": "e1",
+      "epsilon_assoc": 1682.1,
+      "bondvol": 5.82e-31
+    },
+    {
+      "id1": "NH",
+      "site1": "H",
+      "id2": "OH",
+      "site2": "e1",
+      "epsilon_assoc": 861.12,
+      "bondvol": 5.5632e-28
+    },
+    {
+      "id1": "NH",
+      "site1": "e1",
+      "id2": "NH2",
+      "site2": "H",
+      "epsilon_assoc": 1639.9,
+      "bondvol": 3.79e-29
+    },
+    {
+      "id1": "NH",
+      "site1": "e1",
+      "id2": "OH",
+      "site2": "H",
+      "epsilon_assoc": 1477.7,
+      "bondvol": 4.4981e-28
+    },
+    {
+      "id1": "NH2",
+      "site1": "H",
+      "id2": "NH2",
+      "site2": "e1",
+      "epsilon_assoc": 1070.8,
+      "bondvol": 9.5225e-29
+    },
+    {
+      "id1": "NH2",
+      "site1": "H",
+      "id2": "OH",
+      "site2": "e1",
+      "epsilon_assoc": 1354.0,
+      "bondvol": 1.4135e-28
+    },
+    {
+      "id1": "NH2",
+      "site1": "e1",
+      "id2": "OH",
+      "site2": "H",
+      "epsilon_assoc": 1282.7,
+      "bondvol": 2.5428e-28
+    },
+    {
+      "id1": "OH",
+      "site1": "H",
+      "id2": "OH",
+      "site2": "e1",
+      "epsilon_assoc": 2161.0,
+      "bondvol": 5.4398e-29
+    },
+    {
+      "id1": "aCCH2",
+      "site1": "e1",
+      "id2": "aCCOOH",
+      "site2": "H",
+      "epsilon_assoc": 3961.5,
+      "bondvol": 2.3401e-32
+    },
+    {
+      "id1": "aCCH3",
+      "site1": "e1",
+      "id2": "aCCOOH",
+      "site2": "H",
+      "epsilon_assoc": 3961.5,
+      "bondvol": 2.3401e-32
+    },
+    {
+      "id1": "aCCH3",
+      "site1": "e1",
+      "id2": "aCNH2",
+      "site2": "H",
+      "epsilon_assoc": 1077.28,
+      "bondvol": 3.9655e-28
+    },
+    {
+      "id1": "aCCH3",
+      "site1": "e1",
+      "id2": "cNH",
+      "site2": "H",
+      "epsilon_assoc": 2529.46,
+      "bondvol": 1e-31
+    },
+    {
+      "id1": "aCCH3",
+      "site1": "e1",
+      "id2": "cNH_5",
+      "site2": "H",
+      "epsilon_assoc": 1705.3,
+      "bondvol": 9.9154e-29
+    },
+    {
+      "id1": "aCCH3_5",
+      "site1": "e1",
+      "id2": "aCNH2",
+      "site2": "H",
+      "epsilon_assoc": 1077.28,
+      "bondvol": 3.9655e-28
+    },
+    {
+      "id1": "aCCH3_5",
+      "site1": "e1",
+      "id2": "cNH",
+      "site2": "H",
+      "epsilon_assoc": 2529.46,
+      "bondvol": 1e-31
+    },
+    {
+      "id1": "aCCH3_5",
+      "site1": "e1",
+      "id2": "cNH_5",
+      "site2": "H",
+      "epsilon_assoc": 2144.5,
+      "bondvol": 6.5043e-29
+    },
+    {
+      "id1": "aCCOOH",
+      "site1": "H",
+      "id2": "aCCOOH",
+      "site2": "H",
+      "epsilon_assoc": 4745.7,
+      "bondvol": 1.004e-29
+    },
+    {
+      "id1": "aCCOOH",
+      "site1": "H",
+      "id2": "aCH",
+      "site2": "e1",
+      "epsilon_assoc": 3961.5,
+      "bondvol": 2.3401e-32
+    },
+    {
+      "id1": "aCCOOH",
+      "site1": "H",
+      "id2": "aCNHaC",
+      "site2": "e1",
+      "epsilon_assoc": 2424.1,
+      "bondvol": 9.9046e-28
+    },
+    {
+      "id1": "aCH",
+      "site1": "e1",
+      "id2": "aCNH2",
+      "site2": "H",
+      "epsilon_assoc": 1077.28,
+      "bondvol": 3.9655e-28
+    },
+    {
+      "id1": "aCH",
+      "site1": "e1",
+      "id2": "cNH",
+      "site2": "H",
+      "epsilon_assoc": 2529.46,
+      "bondvol": 1e-31
+    },
+    {
+      "id1": "aCH",
+      "site1": "e1",
+      "id2": "cNH_5",
+      "site2": "H",
+      "epsilon_assoc": 1705.3,
+      "bondvol": 9.9154e-29
+    },
+    {
+      "id1": "aCH_5",
+      "site1": "e1",
+      "id2": "aCNH2",
+      "site2": "H",
+      "epsilon_assoc": 1077.28,
+      "bondvol": 3.9655e-28
+    },
+    {
+      "id1": "aCH_5",
+      "site1": "e1",
+      "id2": "cNH",
+      "site2": "H",
+      "epsilon_assoc": 2529.46,
+      "bondvol": 1e-31
+    },
+    {
+      "id1": "aCH_5",
+      "site1": "e1",
+      "id2": "cNH_5",
+      "site2": "H",
+      "epsilon_assoc": 2144.5,
+      "bondvol": 6.5043e-29
+    },
+    {
+      "id1": "aCNH2",
+      "site1": "H",
+      "id2": "aCNH2",
+      "site2": "e1",
+      "epsilon_assoc": 3160.69,
+      "bondvol": 1.0032e-31
+    },
+    {
+      "id1": "aCNH2",
+      "site1": "H",
+      "id2": "aN",
+      "site2": "e1",
+      "epsilon_assoc": 4342.6,
+      "bondvol": 1e-32
+    },
+    {
+      "id1": "aCNH2",
+      "site1": "H",
+      "id2": "aN2",
+      "site2": "e1",
+      "epsilon_assoc": 4342.6,
+      "bondvol": 1e-32
+    },
+    {
+      "id1": "aCNH2",
+      "site1": "H",
+      "id2": "aN_5",
+      "site2": "e1",
+      "epsilon_assoc": 4342.6,
+      "bondvol": 1e-32
+    },
+    {
+      "id1": "aCNH2",
+      "site1": "H",
+      "id2": "cC=O",
+      "site2": "e1",
+      "epsilon_assoc": 3408.0,
+      "bondvol": 1.6023e-30
+    },
+    {
+      "id1": "aCNH2",
+      "site1": "H",
+      "id2": "cC=O_2",
+      "site2": "e1",
+      "epsilon_assoc": 3408.0,
+      "bondvol": 1.6023e-30
+    },
+    {
+      "id1": "aCNH2",
+      "site1": "H",
+      "id2": "cCHOH",
+      "site2": "e1",
+      "epsilon_assoc": 2347.54,
+      "bondvol": 2.6398e-29
+    },
+    {
+      "id1": "aCNH2",
+      "site1": "H",
+      "id2": "cCHOHn",
+      "site2": "e1",
+      "epsilon_assoc": 2347.54,
+      "bondvol": 2.6398e-29
+    },
+    {
+      "id1": "aCNH2",
+      "site1": "H",
+      "id2": "cNH",
+      "site2": "e1",
+      "epsilon_assoc": 2040.93,
+      "bondvol": 4.9983e-27
+    },
+    {
+      "id1": "aCNH2",
+      "site1": "H",
+      "id2": "cNH_5",
+      "site2": "e1",
+      "epsilon_assoc": 2002.2,
+      "bondvol": 7.267e-29
+    },
+    {
+      "id1": "aCNH2",
+      "site1": "H",
+      "id2": "cO",
+      "site2": "e1",
+      "epsilon_assoc": 2287.74,
+      "bondvol": 5.1695e-29
+    },
+    {
+      "id1": "aCNH2",
+      "site1": "H",
+      "id2": "cyO",
+      "site2": "e1",
+      "epsilon_assoc": 2287.74,
+      "bondvol": 5.1695e-29
+    },
+    {
+      "id1": "aCNH2",
+      "site1": "e1",
+      "id2": "cCHOH",
+      "site2": "H",
+      "epsilon_assoc": 2347.54,
+      "bondvol": 2.6398e-29
+    },
+    {
+      "id1": "aCNH2",
+      "site1": "e1",
+      "id2": "cCHOHn",
+      "site2": "H",
+      "epsilon_assoc": 2347.54,
+      "bondvol": 2.6398e-29
+    },
+    {
+      "id1": "aCNH2",
+      "site1": "e1",
+      "id2": "cNH",
+      "site2": "H",
+      "epsilon_assoc": 2040.93,
+      "bondvol": 4.9983e-27
+    },
+    {
+      "id1": "aCNH2",
+      "site1": "e1",
+      "id2": "cNH_5",
+      "site2": "H",
+      "epsilon_assoc": 2002.2,
+      "bondvol": 7.267e-29
+    },
+    {
+      "id1": "aCOH",
+      "site1": "H",
+      "id2": "aCOH",
+      "site2": "e1",
+      "epsilon_assoc": 1538.1,
+      "bondvol": 2.7586e-28
+    },
+    {
+      "id1": "aN",
+      "site1": "e1",
+      "id2": "cCHOH",
+      "site2": "H",
+      "epsilon_assoc": 2185.1,
+      "bondvol": 3.7141e-27
+    },
+    {
+      "id1": "aN",
+      "site1": "e1",
+      "id2": "cCHOHn",
+      "site2": "H",
+      "epsilon_assoc": 2185.1,
+      "bondvol": 3.7141e-27
+    },
+    {
+      "id1": "aN",
+      "site1": "e1",
+      "id2": "cNH",
+      "site2": "H",
+      "epsilon_assoc": 2599.1,
+      "bondvol": 1e-31
+    },
+    {
+      "id1": "aN",
+      "site1": "e1",
+      "id2": "cNH_5",
+      "site2": "H",
+      "epsilon_assoc": 2599.1,
+      "bondvol": 1e-31
+    },
+    {
+      "id1": "aN2",
+      "site1": "e1",
+      "id2": "cCHOH",
+      "site2": "H",
+      "epsilon_assoc": 2185.1,
+      "bondvol": 3.7141e-27
+    },
+    {
+      "id1": "aN2",
+      "site1": "e1",
+      "id2": "cCHOHn",
+      "site2": "H",
+      "epsilon_assoc": 2185.1,
+      "bondvol": 3.7141e-27
+    },
+    {
+      "id1": "aN2",
+      "site1": "e1",
+      "id2": "cNH",
+      "site2": "H",
+      "epsilon_assoc": 2599.1,
+      "bondvol": 1e-31
+    },
+    {
+      "id1": "aN2",
+      "site1": "e1",
+      "id2": "cNH_5",
+      "site2": "H",
+      "epsilon_assoc": 2599.1,
+      "bondvol": 1e-31
+    },
+    {
+      "id1": "aN_5",
+      "site1": "e1",
+      "id2": "cCHOH",
+      "site2": "H",
+      "epsilon_assoc": 2185.1,
+      "bondvol": 3.7141e-27
+    },
+    {
+      "id1": "aN_5",
+      "site1": "e1",
+      "id2": "cCHOHn",
+      "site2": "H",
+      "epsilon_assoc": 2185.1,
+      "bondvol": 3.7141e-27
+    },
+    {
+      "id1": "aN_5",
+      "site1": "e1",
+      "id2": "cNH",
+      "site2": "H",
+      "epsilon_assoc": 2599.1,
+      "bondvol": 1e-31
+    },
+    {
+      "id1": "aN_5",
+      "site1": "e1",
+      "id2": "cNH_5",
+      "site2": "H",
+      "epsilon_assoc": 3638.8,
+      "bondvol": 1.8709e-29
+    },
+    {
+      "id1": "cC=O",
+      "site1": "e1",
+      "id2": "cCHOH",
+      "site2": "H",
+      "epsilon_assoc": 1057.6,
+      "bondvol": 4.0363e-29
+    },
+    {
+      "id1": "cC=O",
+      "site1": "e1",
+      "id2": "cCHOHn",
+      "site2": "H",
+      "epsilon_assoc": 1057.6,
+      "bondvol": 4.0363e-29
+    },
+    {
+      "id1": "cC=O",
+      "site1": "e1",
+      "id2": "cNH",
+      "site2": "H",
+      "epsilon_assoc": 2120.1,
+      "bondvol": 3.3182e-30
+    },
+    {
+      "id1": "cC=O",
+      "site1": "e1",
+      "id2": "cNH_5",
+      "site2": "H",
+      "epsilon_assoc": 2120.1,
+      "bondvol": 3.3182e-30
+    },
+    {
+      "id1": "cC=O_2",
+      "site1": "e1",
+      "id2": "cCHOH",
+      "site2": "H",
+      "epsilon_assoc": 1057.6,
+      "bondvol": 4.0363e-29
+    },
+    {
+      "id1": "cC=O_2",
+      "site1": "e1",
+      "id2": "cCHOHn",
+      "site2": "H",
+      "epsilon_assoc": 1057.6,
+      "bondvol": 4.0363e-29
+    },
+    {
+      "id1": "cC=O_2",
+      "site1": "e1",
+      "id2": "cNH",
+      "site2": "H",
+      "epsilon_assoc": 2120.1,
+      "bondvol": 3.3182e-30
+    },
+    {
+      "id1": "cC=O_2",
+      "site1": "e1",
+      "id2": "cNH_5",
+      "site2": "H",
+      "epsilon_assoc": 2120.1,
+      "bondvol": 3.3182e-30
+    },
+    {
+      "id1": "cCHNH",
+      "site1": "H",
+      "id2": "cCHNH",
+      "site2": "e1",
+      "epsilon_assoc": 1293.5,
+      "bondvol": 4.3849e-28
+    },
+    {
+      "id1": "cCHOH",
+      "site1": "H",
+      "id2": "cCHOH",
+      "site2": "e1",
+      "epsilon_assoc": 1743.6,
+      "bondvol": 1.6551e-28
+    },
+    {
+      "id1": "cCHOH",
+      "site1": "H",
+      "id2": "cCHOHn",
+      "site2": "e1",
+      "epsilon_assoc": 1743.6,
+      "bondvol": 1.6551e-28
+    },
+    {
+      "id1": "cCHOH",
+      "site1": "H",
+      "id2": "cNH",
+      "site2": "e1",
+      "epsilon_assoc": 1187.76,
+      "bondvol": 1.2249e-28
+    },
+    {
+      "id1": "cCHOH",
+      "site1": "H",
+      "id2": "cNH_5",
+      "site2": "e1",
+      "epsilon_assoc": 1187.76,
+      "bondvol": 1.2249e-28
+    },
+    {
+      "id1": "cCHOH",
+      "site1": "H",
+      "id2": "cO",
+      "site2": "e1",
+      "epsilon_assoc": 1025.32,
+      "bondvol": 1e-27
+    },
+    {
+      "id1": "cCHOH",
+      "site1": "H",
+      "id2": "cyO",
+      "site2": "e1",
+      "epsilon_assoc": 1025.32,
+      "bondvol": 1e-27
+    },
+    {
+      "id1": "cCHOH",
+      "site1": "e1",
+      "id2": "cCHOHn",
+      "site2": "H",
+      "epsilon_assoc": 1743.6,
+      "bondvol": 1.6551e-28
+    },
+    {
+      "id1": "cCHOH",
+      "site1": "e1",
+      "id2": "cN",
+      "site2": "H",
+      "epsilon_assoc": 3323.0,
+      "bondvol": 2.8572e-28
+    },
+    {
+      "id1": "cCHOH",
+      "site1": "e1",
+      "id2": "cNH",
+      "site2": "H",
+      "epsilon_assoc": 1187.76,
+      "bondvol": 1.2249e-28
+    },
+    {
+      "id1": "cCHOH",
+      "site1": "e1",
+      "id2": "cNH_5",
+      "site2": "H",
+      "epsilon_assoc": 1187.76,
+      "bondvol": 1.2249e-28
+    },
+    {
+      "id1": "cCHOH",
+      "site1": "e1",
+      "id2": "cN_2",
+      "site2": "H",
+      "epsilon_assoc": 3323.0,
+      "bondvol": 2.8572e-28
+    },
+    {
+      "id1": "cCHOH",
+      "site1": "e1",
+      "id2": "cN_5",
+      "site2": "H",
+      "epsilon_assoc": 3323.0,
+      "bondvol": 2.8572e-28
+    },
+    {
+      "id1": "cCHOHn",
+      "site1": "H",
+      "id2": "cCHOHn",
+      "site2": "e1",
+      "epsilon_assoc": 1743.6,
+      "bondvol": 1.6551e-28
+    },
+    {
+      "id1": "cCHOHn",
+      "site1": "H",
+      "id2": "cNH",
+      "site2": "e1",
+      "epsilon_assoc": 1187.76,
+      "bondvol": 1.2249e-28
+    },
+    {
+      "id1": "cCHOHn",
+      "site1": "H",
+      "id2": "cNH_5",
+      "site2": "e1",
+      "epsilon_assoc": 1187.76,
+      "bondvol": 1.2249e-28
+    },
+    {
+      "id1": "cCHOHn",
+      "site1": "H",
+      "id2": "cO",
+      "site2": "e1",
+      "epsilon_assoc": 1025.32,
+      "bondvol": 1e-27
+    },
+    {
+      "id1": "cCHOHn",
+      "site1": "H",
+      "id2": "cyO",
+      "site2": "e1",
+      "epsilon_assoc": 1025.32,
+      "bondvol": 1e-27
+    },
+    {
+      "id1": "cCHOHn",
+      "site1": "e1",
+      "id2": "cN",
+      "site2": "H",
+      "epsilon_assoc": 3323.0,
+      "bondvol": 2.8572e-28
+    },
+    {
+      "id1": "cCHOHn",
+      "site1": "e1",
+      "id2": "cNH",
+      "site2": "H",
+      "epsilon_assoc": 1187.76,
+      "bondvol": 1.2249e-28
+    },
+    {
+      "id1": "cCHOHn",
+      "site1": "e1",
+      "id2": "cNH_5",
+      "site2": "H",
+      "epsilon_assoc": 1187.76,
+      "bondvol": 1.2249e-28
+    },
+    {
+      "id1": "cCHOHn",
+      "site1": "e1",
+      "id2": "cN_2",
+      "site2": "H",
+      "epsilon_assoc": 3323.0,
+      "bondvol": 2.8572e-28
+    },
+    {
+      "id1": "cCHOHn",
+      "site1": "e1",
+      "id2": "cN_5",
+      "site2": "H",
+      "epsilon_assoc": 3323.0,
+      "bondvol": 2.8572e-28
+    },
+    {
+      "id1": "cN",
+      "site1": "e1",
+      "id2": "cNH",
+      "site2": "H",
+      "epsilon_assoc": 901.35,
+      "bondvol": 1.1555e-30
+    },
+    {
+      "id1": "cN",
+      "site1": "e1",
+      "id2": "cNH_5",
+      "site2": "H",
+      "epsilon_assoc": 1055.7,
+      "bondvol": 8.2414e-30
+    },
+    {
+      "id1": "cNH",
+      "site1": "H",
+      "id2": "cNH",
+      "site2": "e1",
+      "epsilon_assoc": 1511.6,
+      "bondvol": 8.7651e-29
+    },
+    {
+      "id1": "cNH",
+      "site1": "H",
+      "id2": "cNH_5",
+      "site2": "e1",
+      "epsilon_assoc": 1511.6,
+      "bondvol": 8.7651e-29
+    },
+    {
+      "id1": "cNH",
+      "site1": "H",
+      "id2": "cN_2",
+      "site2": "e1",
+      "epsilon_assoc": 901.35,
+      "bondvol": 1.1555e-30
+    },
+    {
+      "id1": "cNH",
+      "site1": "H",
+      "id2": "cN_5",
+      "site2": "e1",
+      "epsilon_assoc": 901.35,
+      "bondvol": 1.1555e-30
+    },
+    {
+      "id1": "cNH",
+      "site1": "H",
+      "id2": "cO",
+      "site2": "e1",
+      "epsilon_assoc": 1418.2,
+      "bondvol": 8.1497e-29
+    },
+    {
+      "id1": "cNH",
+      "site1": "H",
+      "id2": "cyO",
+      "site2": "e1",
+      "epsilon_assoc": 1418.2,
+      "bondvol": 8.1497e-29
+    },
+    {
+      "id1": "cNH",
+      "site1": "e1",
+      "id2": "cNH_5",
+      "site2": "H",
+      "epsilon_assoc": 1511.6,
+      "bondvol": 8.7651e-29
+    },
+    {
+      "id1": "cNH_5",
+      "site1": "H",
+      "id2": "cNH_5",
+      "site2": "e1",
+      "epsilon_assoc": 1511.6,
+      "bondvol": 8.7651e-29
+    },
+    {
+      "id1": "cNH_5",
+      "site1": "H",
+      "id2": "cN_2",
+      "site2": "e1",
+      "epsilon_assoc": 588.89,
+      "bondvol": 1.658e-30
+    },
+    {
+      "id1": "cNH_5",
+      "site1": "H",
+      "id2": "cN_5",
+      "site2": "e1",
+      "epsilon_assoc": 1055.7,
+      "bondvol": 8.2414e-30
+    },
+    {
+      "id1": "cNH_5",
+      "site1": "H",
+      "id2": "cO",
+      "site2": "e1",
+      "epsilon_assoc": 1418.2,
+      "bondvol": 8.1497e-29
+    },
+    {
+      "id1": "cNH_5",
+      "site1": "H",
+      "id2": "cyO",
+      "site2": "e1",
+      "epsilon_assoc": 1418.2,
+      "bondvol": 8.1497e-29
+    }
+  ]
+}

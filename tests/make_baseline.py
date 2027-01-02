@@ -17,11 +17,11 @@ from pvttool import (
     eos_vapor_pressure,
     fugacity_coefficient_infinite_dilution,
     gamma_infinite_many,
-    mathias_copeman,
     saturation_pressure,
     vaporization_enthalpy,
 )
 from pvttool.activity.solubility import binary_solubility
+from pvttool.eos import mathias_copeman
 
 PATH = Path(__file__).parent / "data" / "baseline.json"
 T = 298.15
@@ -96,11 +96,11 @@ def compute(data):
         out[f"x_water {tag}"] = np.array(x)
     comps = [Component.from_critical(n, d["Tc"], d["Pc"], d["omega"],
                                      mathias_copeman=d["mc"] and tuple(d["mc"]),
-                                     unifac_groups={"PSRK": _groups(d, "PSRK")})
+                                     groups={"PSRK": _groups(d, "PSRK")})
              for n, d in data.items()]
     water, octanol = comps[:2]
     out["p_sat PSRK"] = np.array([eos_vapor_pressure(c, T) for c in comps])
-    ok = [c.unifac_groups["PSRK"] is not None for c in comps]
+    ok = [c.groups["PSRK"] is not None for c in comps]
     for phase, solvent, x in (("water", [water], [1.0]),
                               ("wet octanol", [water, octanol], COMPOSITIONS[1])):
         out[f"ln_phi_inf PSRK {phase}"] = np.array(

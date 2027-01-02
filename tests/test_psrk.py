@@ -4,9 +4,9 @@ import numpy as np
 import pytest
 
 from pvttool._constants import R
-from pvttool import ThermoModel, add_components, add_mixture, srkeos
+from pvttool import Component, Mixture, ThermoModel, srkeos
 from pvttool.activity.unifac import gamma_infinite, unifac
-from pvttool.eos.psrk import (
+from pvttool.eos import (
     eos_vapor_pressure,
     fugacity_coefficient_infinite_dilution,
     mathias_copeman,
@@ -15,10 +15,10 @@ from pvttool.eos.psrk import (
 
 
 def _component(name, cas, groups):
-    c = add_components([name])[0]
+    c = Component.from_database(name)
     c.cas = cas
     c.mathias_copeman = mathias_copeman(cas)
-    c.unifac_groups = {"PSRK": groups, "UNIFAC": groups}
+    c.groups = {"PSRK": groups, "UNIFAC": groups}
     return c
 
 
@@ -74,27 +74,24 @@ def test_infinite_dilution(benzene, water):
 def test_srk_with_a_gE_mixing_rule_runs(benzene, water):
     """SRK with Huron-Vidal, MHV1 and MHV2 (its fugacity read an undefined
     pressure before)."""
-    mix = add_mixture([benzene, water], T=298.15, p=101325.0)
-    mix.mole_fraction = np.array([0.001, 0.999])
-    for rule in (2, 3, 4):
+    mix = Mixture([benzene, water], temperature=298.15, pressure=101325.0, mole_fraction=[0.001, 0.999])
+    for rule in ("hv", "mhv1", "mhv2"):
         th = ThermoModel(eos=srkeos, activity_model=unifac, mixing_rule=rule)
-        _, _, phi, _, _ = srkeos(mix, th)
+        phi = srkeos(mix, th).fugacity
         assert np.all(np.isfinite(phi)) and np.all(phi > 0)
 
 
 def test_psrk_pure_residual_enthalpy_matches_finite_difference(benzene):
     """HR = -R T^2 d(ln phi)/dT at constant P for a pure component."""
-    mix = add_mixture([benzene], T=350.0, p=2e5)
-    mix.mole_fraction = np.array([1.0])
-    th = ThermoModel(eos=psrkeos, phase=2)
-    _, _, _, HR, props = psrkeos(mix, th)
+    mix = Mixture([benzene], temperature=350.0, pressure=2e5, mole_fraction=[1.0])
+    th = ThermoModel(eos=psrkeos, phase="vapor")
+    res = psrkeos(mix, th)
 
     def ln_phi(T):
-        m = add_mixture([benzene], T=T, p=2e5)
-        m.mole_fraction = np.array([1.0])
-        return float(np.log(psrkeos(m, th)[2][0]))
+        m = Mixture([benzene], temperature=T, pressure=2e5, mole_fraction=[1.0])
+        return float(np.log(psrkeos(m, th).fugacity[0]))
 
     h = 1e-3
     fd = -R * 350.0**2 * (ln_phi(350.0 + h) - ln_phi(350.0 - h)) / (2 * h)
-    assert HR == pytest.approx(fd, rel=1e-5)
-    assert props["GR"] == pytest.approx(HR - 350.0 * props["SR"])
+    assert res.HR == pytest.approx(fd, rel=1e-5)
+    assert res.GR == pytest.approx(res.HR - 350.0 * res.SR)

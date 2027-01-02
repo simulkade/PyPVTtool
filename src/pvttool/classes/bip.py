@@ -110,7 +110,7 @@ class BIP:
         components : list[Component]
         model : str
             ``"PR"`` (kij of Peng and Robinson's equation, 178 pairs), ``"NRTL"`` (321) or ``"UNIQUAC"``
-            (255).  UNIQUAC's r and q are ``Component.uniquacR`` and ``uniquacQ``.
+            (255).  UNIQUAC's r and q are ``Component.uniquac_r`` and ``uniquac_q``.
         missing : str
             What to do with a pair that the table lacks: ``"raise"``, or ``"zero"`` to leave its parameters
             zero, which is an ideal pair (for UNIQUAC one without a residual part).

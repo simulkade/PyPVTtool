@@ -3,87 +3,69 @@
 import numpy as np
 import pytest
 
-from pvttool import add_components, add_mixture, add_thermo, pr78eos, preos, srkeos
-from pvttool.classes.thermo_model import ThermoModel
+from pvttool import Component, Mixture, ThermoModel, pr78eos, preos, srkeos
 
 
 @pytest.fixture
 def liquid_propane_mix():
-    comps = add_components(["Propane"])
-    mix = add_mixture(comps, T=250.0, p=5e5)
-    mix.mole_fraction = np.array([1.0])
-    return mix
+    comps = Component.from_database_array(["Propane"])
+    return Mixture(comps, temperature=250.0, pressure=5e5, mole_fraction=[1.0])
 
 
 @pytest.fixture
 def thermo_liquid():
-    t = add_thermo()
-    t.phase = 1
-    t.fugacity_switch = 0
-    return t
+    return ThermoModel(phase="liquid", compute_fugacity=False)
 
 
 def test_residual_props_all_finite(liquid_propane_mix, thermo_liquid):
-    _, _, _, HR, props = preos(liquid_propane_mix, thermo_liquid)
-    for key, val in props.items():
-        assert np.isfinite(val), f"{key} is not finite: {val}"
+    res = preos(liquid_propane_mix, thermo_liquid)
+    for attr in ("HR", "SR", "GR", "VR", "Cp_R", "Cv_R", "dP_dT", "dP_dv"):
+        assert np.isfinite(getattr(res, attr)), f"{attr} is not finite: {getattr(res, attr)}"
 
 
 def test_hr_negative_for_liquid(liquid_propane_mix, thermo_liquid):
-    _, _, _, HR, props = preos(liquid_propane_mix, thermo_liquid)
-    assert HR < 0
+    res = preos(liquid_propane_mix, thermo_liquid)
+    assert res.HR < 0
 
 
 def test_sr_negative_for_liquid(liquid_propane_mix, thermo_liquid):
-    _, _, _, HR, props = preos(liquid_propane_mix, thermo_liquid)
-    assert props["SR"] < 0
+    res = preos(liquid_propane_mix, thermo_liquid)
+    assert res.SR < 0
 
 
 def test_vr_negative_for_liquid(liquid_propane_mix, thermo_liquid):
-    _, _, _, HR, props = preos(liquid_propane_mix, thermo_liquid)
-    assert props["VR"] < 0
+    res = preos(liquid_propane_mix, thermo_liquid)
+    assert res.VR < 0
 
 
 def test_gr_equals_hr_minus_t_sr(liquid_propane_mix, thermo_liquid):
     T = liquid_propane_mix.temperature
-    _, _, _, HR, props = preos(liquid_propane_mix, thermo_liquid)
-    assert props["GR"] == pytest.approx(HR - T * props["SR"], rel=1e-6)
-
-
-def test_hr_prop_equals_fourth_output(liquid_propane_mix, thermo_liquid):
-    _, _, _, HR, props = preos(liquid_propane_mix, thermo_liquid)
-    assert props["HR"] == pytest.approx(HR, rel=1e-10)
+    res = preos(liquid_propane_mix, thermo_liquid)
+    assert res.GR == pytest.approx(res.HR - T * res.SR, rel=1e-6)
 
 
 def test_srk_residual_props_finite():
-    comps = add_components(["Methane"])
-    mix = add_mixture(comps, T=300.0, p=1e6)
-    mix.mole_fraction = np.array([1.0])
-    t = add_thermo()
-    t.eos = srkeos
-    t.fugacity_switch = 0
-    _, _, _, HR, props = srkeos(mix, t)
-    for key, val in props.items():
-        assert np.isfinite(val), f"SRK {key} is not finite"
+    comps = Component.from_database_array(["Methane"])
+    mix = Mixture(comps, temperature=300.0, pressure=1e6, mole_fraction=[1.0])
+    t = ThermoModel(eos=srkeos, compute_fugacity=False)
+    res = srkeos(mix, t)
+    for attr in ("HR", "SR", "GR", "VR", "Cp_R", "Cv_R", "dP_dT", "dP_dv"):
+        assert np.isfinite(getattr(res, attr)), f"SRK {attr} is not finite"
 
 
 def test_pr78_residual_props_finite():
-    comps = add_components(["n-Decane"])
-    mix = add_mixture(comps, T=350.0, p=1e5)
-    mix.mole_fraction = np.array([1.0])
-    t = add_thermo()
-    t.eos = pr78eos
-    t.phase = 1
-    t.fugacity_switch = 0
-    _, _, _, HR, props = pr78eos(mix, t)
-    assert HR < 0  # liquid decane at 350 K should have negative HR
-    for key, val in props.items():
-        assert np.isfinite(val)
+    comps = Component.from_database_array(["n-Decane"])
+    mix = Mixture(comps, temperature=350.0, pressure=1e5, mole_fraction=[1.0])
+    t = ThermoModel(eos=pr78eos, phase="liquid", compute_fugacity=False)
+    res = pr78eos(mix, t)
+    assert res.HR < 0  # liquid decane at 350 K should have negative HR
+    for attr in ("HR", "SR", "GR", "VR", "Cp_R", "Cv_R", "dP_dT", "dP_dv"):
+        assert np.isfinite(getattr(res, attr))
 
 
 def test_cp_r_cv_r_sign(liquid_propane_mix, thermo_liquid):
-    _, _, _, HR, props = preos(liquid_propane_mix, thermo_liquid)
+    res = preos(liquid_propane_mix, thermo_liquid)
     # Cp_R and Cv_R for liquid can be positive or negative depending on EOS
     # but must be finite
-    assert np.isfinite(props["Cp_R"])
-    assert np.isfinite(props["Cv_R"])
+    assert np.isfinite(res.Cp_R)
+    assert np.isfinite(res.Cv_R)

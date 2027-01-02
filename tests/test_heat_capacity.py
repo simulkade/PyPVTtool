@@ -7,7 +7,7 @@ liquid heat-capacity forms, and a smoke test for components imported from the
 
 import pytest
 
-from pvttool import add_components, Component
+from pvttool import Component
 
 
 # Liquid Cp at 298.15 K, J/(mol*K), from standard references (DIPPR / NIST).
@@ -24,14 +24,14 @@ LIQUID_CP_298 = {
 @pytest.mark.parametrize("name,expected", LIQUID_CP_298.items())
 def test_liquid_cp_dippr100(name, expected):
     """Equation-1 (DIPPR-100) liquid Cp must match literature within ~3%."""
-    comp = add_components([name])[0]
+    comp = Component.from_database(name)
     assert comp.cp_liq_eq_num == 1
     assert comp.cp_liq(298.15) == pytest.approx(expected, rel=0.03)
 
 
 def test_liquid_cp_dippr114_real_and_reasonable():
     """Equation-2 (DIPPR-114) must return a real, physical value below Tc."""
-    comp = add_components(["n-Heptane"])[0]
+    comp = Component.from_database("n-Heptane")
     assert comp.cp_liq_eq_num == 2
     cp = comp.cp_liq(298.15)
     assert isinstance(cp, float)  # not complex
@@ -58,7 +58,7 @@ NEW_CHEMICALS = [
 
 @pytest.mark.parametrize("name", NEW_CHEMICALS)
 def test_imported_chemical_loads_with_sane_properties(name):
-    comp = add_components([name])[0]
+    comp = Component.from_database(name)
     assert isinstance(comp, Component)
     assert 250.0 < comp.Tc < 1000.0
     assert 1e5 < comp.Pc < 1e8
@@ -81,7 +81,7 @@ def test_no_imported_component_has_nonfinite_properties():
         (Path(pvttool.__file__).parent / "data" / "puredata.json").read_text()
     )
     names = data["component_name"]
-    comps = add_components(names)
+    comps = Component.from_database_array(names)
     for src, comp in zip(data["data_source"], comps):
         if src != "chemicals":
             continue

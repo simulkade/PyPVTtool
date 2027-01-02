@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
 from scipy.optimize import brentq
 
@@ -15,11 +17,34 @@ from pvttool.flash.stability import corners, feed_potential, run_trial
 _T, _P = -2, -1     # the places of ln T and ln P in a point of the curve
 
 
+@dataclass(frozen=True)
+class SaturationResult:
+    """Result of bubble- or dew-point calculations.
+
+    Attributes
+    ----------
+    T : float
+        Temperature [K] (``NaN`` if a temperature solve did not converge).
+    P : float
+        Pressure [Pa] (``NaN`` if a pressure solve did not converge).
+    incipient : np.ndarray, shape (n,)
+        Mole fractions of the incipient phase (vapor at a bubble point, liquid at a dew point);
+        ``NaN`` if not converged.
+    converged : bool
+        True if a valid saturation point was found.
+    """
+
+    T: float
+    P: float
+    incipient: np.ndarray
+    converged: bool
+
+
 def bubble_pressure(
     mixture: Mixture,
     thermo: ThermoModel,
     options: FlashOptions | None = None,
-) -> tuple[float, np.ndarray, bool]:
+) -> SaturationResult:
     """Bubble-point pressure at fixed temperature.
 
     Newton's method from Wilson's K-values.  If that fails, or finds a point that is not a bubble
@@ -40,13 +65,9 @@ def bubble_pressure(
 
     Returns
     -------
-    P_bub : float
-        Bubble-point pressure [Pa]; NaN if none was found.
-    y_bub : np.ndarray, shape (n,)
-        Incipient vapor mole fractions; NaN if none was found.
-    converged : bool
-        True if a bubble point was found.  A single phase (y equal to z, with the same density) is
-        never reported as one.
+    SaturationResult
+        ``T``, ``P`` (bubble pressure, or ``NaN``), ``incipient`` vapor mole fractions,
+        and ``converged``.  A single phase is never reported as converged.
     """
     return _saturation(mixture, thermo, options, bubble=True, free=_P)
 
@@ -55,7 +76,7 @@ def bubble_temperature(
     mixture: Mixture,
     thermo: ThermoModel,
     options: FlashOptions | None = None,
-) -> tuple[float, np.ndarray, bool]:
+) -> SaturationResult:
     """Bubble-point temperature at fixed pressure: the temperature at which the liquid starts to
     boil on heating.  The method is that of :func:`bubble_pressure`.
 
@@ -75,12 +96,9 @@ def bubble_temperature(
 
     Returns
     -------
-    T_bub : float
-        Bubble-point temperature [K]; NaN if none was found.
-    y_bub : np.ndarray, shape (n,)
-        Incipient vapor mole fractions; NaN if none was found.
-    converged : bool
-        True if a bubble point was found.
+    SaturationResult
+        ``T`` (bubble temperature, or ``NaN``), ``P``, ``incipient`` vapor mole fractions,
+        and ``converged``.
     """
     return _saturation(mixture, thermo, options, bubble=True, free=_T)
 
@@ -89,7 +107,7 @@ def dew_pressure(
     mixture: Mixture,
     thermo: ThermoModel,
     options: FlashOptions | None = None,
-) -> tuple[float, np.ndarray, bool]:
+) -> SaturationResult:
     """Dew-point pressure at fixed temperature: the pressure at which the first liquid forms on
     compression.  The method is that of :func:`bubble_pressure`; the vapor at the result is also
     tested for stability, so that of two possible liquids the one that forms first is found.
@@ -109,12 +127,9 @@ def dew_pressure(
 
     Returns
     -------
-    P_dew : float
-        Dew-point pressure [Pa]; NaN if none was found.
-    x_dew : np.ndarray, shape (n,)
-        Incipient liquid mole fractions; NaN if none was found.
-    converged : bool
-        True if a dew point was found.
+    SaturationResult
+        ``T``, ``P`` (dew pressure, or ``NaN``), ``incipient`` liquid mole fractions,
+        and ``converged``.
     """
     return _saturation(mixture, thermo, options, bubble=False, free=_P)
 
@@ -123,7 +138,7 @@ def dew_temperature(
     mixture: Mixture,
     thermo: ThermoModel,
     options: FlashOptions | None = None,
-) -> tuple[float, np.ndarray, bool]:
+) -> SaturationResult:
     """Dew-point temperature at fixed pressure: the temperature at which the first liquid forms on
     cooling.  The method is that of :func:`dew_pressure`.
 
@@ -139,23 +154,26 @@ def dew_temperature(
 
     Returns
     -------
-    T_dew : float
-        Dew-point temperature [K]; NaN if none was found.
-    x_dew : np.ndarray, shape (n,)
-        Incipient liquid mole fractions; NaN if none was found.
-    converged : bool
-        True if a dew point was found.
+    SaturationResult
+        ``T`` (dew temperature, or ``NaN``), ``P``, ``incipient`` liquid mole fractions,
+        and ``converged``.
     """
     return _saturation(mixture, thermo, options, bubble=False, free=_T)
 
 
-def _saturation(mixture, thermo, options, bubble, free):
+def _saturation(mixture, thermo, options, bubble, free) -> SaturationResult:
     options = options or FlashOptions()
     fluid = Fluid(mixture, thermo)
     if fluid.n == 1:
         value = _pure(fluid, thermo, free)
-        return value, fluid.full(np.ones(1) if np.isfinite(value) else np.full(1, np.nan)), bool(
-            np.isfinite(value))
+        ok = bool(np.isfinite(value))
+        inc = fluid.full(np.ones(1)) if ok else np.full(len(fluid.active), np.nan)
+        return SaturationResult(
+            T=float(fluid.T if free == _P else value),
+            P=float(value if free == _P else fluid.P),
+            incipient=inc,
+            converged=ok,
+        )
 
     fixed = _T if free == _P else _P
     given = {"T": fluid.T} if free == _P else {"P": fluid.P}
@@ -169,9 +187,19 @@ def _saturation(mixture, thermo, options, bubble, free):
     if point is not None and not bubble:
         point = _first_liquid(fluid, point, free, fixed, options)
     if point is None:
-        return float("nan"), np.full(len(fluid.active), np.nan), False
+        return SaturationResult(
+            T=float(fluid.T if free == _P else np.nan),
+            P=float(np.nan if free == _P else fluid.P),
+            incipient=np.full(len(fluid.active), np.nan),
+            converged=False,
+        )
     w = np.exp(fluid.ln_z + point.X[:-2])
-    return (point.P if free == _P else point.T), fluid.full(w / w.sum()), True
+    return SaturationResult(
+        T=float(fluid.T if free == _P else point.T),
+        P=float(point.P if free == _P else fluid.P),
+        incipient=fluid.full(w / w.sum()),
+        converged=True,
+    )
 
 
 def _forms(point, bubble, free) -> bool:
@@ -226,7 +254,7 @@ def _first_liquid(fluid, point, free, fixed, options):
 
 def _pure(fluid, thermo, free) -> float:
     """A single component's vapour pressure or boiling temperature, or NaN."""
-    from pvttool.eos.psrk import eos_vapor_pressure
+    from pvttool.eos.properties import eos_vapor_pressure
 
     component = fluid.components[0]
     if free == _P:

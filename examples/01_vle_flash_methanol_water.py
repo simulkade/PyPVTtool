@@ -14,10 +14,10 @@ Reference:
 import numpy as np
 
 from pvttool import (
+    Component,
     FlashOptions,
-    add_components,
-    add_mixture,
-    add_thermo,
+    Mixture,
+    ThermoModel,
     vle_flash,
     vle_flash_negative,
 )
@@ -25,9 +25,9 @@ from pvttool import (
 # ---------------------------------------------------------------------------
 # System setup
 # ---------------------------------------------------------------------------
-comps = add_components(["Methanol", "Water"])
+comps = Component.from_database_array(["Methanol", "Water"])
 T = 322.91          # K — isothermal experiment
-thermo = add_thermo()   # PR EOS, vdW mixing rule
+thermo = ThermoModel()   # PR EOS, vdW mixing rule
 opts = FlashOptions()
 
 # kij = -0.07 (PR EOS binary interaction parameter for MeOH-H2O)
@@ -47,29 +47,29 @@ print(f"{'P [Pa]':>10}  {'V_frac':>8}  {'y_MeOH':>8}  {'x_MeOH':>8}  {'y_exp':>8
 print("-" * 60)
 
 for p, y_ref in zip(p_exp, y1_exp):
-    mix = add_mixture(comps, T=T, p=p)
+    mix = Mixture(comps, temperature=T, pressure=p)
     mix.bip.eos_cons = kij
 
-    y, x, V = vle_flash_negative(mix, thermo, opts)
+    res = vle_flash_negative(mix, thermo, opts)
 
-    delta = abs(y[0] - y_ref) if 0.0 <= V <= 1.0 else float("nan")
-    print(f"{p:>10d}  {V:>8.4f}  {y[0]:>8.4f}  {x[0]:>8.4f}  {y_ref:>8.4f}  {delta:>7.4f}")
+    delta = abs(res.y[0] - y_ref) if 0.0 <= res.beta_v <= 1.0 else float("nan")
+    print(f"{p:>10d}  {res.beta_v:>8.4f}  {res.y[0]:>8.4f}  {res.x[0]:>8.4f}  {y_ref:>8.4f}  {delta:>7.4f}")
 
 # ---------------------------------------------------------------------------
 # Standard vle_flash for a two-phase feed
 # ---------------------------------------------------------------------------
 print()
 print("Standard vle_flash with z(MeOH) = 0.35 at P = 26131 Pa")
-mix_tp = add_mixture(comps, T=T, p=26131, mole_fraction=[0.35, 0.65])
+mix_tp = Mixture(comps, temperature=T, pressure=26131, mole_fraction=[0.35, 0.65])
 mix_tp.bip.eos_cons = kij
 
-y, x, V = vle_flash(mix_tp, thermo, opts)
+res = vle_flash(mix_tp, thermo, opts)
 
-print(f"  Vapor fraction  : {V:.4f}")
-print(f"  Vapor  y = {y}")
-print(f"  Liquid x = {x}")
+print(f"  Vapor fraction  : {res.beta_v:.4f}")
+print(f"  Vapor  y = {res.y}")
+print(f"  Liquid x = {res.x}")
 
 # Mass balance check
 z = mix_tp.mole_fraction
-z_calc = V * y + (1.0 - V) * x
+z_calc = res.beta_v * res.y + (1.0 - res.beta_v) * res.x
 print(f"  Mass balance error: {np.max(np.abs(z_calc - z)):.2e}  (should be < 1e-5)")

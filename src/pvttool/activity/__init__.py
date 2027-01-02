@@ -2,8 +2,34 @@ from .nrtl import nrtl
 from .wilson import wilson
 from .uniquac import uniquac
 from .lle import ActivityLLEResult, SolidSolubility, activity_lle_flash, solid_solubility
-from .partition import air_water_partition, partition_coefficient
-from .solubility import BinarySolubility, binary_solubility, solid_fugacity_ratio
+from .partition import (
+    PartitionResult,
+    air_liquid_partition,
+    air_liquid_transfer_enthalpy,
+    air_water_partition,
+    henrys_constant,
+    liquid_liquid_partition,
+    mass_conc_to_molar,
+    mass_conc_to_mole_fraction,
+    molar_to_mass_conc,
+    molar_to_mole_fraction,
+    mole_fraction_to_mass_conc,
+    mole_fraction_to_molar,
+    octanol_water_partition,
+    partition_coefficient,
+    partition_many,
+    solubility_many,
+    solution_enthalpy,
+    transfer_enthalpy,
+)
+from .solubility import BinarySolubility, binary_solubility, solid_fugacity_ratio, solid_vapor_pressure
+from .speciation import (
+    apparent_air_water_partition,
+    apparent_partition,
+    apparent_solubility,
+    neutral_fraction,
+    salting_out,
+)
 from .unifac import (
     UNIFAC_VARIANTS,
     MissingInteraction,
@@ -37,7 +63,15 @@ __all__ = [
     "unifac_excess_enthalpy", "excess_enthalpy_infinite", "excess_enthalpy_infinite_many",
     "extend_parameters", "UnifacParameters", "Subgroup",
     "UnifacError", "UnknownSubgroup", "MissingInteraction",
-    "binary_solubility", "BinarySolubility", "solid_fugacity_ratio",
+    "binary_solubility", "BinarySolubility", "solid_fugacity_ratio", "solid_vapor_pressure",
     "activity_lle_flash", "ActivityLLEResult", "solid_solubility", "SolidSolubility",
-    "partition_coefficient", "air_water_partition",
+    "PartitionResult", "partition_coefficient", "air_water_partition",
+    "henrys_constant", "air_liquid_partition", "liquid_liquid_partition",
+    "octanol_water_partition", "transfer_enthalpy", "air_liquid_transfer_enthalpy",
+    "solution_enthalpy", "solubility_many", "partition_many",
+    "mole_fraction_to_molar", "molar_to_mole_fraction",
+    "molar_to_mass_conc", "mass_conc_to_molar",
+    "mole_fraction_to_mass_conc", "mass_conc_to_mole_fraction",
+    "neutral_fraction", "apparent_partition", "apparent_solubility",
+    "apparent_air_water_partition", "salting_out",
 ]

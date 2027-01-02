@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Callable, Optional
+from typing import Callable, Literal
+
+MixingRule = Literal["vdw", "hv", "mhv1", "mhv2", "ws", "umr", "vtpr"]
+Phase = Literal["liquid", "vapor"]
+
+VALID_MIXING_RULES: tuple[MixingRule, ...] = ("vdw", "hv", "mhv1", "mhv2", "ws", "umr", "vtpr")
+VALID_PHASES: tuple[Phase, ...] = ("liquid", "vapor")
 
 
 @dataclass
@@ -13,28 +19,30 @@ class ThermoModel:
     Attributes
     ----------
     eos : Callable
-        EOS function (default: preos).  Signature:
-        ``(mixture, thermo) -> (z_liq, z_vap, fugacity_coefs, HR, props)``.
+        EOS function (default: :func:`~pvttool.preos`).  Signature:
+        ``(mixture, thermo) -> EOSResult``.
     activity_model : Callable
-        Activity coefficient model (default: nrtl).  Signature:
+        Activity coefficient model (default: :func:`~pvttool.nrtl`).  Signature:
         ``(T, x, components, bip) -> (g_ert, gamma)``.
-    mixing_rule : int
-        1 = van der Waals, 2 = Huron-Vidal, 3 = MHV1, 4 = MHV2, 5 = Wong-Sandler, 6 = UMR, 7 = VTPR.
-    phase : int
-        Which Z-root to use: 1 = liquid (smallest), 2 = vapor (largest).
-    fugacity_switch : int
-        1 = compute fugacity coefficients, 0 = skip (faster, returns zeros).
-    residual_switch : int
-        1 = compute the residual properties, 0 = skip (faster, returns NaN).
-        The flash, saturation and stability routines skip them.
+    mixing_rule : {"vdw", "hv", "mhv1", "mhv2", "ws", "umr", "vtpr"}
+        Mixing rule for cubic equations of state (default: ``"vdw"``).
+        ``"vdw"`` = van der Waals, ``"hv"`` = Huron-Vidal, ``"mhv1"`` = MHV1,
+        ``"mhv2"`` = MHV2, ``"ws"`` = Wong-Sandler, ``"umr"`` = UMR, ``"vtpr"`` = VTPR.
+    phase : {"liquid", "vapor"}
+        Which compressibility root to evaluate: ``"liquid"`` (smallest) or ``"vapor"`` (largest).
+    compute_fugacity : bool
+        If True (default), compute fugacity coefficients; if False, skip and return zeros.
+    compute_residuals : bool
+        If True (default), compute residual thermodynamic properties; if False, skip and return NaN.
+        Flash, saturation, and stability routines skip them for speed.
     """
 
     eos: Callable = field(default=None)
     activity_model: Callable = field(default=None)
-    mixing_rule: int = 1
-    phase: int = 1
-    fugacity_switch: int = 1
-    residual_switch: int = 1
+    mixing_rule: MixingRule = "vdw"
+    phase: Phase = "liquid"
+    compute_fugacity: bool = True
+    compute_residuals: bool = True
 
     def __post_init__(self):
         # Defer import to avoid circular dependencies at module load time.
@@ -44,3 +52,13 @@ class ThermoModel:
         if self.activity_model is None:
             from pvttool.activity.nrtl import nrtl
             self.activity_model = nrtl
+        if self.mixing_rule not in VALID_MIXING_RULES:
+            raise ValueError(
+                f"Unknown mixing_rule {self.mixing_rule!r}; expected one of {VALID_MIXING_RULES}"
+            )
+        if self.phase not in VALID_PHASES:
+            raise ValueError(
+                f"Unknown phase {self.phase!r}; expected one of {VALID_PHASES}"
+            )
+        self.compute_fugacity = bool(self.compute_fugacity)
+        self.compute_residuals = bool(self.compute_residuals)

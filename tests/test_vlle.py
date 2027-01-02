@@ -8,14 +8,13 @@ import numpy as np
 import pytest
 
 from pvttool import (
+    Component,
     FlashOptions,
+    Mixture,
     ThermoModel,
-    add_components,
-    add_mixture,
     cpaeos,
     gamma_phi,
     lle_flash,
-    mathias_copeman,
     pcsafteos,
     psrkeos,
     umrprueos,
@@ -24,12 +23,13 @@ from pvttool import (
     vlle_flash,
     vtpreos,
 )
+from pvttool.eos import mathias_copeman
 from pvttool.flash._fluid import LIQUID, VAPOR, Fluid
 from pvttool.flash.stability import corners, feed_potential, run_trial
 from pvttool.flash.vlle import _extra_corners, _solve_rr3
 
 
-def _eval_ln_f(fluid: Fluid, x: np.ndarray, phase: int) -> tuple[np.ndarray, float]:
+def _eval_ln_f(fluid: Fluid, x: np.ndarray, phase: str) -> tuple[np.ndarray, float]:
     """Return ``ln f_i = ln x_i + ln phi_i`` (ignoring absent components) and ``Z``."""
     xa = x[fluid.active]
     xa = xa / xa.sum()
@@ -73,16 +73,16 @@ def _check_vll_identities(mix, thermo, res):
     g_feed = float(fluid.z @ d_feed)
     assert res.gibbs < g_feed - 1e-8
 
-    yv, xv, Vv = vle_flash(mix, thermo)
-    if 0.0 < Vv < 1.0:
-        g_vle = float((1.0 - Vv) * (xv[fluid.active] @ _eval_ln_f(fluid, xv, LIQUID)[0])
-                      + Vv * (yv[fluid.active] @ _eval_ln_f(fluid, yv, VAPOR)[0]))
+    vle = vle_flash(mix, thermo)
+    if 0.0 < vle.beta_v < 1.0:
+        g_vle = float((1.0 - vle.beta_v) * (vle.x[fluid.active] @ _eval_ln_f(fluid, vle.x, LIQUID)[0])
+                      + vle.beta_v * (vle.y[fluid.active] @ _eval_ln_f(fluid, vle.y, VAPOR)[0]))
         assert res.gibbs <= g_vle - 1e-7
 
-    l2, l1, Bl = lle_flash(mix, thermo)
-    if 0.0 < Bl < 1.0:
-        g_lle = float((1.0 - Bl) * (l1[fluid.active] @ _eval_ln_f(fluid, l1, LIQUID)[0])
-                      + Bl * (l2[fluid.active] @ _eval_ln_f(fluid, l2, LIQUID)[0]))
+    lle = lle_flash(mix, thermo)
+    if lle.split:
+        g_lle = float((1.0 - lle.beta) * (lle.x1[fluid.active] @ _eval_ln_f(fluid, lle.x1, LIQUID)[0])
+                      + lle.beta * (lle.x2[fluid.active] @ _eval_ln_f(fluid, lle.x2, LIQUID)[0]))
         assert res.gibbs <= g_lle - 1e-7
 
     # Canonical ordering of the two liquids (matches lle_flash)
@@ -158,11 +158,12 @@ def test_solve_rr3_kkt_and_extreme_values():
     np.testing.assert_allclose(x_e, np.eye(3), atol=1e-12)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("eos_fn", [cpaeos, psrkeos, pcsafteos, vtpreos, umrprueos])
 def test_vlle_water_hexane_methane(eos_fn):
     """Water + n-Hexane + Methane at 340 K, 1.5 MPa forms VLL across 5 EOS models."""
-    comps = add_components(["Water", "n-Hexane", "Methane"])
-    mix = add_mixture(comps, T=340.0, p=1.5e6, mole_fraction=[0.35, 0.35, 0.30])
+    comps = Component.from_database_array(["Water", "n-Hexane", "Methane"])
+    mix = Mixture(comps, temperature=340.0, pressure=1.5e6, mole_fraction=[0.35, 0.35, 0.30])
     thermo = ThermoModel(eos=eos_fn)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -172,8 +173,8 @@ def test_vlle_water_hexane_methane(eos_fn):
 
 def test_vlle_gamma_phi_water_hexane_ethanol():
     """Water + n-Hexane + Ethanol with gamma_phi(unifac_dortmund) at 332 K, 1 atm."""
-    comps = add_components(["Water", "n-Hexane", "Ethanol"])
-    mix = add_mixture(comps, T=332.0, p=101325.0, mole_fraction=[0.47, 0.47, 0.06])
+    comps = Component.from_database_array(["Water", "n-Hexane", "Ethanol"])
+    mix = Mixture(comps, temperature=332.0, pressure=101325.0, mole_fraction=[0.47, 0.47, 0.06])
     thermo = ThermoModel(eos=gamma_phi, activity_model=unifac_dortmund)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -181,11 +182,12 @@ def test_vlle_gamma_phi_water_hexane_ethanol():
     _check_vll_identities(mix, thermo, res)
 
 
+@pytest.mark.slow
 def test_tie_triangle_invariance():
     """Any convex combination of converged VLL phases yields identical compositions and exact weights."""
-    comps = add_components(["Water", "n-Hexane", "Methane"])
+    comps = Component.from_database_array(["Water", "n-Hexane", "Methane"])
     thermo = ThermoModel(eos=psrkeos)
-    base_mix = add_mixture(comps, T=340.0, p=1.5e6, mole_fraction=[0.35, 0.35, 0.30])
+    base_mix = Mixture(comps, temperature=340.0, pressure=1.5e6, mole_fraction=[0.35, 0.35, 0.30])
     base = vlle_flash(base_mix, thermo)
     assert base.state == "VLL" and base.converged
 
@@ -196,7 +198,7 @@ def test_tie_triangle_invariance():
     ]
     for wv, wl1, wl2 in weights_list:
         z_new = wv * base.vapor + wl1 * base.liquid1 + wl2 * base.liquid2
-        mix_new = add_mixture(comps, T=340.0, p=1.5e6, mole_fraction=z_new)
+        mix_new = Mixture(comps, temperature=340.0, pressure=1.5e6, mole_fraction=z_new)
         res = vlle_flash(mix_new, thermo)
         assert res.state == "VLL" and res.converged
         assert res.beta_v == pytest.approx(wv, abs=1e-6)
@@ -210,65 +212,66 @@ def test_tie_triangle_invariance():
 def test_all_five_phase_regimes():
     """Verify L, V, VL (matches vle_flash), LL (matches lle_flash), and VLL states."""
     # Water + n-Hexane + Ethanol with gamma_phi(unifac_dortmund) at 1 atm
-    comps = add_components(["Water", "n-Hexane", "Ethanol"])
+    comps = Component.from_database_array(["Water", "n-Hexane", "Ethanol"])
     th = ThermoModel(eos=gamma_phi, activity_model=unifac_dortmund)
 
     # LL regime: matches lle_flash including phase ordering
-    mix_ll = add_mixture(comps, T=328.0, p=101325.0, mole_fraction=[0.45, 0.45, 0.10])
+    mix_ll = Mixture(comps, temperature=328.0, pressure=101325.0, mole_fraction=[0.45, 0.45, 0.10])
     res_ll = vlle_flash(mix_ll, th)
     assert res_ll.state == "LL" and res_ll.n_phases == 2 and res_ll.converged
     assert res_ll.vapor is None and res_ll.beta_v == 0.0
-    l2_ref, l1_ref, b_ref = lle_flash(mix_ll, th)
-    assert res_ll.beta_l2 == pytest.approx(b_ref, abs=1e-6)
-    np.testing.assert_allclose(res_ll.liquid2, l2_ref, atol=1e-6)
-    np.testing.assert_allclose(res_ll.liquid1, l1_ref, atol=1e-6)
+    lle_ref = lle_flash(mix_ll, th)
+    assert res_ll.beta_l2 == pytest.approx(lle_ref.beta, abs=1e-6)
+    np.testing.assert_allclose(res_ll.liquid2, lle_ref.x2, atol=1e-6)
+    np.testing.assert_allclose(res_ll.liquid1, lle_ref.x1, atol=1e-6)
 
     # VLL regime
-    mix_vll = add_mixture(comps, T=332.0, p=101325.0, mole_fraction=[0.45, 0.45, 0.10])
+    mix_vll = Mixture(comps, temperature=332.0, pressure=101325.0, mole_fraction=[0.45, 0.45, 0.10])
     res_vll = vlle_flash(mix_vll, th)
     assert res_vll.state == "VLL" and res_vll.n_phases == 3 and res_vll.converged
 
     # VL regime: matches vle_flash
-    mix_vl = add_mixture(comps, T=334.0, p=101325.0, mole_fraction=[0.47, 0.47, 0.06])
+    mix_vl = Mixture(comps, temperature=334.0, pressure=101325.0, mole_fraction=[0.47, 0.47, 0.06])
     res_vl = vlle_flash(mix_vl, th)
     assert res_vl.state == "VL" and res_vl.n_phases == 2 and res_vl.converged
     assert res_vl.liquid2 is None and res_vl.beta_l2 == 0.0
-    y_ref, x_ref, V_ref = vle_flash(mix_vl, th)
-    assert res_vl.beta_v == pytest.approx(V_ref, abs=1e-6)
-    np.testing.assert_allclose(res_vl.vapor, y_ref, atol=1e-6)
-    np.testing.assert_allclose(res_vl.liquid1, x_ref, atol=1e-6)
+    vle_ref = vle_flash(mix_vl, th)
+    assert res_vl.beta_v == pytest.approx(vle_ref.beta_v, abs=1e-6)
+    np.testing.assert_allclose(res_vl.vapor, vle_ref.y, atol=1e-6)
+    np.testing.assert_allclose(res_vl.liquid1, vle_ref.x, atol=1e-6)
 
     # Single-phase L and V regimes
-    mix_l = add_mixture(comps, T=300.0, p=101325.0, mole_fraction=[0.99, 0.0, 0.01])
+    mix_l = Mixture(comps, temperature=300.0, pressure=101325.0, mole_fraction=[0.99, 0.0, 0.01])
     res_l = vlle_flash(mix_l, th)
     assert res_l.state == "L" and res_l.n_phases == 1 and res_l.converged
     assert res_l.beta_l1 == 1.0 and res_l.vapor is None and res_l.liquid2 is None
     np.testing.assert_allclose(res_l.liquid1, mix_l.mole_fraction, atol=1e-12)
 
-    mix_v = add_mixture(comps, T=390.0, p=101325.0, mole_fraction=[0.3, 0.3, 0.4])
+    mix_v = Mixture(comps, temperature=390.0, pressure=101325.0, mole_fraction=[0.3, 0.3, 0.4])
     res_v = vlle_flash(mix_v, ThermoModel(eos=psrkeos))
     assert res_v.state == "V" and res_v.n_phases == 1 and res_v.converged
     assert res_v.beta_v == 1.0 and res_v.liquid1 is None and res_v.liquid2 is None
     np.testing.assert_allclose(res_v.vapor, mix_v.mole_fraction, atol=1e-12)
 
 
+@pytest.mark.slow
 def test_single_component_and_zero_trace_component():
     """Single-component feeds return L/V; zero-mole-fraction trace components stay 0."""
-    water = add_components(["Water"])
+    water = Component.from_database_array(["Water"])
     th = ThermoModel(eos=psrkeos)
-    res_l = vlle_flash(add_mixture(water, T=300.0, p=101325.0), th)
+    res_l = vlle_flash(Mixture(water, temperature=300.0, pressure=101325.0), th)
     assert res_l.state == "L" and res_l.n_phases == 1 and res_l.converged
     assert res_l.beta_l1 == 1.0 and np.allclose(res_l.liquid1, [1.0])
 
-    res_v = vlle_flash(add_mixture(water, T=450.0, p=101325.0), th)
+    res_v = vlle_flash(Mixture(water, temperature=450.0, pressure=101325.0), th)
     assert res_v.state == "V" and res_v.n_phases == 1 and res_v.converged
     assert res_v.beta_v == 1.0 and np.allclose(res_v.vapor, [1.0])
 
     # 4th trace component with z = 0.0 leaves split unchanged and stays 0.0 in every phase
-    comps3 = add_components(["Water", "n-Hexane", "Methane"])
-    comps4 = add_components(["Water", "n-Hexane", "Methane", "Ethanol"])
-    base = vlle_flash(add_mixture(comps3, T=340.0, p=1.5e6, mole_fraction=[0.35, 0.35, 0.30]), th)
-    res4 = vlle_flash(add_mixture(comps4, T=340.0, p=1.5e6, mole_fraction=[0.35, 0.35, 0.30, 0.0]), th)
+    comps3 = Component.from_database_array(["Water", "n-Hexane", "Methane"])
+    comps4 = Component.from_database_array(["Water", "n-Hexane", "Methane", "Ethanol"])
+    base = vlle_flash(Mixture(comps3, temperature=340.0, pressure=1.5e6, mole_fraction=[0.35, 0.35, 0.30]), th)
+    res4 = vlle_flash(Mixture(comps4, temperature=340.0, pressure=1.5e6, mole_fraction=[0.35, 0.35, 0.30, 0.0]), th)
     assert res4.state == "VLL" and res4.converged
     assert res4.vapor[3] == 0.0 and res4.liquid1[3] == 0.0 and res4.liquid2[3] == 0.0
     assert res4.beta_v == pytest.approx(base.beta_v, abs=1e-10)
@@ -281,11 +284,11 @@ def test_single_component_and_zero_trace_component():
 
 def test_lle_matches_butanol_water():
     """Confirm consistency with existing 1-Butanol + Water PSRK LLE test."""
-    comps = add_components(["1-Butanol", "Water"])
+    comps = Component.from_database_array(["1-Butanol", "Water"])
     for comp, cas, groups in zip(comps, ("71-36-3", "7732-18-5"), ({1: 1, 2: 3, 14: 1}, {16: 1})):
         comp.mathias_copeman = mathias_copeman(cas)
-        comp.unifac_groups = {"PSRK": groups}
-    mix = add_mixture(comps, T=298.15, p=101325.0, mole_fraction=[0.2, 0.8])
+        comp.groups = {"PSRK": groups}
+    mix = Mixture(comps, temperature=298.15, pressure=101325.0, mole_fraction=[0.2, 0.8])
     res = vlle_flash(mix, ThermoModel(eos=psrkeos))
     assert res.state == "LL" and res.n_phases == 2 and res.converged
     assert sorted([res.liquid1[0], res.liquid2[0]]) == pytest.approx([0.0230, 0.4463], abs=1e-4)
@@ -301,7 +304,7 @@ def test_lle_matches_butanol_water():
 ])
 def test_an_existing_phase_is_not_taken_for_a_third(names, eos, T, p, z):
     """The two phases differ in ln f by up to ``accuracy``, which is more than the -1e-9 of TPD_MIN."""
-    mix, thermo = add_mixture(add_components(names), T=T, p=p, mole_fraction=z), ThermoModel(eos=eos)
+    mix, thermo = Mixture(Component.from_database_array(names), temperature=T, pressure=p, mole_fraction=z), ThermoModel(eos=eos)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         res = vlle_flash(mix, thermo)
@@ -310,10 +313,11 @@ def test_an_existing_phase_is_not_taken_for_a_third(names, eos, T, p, z):
     assert exact.converged and exact.beta_v == pytest.approx(res.beta_v, abs=1e-5)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("eos", [gamma_phi, psrkeos])
 def test_a_third_liquid_is_reported(eos):
-    comps = add_components(["Nitromethane", "n-Hexane", "Water"])
+    comps = Component.from_database_array(["Nitromethane", "n-Hexane", "Water"])
     thermo = ThermoModel(eos=eos, activity_model=unifac_dortmund) if eos is gamma_phi else ThermoModel(eos=eos)
     with pytest.warns(RuntimeWarning, match="unstable against a third liquid"):
-        res = vlle_flash(add_mixture(comps, T=300.0, p=2e5, mole_fraction=[0.34, 0.33, 0.33]), thermo)
+        res = vlle_flash(Mixture(comps, temperature=300.0, pressure=2e5, mole_fraction=[0.34, 0.33, 0.33]), thermo)
     assert res.state == "LL" and not res.converged

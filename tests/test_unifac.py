@@ -94,9 +94,9 @@ def test_unknown_subgroup_and_missing_interaction():
 
 def test_activity_model_reads_the_components_groups():
     comps = [Component.from_critical("ethanol", 514.0, 6.137e6, 0.646,
-                                     unifac_groups={"UNIFAC": {1: 1, 2: 1, 14: 1}}),
+                                     groups={"UNIFAC": {1: 1, 2: 1, 14: 1}}),
              Component.from_critical("water", 647.1, 22.064e6, 0.345,
-                                     unifac_groups={"UNIFAC": {16: 1}})]
+                                     groups={"UNIFAC": {16: 1}})]
     g_ert, g = unifac_model("UNIFAC")(313.15, np.array([0.4, 0.6]), comps, None)
     _, ref = unifac_gammas(313.15, [0.4, 0.6], [{1: 1, 2: 1, 14: 1}, {16: 1}])
     np.testing.assert_allclose(g, ref, rtol=1e-14)
@@ -170,7 +170,7 @@ def test_activity_model_takes_an_extended_table():
 
     ext = extend_parameters("UNIFAC", subgroups=[Subgroup(1001, "X", 1, 0.3, 0.2)], variant="mine")
     groups = [{1: 1, 2: 1, 1001: 1, 14: 1}, {16: 1}]
-    comps = [Component.from_critical(n, 514.0, 6.137e6, 0.646, unifac_groups={"mine": g})
+    comps = [Component.from_critical(n, 514.0, 6.137e6, 0.646, groups={"mine": g})
              for n, g in zip("ab", groups)]
     model = unifac_model(ext)
     assert model.variant == "mine" and model.__name__ == "unifac_mine"
@@ -178,7 +178,7 @@ def test_activity_model_takes_an_extended_table():
     ref_g, ref = unifac_gammas(313.15, [0.4, 0.6], groups, ext)
     np.testing.assert_allclose(g, ref, rtol=1e-14)
     assert g_ert == pytest.approx(ref_g, rel=1e-14)
-    other = [Component.from_critical("a", 514.0, 6.137e6, 0.646, unifac_groups={"UNIFAC": groups[1]})]
+    other = [Component.from_critical("a", 514.0, 6.137e6, 0.646, groups={"UNIFAC": groups[1]})]
     with pytest.raises(ValueError, match="mine"):
         model(313.15, np.array([1.0]), other)
 

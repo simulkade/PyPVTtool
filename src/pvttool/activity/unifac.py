@@ -41,9 +41,11 @@ from __future__ import annotations
 
 import functools
 import json
+import math
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping, Sequence
+from typing import Callable, Mapping, Sequence
 
 import numpy as np
 
@@ -245,14 +247,14 @@ class _Setup:
 
 def component_groups(components: Sequence, variant: "str | UnifacParameters") -> list[Mapping[int, int]]:
     """Each component's subgroups for ``variant``: of a :class:`~pvttool.Component` its
-    ``unifac_groups[variant]``; a mapping ``{subgroup number: count}`` is taken as it is."""
+    ``groups[variant]``; a mapping ``{subgroup number: count}`` is taken as it is."""
     name = unifac_parameters(variant).variant
     groups = []
     for c in components:
-        g = c if isinstance(c, Mapping) else c.unifac_groups.get(name)
+        g = c if isinstance(c, Mapping) else c.groups.get(name)
         if not g:
             raise UnifacError(f"{name}: component {getattr(c, 'name', c)!r} has no groups for it "
-                              f"(Component.unifac_groups[{name!r}])")
+                              f"(Component.groups[{name!r}])")
         groups.append(g)
     return groups
 
@@ -521,10 +523,13 @@ def _dilute(name, solvent, x_solvent) -> np.ndarray:
 
 def gamma_infinite_many(
     T: float,
-    solutes: Sequence[Mapping[int, int] | None],
-    solvent: Sequence[Mapping[int, int]],
+    solutes: Sequence[Mapping[int, int] | object | None],
+    solvent: Sequence[Mapping[int, int] | object],
     x_solvent: Sequence[Sequence[float]] | Sequence[float] | None = None,
-    variant: str = "UNIFAC",
+    variant: "str | UnifacParameters | Callable | object" = "UNIFAC",
+    *,
+    P: float = 101325.0,
+    bip=None,
 ) -> tuple[np.ndarray, list[str | None]]:
     """``gamma_inf`` of many solutes, each in one or more compositions of the
     same solvent.
@@ -533,30 +538,135 @@ def gamma_infinite_many(
     octanol and dry octanol cost one call: ``solvent = [water, octanol]``,
     ``x_solvent = [[1, 0], [0.275, 0.725], [0, 1]]``.
 
+    Accepts a UNIFAC variant string / :class:`UnifacParameters`, any callable
+    activity model ``(T, x, components, bip) -> (g_ert, gamma)``, or a
+    :class:`~pvttool.ThermoModel` (any EOS; for :func:`~pvttool.gamma_phi`
+    its ``activity_model`` is evaluated directly).
+
     Parameters
     ----------
     T : float
         Temperature [K].
-    solutes : sequence of mapping or None
-        Each solute's subgroups; ``None`` (no groups) gives NaN.
-    solvent : sequence of mapping
-        The solvent's components' subgroups.
+    solutes : sequence of mapping, Component, or None
+        Each solute's subgroups or :class:`~pvttool.Component`; ``None`` gives NaN.
+    solvent : sequence of mapping or Component
+        The solvent's components or subgroups.
     x_solvent : array_like, shape (n_compositions, n_solvent) or (n_solvent,)
         The solvent compositions (each row normalised).  Default: one
         component, pure.
-    variant : str
-        One of :data:`UNIFAC_VARIANTS`.
+    variant : str, UnifacParameters, callable, or ThermoModel
+        Model used to evaluate infinite-dilution activity coefficients.
+    P : float, optional
+        Pressure [Pa] used when ``variant`` is an EOS ``ThermoModel`` (default: ``101325.0``).
+    bip : BIP or sequence of BIP, optional
+        Binary interaction parameters for callable activity models or EOS models.
+        May be a single :class:`~pvttool.BIP` shared across solutes or a sequence
+        of length ``len(solutes)``.
 
     Returns
     -------
     gamma : np.ndarray, shape (n_solutes, n_compositions)
-        NaN where the table cannot describe the solute.
+        NaN where the model cannot describe the solute.
     errors : list of str or None
-        Per solute, why it has no value (``"no groups"``, or the exception's
-        class and message), or None.
+        Per solute, why it has no value (``"no groups"``, ``"no solute"``, or the
+        exception's class and message), or None.
     """
-    return _infinite_many("gamma_infinite_many", lambda s, T, x: np.exp(_ln_gamma(s, T, x)),
-                          T, solutes, solvent, x_solvent, variant)
+    from pvttool.classes.thermo_model import ThermoModel
+
+    T_f = float(T)
+    if not (np.isfinite(T_f) and T_f > 0.0):
+        raise ValueError(f"gamma_infinite_many: temperature must be positive and finite [K] (got {T!r})")
+
+    solv_list = list(solvent)
+    if x_solvent is None:
+        if len(solv_list) != 1:
+            raise ValueError("gamma_infinite_many: give x_solvent for a mixed solvent")
+        x_solvent = [[1.0]]
+    xs = np.atleast_2d(np.asarray(x_solvent, dtype=float))
+    if xs.shape[1] != len(solv_list):
+        raise ValueError("gamma_infinite_many: x_solvent needs a column per solvent component")
+    xs = xs / xs.sum(axis=1, keepdims=True)
+    x = np.hstack([np.zeros((xs.shape[0], 1)), xs])
+
+    def _bip_for(i: int):
+        if isinstance(bip, Sequence) and not isinstance(bip, (str, bytes)):
+            if len(bip) != len(solutes):
+                raise ValueError("gamma_infinite_many: per-solute bip sequence must match len(solutes)")
+            return bip[i]
+        return bip
+
+    if isinstance(variant, ThermoModel):
+        from pvttool.eos.gamma_phi import gamma_phi
+
+        if variant.eos is gamma_phi:
+            return gamma_infinite_many(T_f, solutes, solv_list, xs, variant.activity_model, P=P, bip=bip)
+
+        import dataclasses
+        from pvttool.classes.mixture import Mixture
+
+        P_f = float(P)
+        tl = dataclasses.replace(variant, phase="liquid", compute_fugacity=True, compute_residuals=False)
+        out = np.full((len(solutes), xs.shape[0]), np.nan)
+        errors: list[str | None] = [None] * len(solutes)
+        for i, solute in enumerate(solutes):
+            if solute is None:
+                errors[i] = "no solute"
+                continue
+            try:
+                tc = float(getattr(solute, "Tc", math.nan))
+                if math.isfinite(tc) and T_f >= tc:
+                    raise ValueError(
+                        f"{getattr(solute, 'name', solute)!r} is above its critical temperature "
+                        f"({tc:.5g} K) at {T_f:.5g} K"
+                    )
+                bip_i = _bip_for(i)
+                pure_mix = Mixture([solute], T_f, P_f, np.array([1.0]))
+                phi_pure = float(tl.eos(pure_mix, tl).fugacity[0])
+                if not (math.isfinite(phi_pure) and phi_pure > 0.0):
+                    raise ValueError("non-finite or non-positive pure-liquid fugacity coefficient")
+                comps_i = [solute, *solv_list]
+                vals = np.empty(xs.shape[0], dtype=float)
+                for j, x_row in enumerate(x):
+                    mix = Mixture(comps_i, T_f, P_f, x_row, bip=bip_i)
+                    vals[j] = float(tl.eos(mix, tl).fugacity[0]) / phi_pure
+                out[i] = vals
+            except (UnifacError, ValueError, KeyError, ZeroDivisionError) as e:
+                errors[i] = f"{type(e).__name__}: {e}"
+        return out, errors
+
+    if callable(variant):
+        out = np.full((len(solutes), xs.shape[0]), np.nan)
+        errors = [None] * len(solutes)
+        for i, solute in enumerate(solutes):
+            if solute is None:
+                errors[i] = "no solute"
+                continue
+            try:
+                bip_i = _bip_for(i)
+                comps_i = [solute, *solv_list]
+                vals = np.empty(xs.shape[0], dtype=float)
+                for j, x_row in enumerate(x):
+                    vals[j] = float(variant(T_f, x_row, comps_i, bip_i)[1][0])
+                out[i] = vals
+            except (UnifacError, ValueError, KeyError, ZeroDivisionError) as e:
+                errors[i] = f"{type(e).__name__}: {e}"
+        return out, errors
+
+    solv_groups = component_groups(solv_list, variant)
+    out = np.full((len(solutes), xs.shape[0]), np.nan)
+    errors = [None] * len(solutes)
+    for i, solute in enumerate(solutes):
+        if solute is None or (isinstance(solute, Mapping) and not solute):
+            errors[i] = "no groups"
+            continue
+        try:
+            sol_g = component_groups([solute], variant)[0]
+            s = _setup([sol_g, *solv_groups], variant)
+        except UnifacError as e:
+            errors[i] = f"{type(e).__name__}: {e}"
+            continue
+        out[i] = np.exp(_ln_gamma(s, T_f, x))[:, 0]
+    return out, errors
 
 
 def _infinite_many(name, prop, T, solutes, solvent, x_solvent, variant):
@@ -668,7 +778,7 @@ def unifac_model(variant: "str | UnifacParameters" = "UNIFAC"):
     """An activity model for :class:`~pvttool.ThermoModel` (signature
     ``(T, x, components, bip) -> (g_ert, gamma)``) by the UNIFAC ``variant``.
 
-    It reads each component's ``unifac_groups[name]`` (its subgroups in the variant's
+    It reads each component's ``groups[name]`` (its subgroups in the variant's
     numbering), where ``name`` is the variant's name: for an extended table
     (:func:`extend_parameters`) the table's own ``variant``.  The binary interaction
     parameters are not used.
@@ -679,15 +789,20 @@ def unifac_model(variant: "str | UnifacParameters" = "UNIFAC"):
     def model(T: float, x: np.ndarray, components: list, bip=None) -> tuple[float, np.ndarray]:
         return unifac_gammas(T, x, component_groups(components, p), p)
 
+    def model_ln_gamma_dT(T: float, x: np.ndarray, components: list, bip=None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        x_arr = np.asarray(x, dtype=float)
+        return _ln_gamma_dT(_setup(component_groups(components, p), p), float(T), x_arr)
+
     def model_dT(T: float, x: np.ndarray, components: list, bip=None) -> tuple[Jet2, np.ndarray]:
         x_arr = np.asarray(x, dtype=float)
-        ln0, ln1, ln2 = _ln_gamma_dT(_setup(component_groups(components, p), p), float(T), x_arr)
+        ln0, ln1, ln2 = model_ln_gamma_dT(T, x_arr, components, bip)
         return Jet2(float(x_arr @ ln0), float(x_arr @ ln1), float(x_arr @ ln2)), np.exp(ln0)
 
     model.__name__ = f"unifac_{UNIFAC_VARIANTS.get(name, name)}"
     model.__doc__ = f"UNIFAC ({name}) activity model."
     model.variant = name
     model._dT = model_dT
+    model._ln_gamma_dT = model_ln_gamma_dT
     return model
 
 
@@ -713,6 +828,21 @@ def _fv_parameters(variant: "str | UnifacParameters") -> UnifacParameters:
     return p
 
 
+def _warn_if_aqueous_fv(groups: Sequence[Mapping[int, int]], p: UnifacParameters, stacklevel: int = 3) -> None:
+    """Warn when an aqueous mixture is evaluated with Elbro entropic UNIFAC-FV."""
+    if len(groups) > 1 and any(
+        count > 0 and k in p.subgroups and p.subgroups[k].name.upper() == "H2O"
+        for g in groups for k, count in g.items()
+    ):
+        warnings.warn(
+            f"{p.variant} (FV): Elbro entropic UNIFAC-FV replaces the entire Staverman-Guggenheim "
+            "combinatorial term and is intended for non-aqueous asymmetric / hydrocarbon / polymer "
+            "mixtures; it can be unreliable for aqueous mixtures and aqueous partitioning.",
+            RuntimeWarning,
+            stacklevel=stacklevel,
+        )
+
+
 def unifac_fv_gammas(
     T: float,
     x: Sequence[float],
@@ -722,8 +852,12 @@ def unifac_fv_gammas(
 ) -> tuple[float, np.ndarray]:
     """Activity coefficients by entropic free-volume UNIFAC (Elbro, Fredenslund and Rasmussen 1990).
 
-    Replaces the Flory-Huggins combinatorial term with one based on each component's free volume
-    ``v_i - 15.17e-6 * r_i`` [m³/mol], keeping the UNIFAC residual part.
+    Replaces the entire Staverman-Guggenheim combinatorial term (both Flory-Huggins and
+    Staverman-Guggenheim) with one based on each component's free volume
+    ``v_i - 15.17e-6 * r_i`` [m³/mol], keeping the standard UNIFAC residual part.  This form is
+    intended for non-aqueous asymmetric, hydrocarbon, and polymer mixtures — not aqueous mixtures
+    or aqueous environmental partitioning.  Emits a ``RuntimeWarning`` when water is present in a
+    mixture.
 
     Parameters
     ----------
@@ -762,6 +896,7 @@ def unifac_fv_gammas(
     if not np.all(np.isfinite(vol) & (vol > 0.0)):
         raise ValueError("UNIFAC-FV: molar volumes must be positive and finite [m³/mol]")
     s = _setup(groups, p)
+    _warn_if_aqueous_fv(groups, p)
     v_vdw = _VDW_UNIT * s.r
     v_fv = vol - v_vdw
     bad = np.flatnonzero(v_fv <= 0.0)
@@ -779,10 +914,13 @@ def unifac_fv_gammas(
 def unifac_fv_model(variant: "str | UnifacParameters" = "UNIFAC"):
     """An entropic free-volume UNIFAC activity model for :class:`~pvttool.ThermoModel`.
 
-    Reads each component's ``unifac_groups[name]`` and estimates pure liquid molar volumes at ``T``
+    Reads each component's ``groups[name]`` and estimates pure liquid molar volumes at ``T``
     with :func:`~pvttool.saturated_liquid_volume`.  ``variant`` is as for :func:`unifac_fv_gammas`.
+    Because Elbro entropic UNIFAC-FV replaces the entire Staverman-Guggenheim combinatorial term,
+    it is intended for non-aqueous asymmetric, hydrocarbon, and polymer mixtures — not aqueous
+    mixtures or aqueous environmental partitioning.
     """
-    from pvttool.volume import saturated_liquid_volume
+    from pvttool.volume import _group_liquid_volume_jet, group_liquid_volume, saturated_liquid_volume
 
     p = _fv_parameters(variant)
     name = p.variant
@@ -791,70 +929,79 @@ def unifac_fv_model(variant: "str | UnifacParameters" = "UNIFAC"):
         groups = []
         volumes = []
         for c in components:
-            g = (getattr(c, "unifac_groups", None) or {}).get(name)
+            g = (getattr(c, "groups", None) or {}).get(name)
             if not g:
                 raise UnifacError(f"{name} (FV): component {c.name!r} has no groups for it "
-                                  f"(Component.unifac_groups[{name!r}])")
+                                  f"(Component.groups[{name!r}])")
             v = float(saturated_liquid_volume(c.Tc, c.acentric_factor, T, c.Vc))
+            if not (np.isfinite(v) and v > 0.0):
+                v = float(group_liquid_volume(g, T, variant=p))
             if not (np.isfinite(v) and v > 0.0):
                 raise UnifacError(f"{name} (FV): cannot compute saturated liquid volume for {c.name!r} at T={T!r} K")
             groups.append(g)
             volumes.append(v)
         return unifac_fv_gammas(T, x, groups, volumes, p)
 
-    def model_dT(T: float, x: np.ndarray, components: list, bip=None) -> tuple[Jet2, np.ndarray]:
+    def model_ln_gamma_dT(T: float, x: np.ndarray, components: list, bip=None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         T_f = float(T)
         if not (np.isfinite(T_f) and T_f > 0.0):
             raise ValueError(f"UNIFAC: temperature must be positive and finite [K] (got {T!r})")
         groups = []
-        Tc_list, w_list, Vc_list = [], [], []
+        v0_list, v1_list, v2_list = [], [], []
         for c in components:
-            g = (getattr(c, "unifac_groups", None) or {}).get(name)
+            g = (getattr(c, "groups", None) or {}).get(name)
             if not g:
                 raise UnifacError(f"{name} (FV): component {c.name!r} has no groups for it "
-                                  f"(Component.unifac_groups[{name!r}])")
+                                  f"(Component.groups[{name!r}])")
             tc, w, vc = float(c.Tc), float(c.acentric_factor), float(c.Vc)
             z = 0.29056 - 0.08775 * w
-            if not (np.isfinite(tc) and np.isfinite(vc) and vc > 0.0 and T_f < tc and np.isfinite(z) and z > 0.0):
-                raise UnifacError(
-                    f"{name} (FV): cannot compute saturated liquid volume for {c.name!r} at T={T!r} K"
-                )
+            if np.isfinite(tc) and np.isfinite(vc) and vc > 0.0 and T_f < tc and np.isfinite(z) and z > 0.0:
+                tau = 1.0 - T_f / tc
+                e = tau ** (2.0 / 7.0)
+                e1 = -(2.0 / 7.0) / tc * tau ** (-5.0 / 7.0)
+                e2 = -(10.0 / 49.0) / (tc * tc) * tau ** (-12.0 / 7.0)
+                lnz = math.log(z)
+                v0 = vc * (z ** e)
+                v1 = v0 * lnz * e1
+                v2 = v0 * (lnz * e2 + (lnz * e1) ** 2)
+            else:
+                vj = _group_liquid_volume_jet(g, T_f, variant=p)
+                if vj is None or not (np.isfinite(vj.v) and vj.v > 0.0):
+                    raise UnifacError(
+                        f"{name} (FV): cannot compute saturated liquid volume for {c.name!r} at T={T!r} K"
+                    )
+                v0, v1, v2 = float(vj.v), float(vj.d1), float(vj.d2)
             groups.append(g)
-            Tc_list.append(tc)
-            w_list.append(w)
-            Vc_list.append(vc)
+            v0_list.append(v0)
+            v1_list.append(v1)
+            v2_list.append(v2)
         x_arr = np.asarray(x, dtype=float)
         s = _setup(groups, p)
-        Tc = np.array(Tc_list, dtype=float)
-        z = 0.29056 - 0.08775 * np.array(w_list, dtype=float)
-        Vc = np.array(Vc_list, dtype=float)
-        tau = 1.0 - T_f / Tc
-        e = tau ** (2.0 / 7.0)
-        e1 = -(2.0 / 7.0) / Tc * tau ** (-5.0 / 7.0)
-        e2 = -(10.0 / 49.0) / (Tc * Tc) * tau ** (-12.0 / 7.0)
-        lnz = np.log(z)
-        v0 = Vc * (z ** e)
-        v1 = v0 * lnz * e1
-        v2 = v0 * (lnz * e2 + (lnz * e1) ** 2)
+        _warn_if_aqueous_fv(groups, p)
         v_vdw = _VDW_UNIT * s.r
-        v_fv = Jet2(v0 - v_vdw, v1, v2)
+        v_fv = Jet2(np.array(v0_list) - v_vdw, np.array(v1_list), np.array(v2_list))
         bad = np.flatnonzero(v_fv.v <= 0.0)
         if len(bad):
             detail = ", ".join(
-                f"component {i} (v={v0[i]:.4g} <= v_vdw={v_vdw[i]:.4g} m³/mol)" for i in bad
+                f"component {i} (v={v0_list[i]:.4g} <= v_vdw={v_vdw[i]:.4g} m³/mol)" for i in bad
             )
             raise UnifacError(f"{name} (FV): non-positive free volume for {detail}")
         denom = (x_arr @ v_fv).as_float()
         V_fv = v_fv / denom
         ln_c = 1.0 - V_fv + jet_log(V_fv)
         r0, r1, r2 = _ln_gamma_residual_dT(s, T_f, x_arr)
-        ln0, ln1, ln2 = ln_c.v + r0, ln_c.d1 + r1, ln_c.d2 + r2
+        return ln_c.v + r0, ln_c.d1 + r1, ln_c.d2 + r2
+
+    def model_dT(T: float, x: np.ndarray, components: list, bip=None) -> tuple[Jet2, np.ndarray]:
+        x_arr = np.asarray(x, dtype=float)
+        ln0, ln1, ln2 = model_ln_gamma_dT(T, x_arr, components, bip)
         return Jet2(float(x_arr @ ln0), float(x_arr @ ln1), float(x_arr @ ln2)), np.exp(ln0)
 
     model.__name__ = f"unifac_fv_{UNIFAC_VARIANTS.get(name, name)}"
     model.__doc__ = f"Entropic free-volume UNIFAC ({name}) activity model."
     model.variant = name
     model._dT = model_dT
+    model._ln_gamma_dT = model_ln_gamma_dT
     return model
 
 

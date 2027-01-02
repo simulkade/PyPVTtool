@@ -1,9 +1,135 @@
 # Changelog
 
-## Unreleased
+## 1.0.0 (2027-01-02)
+
+Clean-break API modernization. See [MIGRATION_1_0.md](MIGRATION_1_0.md) for complete before/after migration guidance.
+
+### Breaking changes
+
+* **`ThermoModel` literals and booleans**: replaced integer `mixing_rule` (1–7) with `"vdw"`, `"hv"`, `"mhv1"`, `"mhv2"`, `"ws"`, `"umr"`, `"vtpr"`; integer `phase` (1/2) with `"liquid"` / `"vapor"` (also in `phase_properties` and monomer-fraction helpers); and `fugacity_switch` / `residual_switch` with boolean `compute_fugacity` / `compute_residuals`, all validated in `__post_init__`.
+* **`EOSResult` replaces the 5-tuple**: every EOS function now returns a frozen `EOSResult(z_liq, z_vap, Z, fugacity, HR, SR, GR, VR, Cp_R, Cv_R, dP_dT, dP_dv)`.
+* **Structured flash and saturation results**: `vle_flash` / `vle_flash_negative` return frozen `VLEResult(y, x, beta_v, state, converged)`; `lle_flash` returns frozen `LLEResult(x1, x2, beta, split, converged)` with `(1 - beta) * x1 + beta * x2 == z`; `bubble_pressure`, `bubble_temperature`, `dew_pressure`, and `dew_temperature` return frozen `SaturationResult(T, P, incipient, converged)`.
+* **`Component` cleanup**: renamed `unifac_groups` → `groups` (and `from_critical(..., groups=)`), `uniquacR` / `uniquacQ` → `uniquac_r` / `uniquac_q`.
+* **Removed `pvttool.tools`**: deleted `add_components`, `add_mixture`, `add_thermo`, and `zero_bip` in favor of `Component.from_database_array`, `Mixture`, `ThermoModel`, and `BIP`.
+* **Curated top-level `pvttool.__all__`** (79 symbols): specialist EOS, activity/UNIFAC, enthalpy, batch, unit-conversion, and volume helpers remain exported from `pvttool.eos`, `pvttool.activity`, and `pvttool.volume`.
+* **Module relocation**: moved `eos_vapor_pressure` and `fugacity_coefficient_infinite_dilution` from `pvttool.eos.psrk` to `pvttool.eos.properties` (re-exported from `pvttool.eos` and `pvttool`).
+
+### Added
+
+* `Component.from_smiles(..., estimate_psat=True)` synthesizes Lee–Kesler `psat_coefs` when non-database `(Tc, Pc, acentric_factor)` are supplied.
+* `MIGRATION_1_0.md` migration guide for downstream repositories.
 
 ### Fixed
 
+* Regenerated `tests/data/baseline.json` via `tests/make_baseline.py` to incorporate the `v0.5.0` `identifiers.json` group updates (`NIST`/`VTPR` tables, `2-Hexanone` `CH3CO` group, and `1-Hexanal` `UNIFAC-LLE` groups); all other entries match to machine precision.
+* Fixed truthiness bug in `pvttool.flash._fluid.ln_phi` when mapping `STABLE` to `LIQUID`.
+
+## 0.8.0 (2027-01-02)
+
+### Added
+
+* **Heteronuclear SAFT-γ-Mie group-contribution EOS (`pvttool.eos.saft_gamma_mie`)**:
+  * Pure-Python NumPy/SciPy implementation of Lafitte et al. (2013), Papaioannou et al. (2014), and
+    Dufal et al. (2015) with Barker–Henderson Mie effective diameters, exact forward-mode derivatives
+    (no finite differences), and the shared Michelsen (2006) modified-Newton association solver.
+  * Neutral organic and small-molecule parameter table (`src/pvttool/data/saft_gamma_mie.json`, built
+    reproducibly by `scripts/build_saft_gamma_mie.py` from Clapeyron.jl / GCIdentifier.jl MIT tables):
+    59 groups (45 with RDKit SMARTS), 588 unlike pairs, 268 association pairs, covering 267/505 database
+    compounds with 0 MW mismatches (ionic groups excluded).
+  * Public API: `SAFTGammaMieGroup`, `SAFTGammaMieParameters`, `saft_gamma_mie_parameters`,
+    `extend_saft_gamma_mie`, `saft_gamma_mie_groups`, `saft_gamma_mie_component`,
+    `saft_gamma_mie_model`, `saftgammamieeos`, and `saft_gamma_mie_monomer_fraction`.
+  * Full `_pure_vapor_pressure` and `_estimate_critical` hooks for seamless integration with flashes,
+    saturation curves, `phase_properties`, and `pvttool.activity.partition`.
+* **Extensible GC-PC-SAFT (`GCPCSAFTParameters`, `gc_pcsaft_table`, `extend_gc_pcsaft`)**:
+  * Custom and fitted functional groups, binary `k_ab` overrides, and SMARTS priority orders can now
+    be passed to `pcsaft_model(..., gc_table=...)`, `pcsaft_monomer_fraction`, and GC helper functions
+    without mutating the built-in table.
+* **Expanded pure PC(P)-SAFT, GC-PC-SAFT, and sCPA parameter databases**:
+  * `src/pvttool/data/pcsaft.json` expanded from **105 to 457** pure components by incorporating FeOs's
+    `esper2023.json` (Esper et al. 2023) beneath the classical Gross (2001–2006) entries (all 105
+    original sets preserved verbatim; all 457 entries validated against `puredata.json` vapor pressures
+    and liquid densities). General `(na, nb, nc)` association site tuples are now preserved under `"sites"`.
+  * `src/pvttool/data/gc_pcsaft.json` upgraded to `rehner2023_homo.json` (Rehner, Bauer & Gross 2023
+    induced cross-association acceptor sites on `CH=O`, `>C=O`, `OCH3`, `OCH2`, `HCOO`, `COO`) plus
+    `H2O` (Gross & Sadowski 2002), bringing GC-PC-SAFT to 23 groups.
+  * `src/pvttool/data/cpa.json` expanded from **14 to 22** associating sCPA parameter sets via
+    reproducible `scripts/build_cpa.py` (Clapeyron.jl MIT tables): added `Hydrogen sulfide`,
+    `Formic acid`, `1,2-Propylene glycol`, `Methylamine`, `Ethylamine`, `Diethylamine`,
+    `2-Methyl-2-propanol`, and `Phenol` (all `< 8.1%` max vapor-pressure error; non-associating
+    hydrocarbons intentionally excluded so `cpaeos` reduces identically to `srkeos`).
+* **`volume_shift` guard** extended to reject `pvttool.eos.pcsaft*` and `pvttool.eos.saft_gamma_mie*`.
+
+### Changed
+
+* Refactored `src/pvttool/eos/pcsaft.py` (1,705 LOC) into the modular `src/pvttool/eos/pcsaft/`
+  subpackage (`parameters.py`, `polar.py`, `gc.py`, `pure.py`, `core.py`, `__init__.py`), preserving
+  full backwards compatibility for all public and test-internal symbols.
+* Note on **Oishi–Prausnitz UNIFAC-FV**: intentionally omitted after quantitative verification showed
+  that Oishi–Prausnitz Eq. 11 violates Gibbs–Duhem on non-polymer mixtures and every free-volume UNIFAC
+  variant (Elbro, Oishi–Prausnitz, Flory-FV, Kontogeorgis GK-FV) degrades aqueous mixtures due to
+  water's small reduced volume (`v_tilde ≈ 1.015`). Elbro entropic-FV (`unifac_fv`) remains the sole
+  free-volume UNIFAC variant with its aqueous `RuntimeWarning`.
+
+## 0.7.0 (2027-01-02)
+
+### Added
+
+* **Improved liquid molar volumes (`pvttool.volume`)**:
+  * `costald_liquid_volume` (Hankinson–Thomson 1979) and `method="costald"` option on `saturated_liquid_volume`.
+  * `group_liquid_volume` estimating liquid molar volumes from original-form Bondi UNIFAC subgroup volumes
+    (no RDKit / ugropy required at runtime).
+  * `liquid_molar_volume` with fallback order: corresponding states from `Vc` → Bondi group volume →
+    `R Tc z_RA / Pc`.
+  * `gamma_phi` and `unifac_fv_model` now fall back to `group_liquid_volume` when `Vc` is missing
+    (including exact temperature derivatives for `unifac_fv_model`).
+* **Solid-state thermodynamics (`pvttool.activity.solubility`, `Component`)**:
+  * `dCp="entropy"` (Yalkowsky / Walden `dCp = dH_fus / Tm`) option on `solid_fugacity_ratio`,
+    `Component.solid_fugacity_ratio`, and `solid_solubility`, guaranteeing `ln(f_S / f_L) <= 0` for all `T < Tm`.
+  * `solid_vapor_pressure` and `Component.solid_vapor_pressure` for sublimation vapor pressures.
+* **Lightweight ionizable organics (`pvttool.activity.speciation`)**:
+  * `neutral_fraction`, `apparent_partition` (with optional `delta_log_K_ion`), `apparent_solubility`,
+    and `apparent_air_water_partition` using overflow-safe log-space Henderson–Hasselbalch speciation for
+    monoprotic/polyprotic acids and bases and ampholytes/zwitterions.
+  * `salting_out` for Setschenow ionic-strength corrections (`"solubility"`, `"partition"`, `"activity"`).
+* **Exact per-component `_ln_gamma_dT` hooks** on `nrtl`, `uniquac`, `wilson`, `unifac_model`, and `unifac_fv_model`.
+* **Unified partitioning, Henry's law, transfer enthalpies, batch screening & unit conversions (`pvttool.activity.partition`)**:
+  * `PartitionResult`, `henrys_constant` (`"concentration"` / `"mole_fraction"`), and `air_liquid_partition`
+    supporting activity models, `gamma_phi`, and any EOS (no separate `Psat` required for EOS).
+  * `liquid_liquid_partition` and `octanol_water_partition` with self-consistent mutual-solubility LLE,
+    EOS support, and optional `compute_enthalpy=True`.
+  * `transfer_enthalpy`, `air_liquid_transfer_enthalpy`, and `solution_enthalpy` (liquid and solid).
+  * Generalized `gamma_infinite_many` (accepting `Component`s, UNIFAC tables, callable activity models, and
+    EOS `ThermoModel`s), plus `solubility_many` and `partition_many`.
+  * Vectorized concentration conversion helpers: `mole_fraction_to_molar`, `molar_to_mole_fraction`,
+    `molar_to_mass_conc`, `mass_conc_to_molar`, `mole_fraction_to_mass_conc`, `mass_conc_to_mole_fraction`.
+
+## 0.6.1 (2027-01-02)
+
+### Fixed
+
+* **PC-SAFT solvation and induced cross-association** (`PCSAFTParameters.resolved_sites`, `_MixturePars._set_sites`):
+  sites with zero `epsilon_k_ab` or `kappa_ab` are no longer dropped before cross-association combining or
+  `cross_assoc` overrides are applied. Pairs without an override still yield zero bonding when either parameter is zero.
+* **UNIFAC-FV documentation and aqueous warning**: clarified that Elbro entropic UNIFAC-FV replaces the entire
+  Staverman-Guggenheim combinatorial term and is intended for non-aqueous asymmetric / hydrocarbon / polymer mixtures
+  (not aqueous partitioning). Added a `RuntimeWarning` when water (`H2O` subgroup, variant-aware) is present in a
+  mixture.
+* **Repaired critical volumes (`Vc` / `Zc`) in `puredata.json`** via `scripts/repair_puredata.py` for Chloroethane,
+  Cyanogen, Formamide, n-Octadecane, n-Eicosane, Phenol, p-Cresol, o-Cresol, and N,N-Dimethylaniline against consensus
+  IUPAC/CRC/PSRK values and experimental liquid molar volumes.
+* **CPA and PC-SAFT low-pressure vapor root tolerances**: lowered the initial `xi` clamp in CPA to `1e-30`, scaled
+  `tol_f` with `P_spec` (for `P_spec > 0`), and switched bracket/step tolerances to purely relative checks (`1e-12`),
+  fixing CPA vapor root collapse at `P <= 1e-11 Pa` (e.g., SVOCs such as acetic acid and water).
+* **Monomer-fraction option forwarding**: `pcsaft_monomer_fraction` now inherits and forwards `use_gc_kij` from
+  `thermo.eos` (with default `None`); `cpa_monomer_fraction` now defaults `combining_rule` to `None` so an explicit
+  `"CR1"` is never silently overridden by `"ECR"`.
+* **Near-azeotropic `phase_envelope` stall on `gcpcsafteos`** (`n-Hexane/Acetone`): critical-point mirror jump now
+  tries fixing `ln K_main` when fixing `ln P` fails.
+* **`_in_two_liquids` underflow guard** (`pvttool.activity.lle`): evaluates solute activity in whichever equilibrium
+  phase has the larger `x[0]`, preventing `math.log(0.0)` domain errors for ultra-hydrophobic solids.
+* **`volume_shift` and `phase_properties(..., volume_shift=...)` guard**: now reject `vtpreos`, `cpaeos`, `pcsafteos`,
+  and `gcpcsafteos` (in addition to `gamma_phi`) to prevent double-shifting or shifting non-cubic EOS volumes.
 * **PC-SAFT vapour densities at low pressure** (packing fraction below about 1e-4) had a relative error of up to 1.5e-8,
   and small residual properties one of up to 0.7 %: the search for the density stopped at an absolute tolerance.
 * **PC-SAFT and CPA where only an absent component bonds**: at `x = 0` exactly, a donor in a solvent that is only an
@@ -19,6 +145,7 @@
 
 ### Added
 
+* **`pvttool.__version__`** exposed via `importlib.metadata` (with package fallback).
 * **`cpaeos` warns** (`RuntimeWarning`) about a compound with an OH or NH group that has no CPA parameters, and is
   therefore taken for one without hydrogen bonds (phenol, for example).
 * **`phase_envelope` warns** (`RuntimeWarning`) where the curve does not close. For methane-rich mixtures with n-butane
@@ -34,6 +161,7 @@
   form. Donor and acceptor sites that are equally bonded by symmetry are solved as one, and the parameters of a
   mixture are cached. Apart from the fix above, results agree with the previous ones to 2e-12 in ln φ and Z.
 * CPA is about 2.5 to 3 times faster for associating mixtures, by the same solver for the association equations.
+* Marked heavy sweep, envelope, and VLLE tests as `@pytest.mark.slow` so `pytest -m "not slow"` finishes quickly.
 * The tests run without the optional packages; those that need RDKit or ugropy are skipped.
 
 ## 0.6.0 (2027-01-02)

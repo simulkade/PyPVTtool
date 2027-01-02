@@ -58,7 +58,7 @@ class VLLEResult:
     gibbs: float
 
 
-def _is_vapor_phase(fluid: Fluid, x: np.ndarray, phase_flag: int, Z: float,
+def _is_vapor_phase(fluid: Fluid, x: np.ndarray, phase_flag: str, Z: float,
                     z_liq: float, z_vap: float) -> bool:
     """Determine whether a phase with composition ``x`` is vapor-like.
 
@@ -659,7 +659,7 @@ def _pack_result(fluid: Fluid, cand: _Candidate, converged: bool | None = None) 
     )
 
 
-def _single_phase_candidate(fluid: Fluid, d: np.ndarray, Z: float, phase: int,
+def _single_phase_candidate(fluid: Fluid, d: np.ndarray, Z: float, phase: str,
                             g: float, converged: bool = True) -> _Candidate:
     n = fluid.n
     beta = np.zeros(3)
@@ -814,7 +814,7 @@ def vlle_flash(
                 winner = c
         return winner, (unstable[0][1] if unstable else None), any(t.status == 3 for t, _ in trials)
 
-    third: int | None = None                        # the kind of phase that ``best`` is unstable against
+    third: str | None = None                        # the kind of phase that ``best`` is unstable against
     inconclusive = False
     if best.state in ("VL", "LL"):
         # The best split, and the best one of the other type if there is one

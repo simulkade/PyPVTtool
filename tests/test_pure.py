@@ -5,9 +5,9 @@ import numpy as np
 import pytest
 
 from pvttool._constants import R
-from pvttool import ThermoModel, add_components, preos, srkeos
+from pvttool import Component, ThermoModel, preos, srkeos
 from pvttool.activity.unifac import gamma_infinite, gamma_infinite_many
-from pvttool.eos.psrk import eos_vapor_pressure
+from pvttool.eos import eos_vapor_pressure
 from pvttool.eos.pure import (
     boiling_temperature,
     saturation_pressure,
@@ -20,7 +20,7 @@ _NAMES = ["Benzene", "n-Hexane", "Water", "n-Decane"]
 @pytest.mark.parametrize("eos, model", [("PR", preos), ("SRK", srkeos)])
 def test_against_the_thermo_model_route(eos, model):
     """The vectorised solver agrees with the per-component ThermoModel solver."""
-    comps = add_components(_NAMES)
+    comps = Component.from_database_array(_NAMES)
     T = np.array([298.15, 320.0, 373.15, 450.0])
     p = saturation_pressure([c.Tc for c in comps], [c.Pc for c in comps],
                             [c.acentric_factor for c in comps], T, eos)
@@ -47,7 +47,7 @@ def test_supercritical_is_nan():
 
 def test_enthalpy_is_clapeyron():
     """dH_vap equals R T^2 dZ d ln P / dT by a central difference."""
-    comps = add_components(["Benzene", "Ethanol"])
+    comps = Component.from_database_array(["Benzene", "Ethanol"])
     Tc, Pc, w = ([c.Tc for c in comps], [c.Pc for c in comps],
                  [c.acentric_factor for c in comps])
     T, h = 330.0, 0.01
@@ -61,7 +61,7 @@ def test_enthalpy_is_clapeyron():
 
 
 def test_boiling_temperature_inverts_the_pressure():
-    comps = add_components(_NAMES)
+    comps = Component.from_database_array(_NAMES)
     Tc, Pc, w = ([c.Tc for c in comps], [c.Pc for c in comps],
                  [c.acentric_factor for c in comps])
     tb = boiling_temperature(Tc, Pc, w)
@@ -154,7 +154,7 @@ def test_extreme_low_tr_and_near_critical():
     np.testing.assert_allclose(lp_l, lp_v, atol=1e-9)
 
     # Compare against eos_vapor_pressure at moderate and near-critical points
-    comp = add_components(["Benzene"])[0]
+    comp = Component.from_database("Benzene")
     for Tr in (0.45, 0.9999):
         p_vec = saturation_pressure(comp.Tc, comp.Pc, comp.acentric_factor, Tr * comp.Tc, eos="PR")
         p_ref = eos_vapor_pressure(comp, Tr * comp.Tc, ThermoModel(eos=preos))

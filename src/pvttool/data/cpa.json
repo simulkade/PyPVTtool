@@ -1,19 +1,229 @@
 {
-  "description": "Published simplified CPA (sCPA, Kontogeorgis et al.) pure-component parameters in SI units (a0 [Pa*m^6/mol^2], b [m^3/mol], c1 [-], epsilon [J/mol], beta [-], and Tc [K] where the source states the value used in its fit).",
+  "description": "Published simplified CPA (sCPA, Kontogeorgis et al.) pure-component parameters in SI units (a0 [Pa*m^6/mol^2], b [m^3/mol], c1 [-], epsilon [J/mol], beta [-], and Tc [K] where the source states the value used in its fit). Non-associating species are omitted so cpaeos reduces identically to SRK for hydrocarbons.",
   "constants": {
-    "7732-18-5": {"name": "Water", "a0": 0.12277, "b": 1.4515e-5, "c1": 0.67359, "epsilon": 16655.0, "beta": 0.0692, "scheme": "4C", "source": "Kontogeorgis et al. (1999, 2006)"},
-    "67-56-1":   {"name": "Methanol", "a0": 0.40531, "b": 3.0978e-5, "c1": 0.43102, "epsilon": 24591.0, "beta": 0.0161, "scheme": "2B", "source": "Kontogeorgis et al. (1999, 2006)"},
-    "64-17-5":   {"name": "Ethanol", "a0": 0.86716, "b": 4.9110e-5, "c1": 0.73690, "epsilon": 21532.0, "beta": 0.0080, "scheme": "2B", "source": "Kontogeorgis et al. (1999, 2006)"},
-    "71-23-8":   {"name": "1-Propanol", "a0": 1.19102, "b": 6.4110e-5, "c1": 0.91709, "epsilon": 21000.0, "beta": 0.0081, "scheme": "2B", "source": "Kontogeorgis et al. (1999, 2006)"},
-    "67-63-0":   {"name": "2-Propanol", "a0": 1.06020, "b": 6.4100e-5, "c1": 0.94680, "epsilon": 21001.0, "beta": 0.0091, "Tc": 508.30, "scheme": "2B", "source": "Folas (2006), PhD thesis, DTU, Table 1.4"},
-    "71-36-3":   {"name": "1-Butanol", "a0": 1.56949, "b": 7.9700e-5, "c1": 0.97840, "epsilon": 21000.0, "beta": 0.0082, "scheme": "2B", "source": "Kontogeorgis et al. (1999, 2006)"},
-    "71-41-0":   {"name": "1-Pentanol", "a0": 2.27576, "b": 9.7400e-5, "c1": 0.93580, "epsilon": 21000.0, "beta": 0.0036, "scheme": "2B", "source": "Kontogeorgis et al. (1999, 2006)"},
-    "111-27-3":  {"name": "1-Hexanol", "a0": 2.83860, "b": 1.1313e-4, "c1": 0.96959, "epsilon": 22759.0, "beta": 0.0016727, "Tc": 610.7, "scheme": "2B", "source": "Oliveira et al. (2008), Fluid Phase Equilib. 267, 83, Table 2"},
-    "111-87-5":  {"name": "1-Octanol", "a0": 4.15820, "b": 1.4845e-4, "c1": 1.14860, "epsilon": 26759.0, "beta": 0.00014, "Tc": 652.50, "scheme": "2B", "source": "Folas (2006), PhD thesis, DTU, Table 1.4"},
-    "112-30-1":  {"name": "1-Decanol", "a0": 5.34320, "b": 1.8274e-4, "c1": 1.29210, "epsilon": 27226.0, "beta": 0.000083873, "Tc": 689.6, "scheme": "2B", "source": "Oliveira et al. (2008), Fluid Phase Equilib. 267, 83, Table 2"},
-    "107-21-1":  {"name": "Ethylene glycol", "a0": 1.08190, "b": 5.1400e-5, "c1": 0.67440, "epsilon": 19752.0, "beta": 0.0141, "scheme": "4C", "source": "Derawi et al. (2003)"},
-    "64-19-7":   {"name": "Acetic acid", "a0": 0.91196, "b": 4.6800e-5, "c1": 0.46440, "epsilon": 40323.0, "beta": 0.0045, "scheme": "1A", "source": "Derawi et al. (2004); Kontogeorgis et al. (2006)"},
-    "79-09-4":   {"name": "Propionic acid", "a0": 1.32676, "b": 6.4100e-5, "c1": 0.68910, "epsilon": 39975.3, "beta": 0.0021, "scheme": "1A", "source": "Derawi et al. (2004)"},
-    "124-38-9":  {"name": "Carbon dioxide", "a0": 0.35079, "b": 2.7200e-5, "c1": 0.76020, "epsilon": 0.0, "beta": 0.0, "scheme": null, "source": "Tsivintzelis et al. (2011)"}
+    "7732-18-5": {
+      "name": "Water",
+      "a0": 0.12277,
+      "b": 1.4515e-05,
+      "c1": 0.67359,
+      "epsilon": 16655.0,
+      "beta": 0.0692,
+      "scheme": "4C",
+      "source": "Kontogeorgis et al. (1999, 2006)"
+    },
+    "67-56-1": {
+      "name": "Methanol",
+      "a0": 0.40531,
+      "b": 3.0978e-05,
+      "c1": 0.43102,
+      "epsilon": 24591.0,
+      "beta": 0.0161,
+      "scheme": "2B",
+      "source": "Kontogeorgis et al. (1999, 2006)"
+    },
+    "64-17-5": {
+      "name": "Ethanol",
+      "a0": 0.86716,
+      "b": 4.911e-05,
+      "c1": 0.7369,
+      "epsilon": 21532.0,
+      "beta": 0.008,
+      "scheme": "2B",
+      "source": "Kontogeorgis et al. (1999, 2006)"
+    },
+    "71-23-8": {
+      "name": "1-Propanol",
+      "a0": 1.19102,
+      "b": 6.411e-05,
+      "c1": 0.91709,
+      "epsilon": 21000.0,
+      "beta": 0.0081,
+      "scheme": "2B",
+      "source": "Kontogeorgis et al. (1999, 2006)"
+    },
+    "67-63-0": {
+      "name": "2-Propanol",
+      "a0": 1.0602,
+      "b": 6.41e-05,
+      "c1": 0.9468,
+      "epsilon": 21001.0,
+      "beta": 0.0091,
+      "Tc": 508.3,
+      "scheme": "2B",
+      "source": "Folas (2006), PhD thesis, DTU, Table 1.4"
+    },
+    "71-36-3": {
+      "name": "1-Butanol",
+      "a0": 1.56949,
+      "b": 7.97e-05,
+      "c1": 0.9784,
+      "epsilon": 21000.0,
+      "beta": 0.0082,
+      "scheme": "2B",
+      "source": "Kontogeorgis et al. (1999, 2006)"
+    },
+    "71-41-0": {
+      "name": "1-Pentanol",
+      "a0": 2.27576,
+      "b": 9.74e-05,
+      "c1": 0.9358,
+      "epsilon": 21000.0,
+      "beta": 0.0036,
+      "scheme": "2B",
+      "source": "Kontogeorgis et al. (1999, 2006)"
+    },
+    "111-27-3": {
+      "name": "1-Hexanol",
+      "a0": 2.8386,
+      "b": 0.00011313,
+      "c1": 0.96959,
+      "epsilon": 22759.0,
+      "beta": 0.0016727,
+      "Tc": 610.7,
+      "scheme": "2B",
+      "source": "Oliveira et al. (2008), Fluid Phase Equilib. 267, 83, Table 2"
+    },
+    "111-87-5": {
+      "name": "1-Octanol",
+      "a0": 4.1582,
+      "b": 0.00014845,
+      "c1": 1.1486,
+      "epsilon": 26759.0,
+      "beta": 0.00014,
+      "Tc": 652.5,
+      "scheme": "2B",
+      "source": "Folas (2006), PhD thesis, DTU, Table 1.4"
+    },
+    "112-30-1": {
+      "name": "1-Decanol",
+      "a0": 5.3432,
+      "b": 0.00018274,
+      "c1": 1.2921,
+      "epsilon": 27226.0,
+      "beta": 8.3873e-05,
+      "Tc": 689.6,
+      "scheme": "2B",
+      "source": "Oliveira et al. (2008), Fluid Phase Equilib. 267, 83, Table 2"
+    },
+    "107-21-1": {
+      "name": "Ethylene glycol",
+      "a0": 1.0819,
+      "b": 5.14e-05,
+      "c1": 0.6744,
+      "epsilon": 19752.0,
+      "beta": 0.0141,
+      "scheme": "4C",
+      "source": "Derawi et al. (2003)"
+    },
+    "64-19-7": {
+      "name": "Acetic acid",
+      "a0": 0.91196,
+      "b": 4.68e-05,
+      "c1": 0.4644,
+      "epsilon": 40323.0,
+      "beta": 0.0045,
+      "scheme": "1A",
+      "source": "Derawi et al. (2004); Kontogeorgis et al. (2006)"
+    },
+    "79-09-4": {
+      "name": "Propionic acid",
+      "a0": 1.32676,
+      "b": 6.41e-05,
+      "c1": 0.6891,
+      "epsilon": 39975.3,
+      "beta": 0.0021,
+      "scheme": "1A",
+      "source": "Derawi et al. (2004)"
+    },
+    "124-38-9": {
+      "name": "Carbon dioxide",
+      "a0": 0.35079,
+      "b": 2.72e-05,
+      "c1": 0.7602,
+      "epsilon": 0.0,
+      "beta": 0.0,
+      "scheme": null,
+      "source": "Tsivintzelis et al. (2011)"
+    },
+    "7783-06-4": {
+      "name": "Hydrogen sulfide",
+      "a0": 0.396977,
+      "b": 2.95e-05,
+      "c1": 0.53703,
+      "epsilon": 3726.34,
+      "beta": 0.04745,
+      "scheme": "4C",
+      "source": "Clapeyron.jl sCPA (Kontogeorgis et al. / DTU CERE)"
+    },
+    "64-18-6": {
+      "name": "Formic acid",
+      "a0": 0.56336,
+      "b": 3e-05,
+      "c1": 0.3338,
+      "epsilon": 41917.0,
+      "beta": 0.0155,
+      "scheme": "1A",
+      "source": "Clapeyron.jl sCPA (Kontogeorgis et al. / DTU CERE)"
+    },
+    "57-55-6": {
+      "name": "1,2-Propylene glycol",
+      "a0": 1.3836,
+      "b": 6.75e-05,
+      "c1": 0.9372,
+      "epsilon": 17442.0,
+      "beta": 0.019,
+      "scheme": "4C",
+      "source": "Clapeyron.jl sCPA (Kontogeorgis et al. / DTU CERE)"
+    },
+    "74-89-5": {
+      "name": "Methylamine",
+      "a0": 0.54886,
+      "b": 3.61e-05,
+      "c1": 0.6044,
+      "epsilon": 11466.0,
+      "beta": 0.0337,
+      "scheme": "2B",
+      "source": "Clapeyron.jl sCPA (Kontogeorgis et al. / DTU CERE)"
+    },
+    "75-04-7": {
+      "name": "Ethylamine",
+      "a0": 0.90567,
+      "b": 5.31e-05,
+      "c1": 0.7382,
+      "epsilon": 9317.5,
+      "beta": 0.043,
+      "scheme": "2B",
+      "source": "Clapeyron.jl sCPA (Kontogeorgis et al. / DTU CERE)"
+    },
+    "109-89-7": {
+      "name": "Diethylamine",
+      "a0": 1.7246,
+      "b": 8.57e-05,
+      "c1": 0.8838,
+      "epsilon": 3700.8,
+      "beta": 0.1108,
+      "scheme": "2B",
+      "source": "Clapeyron.jl sCPA (Kontogeorgis et al. / DTU CERE)"
+    },
+    "75-65-0": {
+      "name": "2-Methyl-2-propanol",
+      "a0": 1.6183,
+      "b": 7.96e-05,
+      "c1": 0.9191,
+      "epsilon": 21000.0,
+      "beta": 0.0014,
+      "scheme": "2B",
+      "source": "Clapeyron.jl CPA (Kontogeorgis et al. / DTU CERE)"
+    },
+    "108-95-2": {
+      "name": "Phenol",
+      "a0": 1.8842,
+      "b": 8.01e-05,
+      "c1": 0.9087,
+      "epsilon": 17488.0,
+      "beta": 0.0453,
+      "scheme": "2B",
+      "source": "Clapeyron.jl CPA (Kontogeorgis et al. / DTU CERE)"
+    }
   }
 }

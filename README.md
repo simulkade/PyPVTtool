@@ -37,26 +37,26 @@ Requirements: Python ≥ 3.13, NumPy ≥ 1.26, SciPy ≥ 1.12. Optional extras:
 
 ```python
 from pvttool import (
-    add_components, add_mixture, add_thermo,
+    Component, Mixture, ThermoModel,
     stability_test, vle_flash, FlashOptions,
 )
 
 # 1. Load components from the built-in database (506 compounds)
-comps = add_components(["Methane", "Ethane", "n-Decane"])
+comps = Component.from_database_array(["Methane", "Ethane", "n-Decane"])
 
 # 2. Create a mixture at T = 300 K, P = 5 MPa
-mix = add_mixture(comps, T=300.0, p=5e6, mole_fraction=[0.6, 0.2, 0.2])
+mix = Mixture(comps, temperature=300.0, pressure=5e6, mole_fraction=[0.6, 0.2, 0.2])
 
 # 3. Configure the thermodynamic model (defaults: PR EOS, vdW mixing rule)
-thermo = add_thermo()
+thermo = ThermoModel()
 
 # 4. Run a phase-stability test
 flag, SL, SV, result = stability_test(mix, thermo)
 print(result["message"])          # -> 'Mixture is UNSTABLE...'
 
 # 5. Run a VLE flash
-y, x, V = vle_flash(mix, thermo, FlashOptions())
-print(f"Vapor fraction: {V:.4f}")
+res = vle_flash(mix, thermo, FlashOptions())
+print(f"Vapor fraction: {res.beta_v:.4f}")
 ```
 
 ### Which model?
@@ -70,12 +70,17 @@ print(f"Vapor fraction: {V:.4f}")
 | Anything, with your own kij | `preos`, `pr78eos`, `srkeos` | `BIP` |
 
 ```python
-from pvttool import (ThermoModel, add_components, add_mixture, bubble_temperature, gamma_phi,
+from pvttool import (Component, Mixture, ThermoModel, bubble_temperature, gamma_phi,
                      unifac_dortmund)
 
-mix = add_mixture(add_components(["Ethanol", "Water"]), T=350.0, p=101325.0, mole_fraction=[0.9, 0.1])
-T, y, found = bubble_temperature(mix, ThermoModel(eos=gamma_phi, activity_model=unifac_dortmund))
-# 351.3 K, and y = x: the azeotrope
+mix = Mixture(
+    Component.from_database_array(["Ethanol", "Water"]),
+    temperature=350.0,
+    pressure=101325.0,
+    mole_fraction=[0.9, 0.1],
+)
+sat = bubble_temperature(mix, ThermoModel(eos=gamma_phi, activity_model=unifac_dortmund))
+# sat.T ≈ 351.3 K, sat.converged == True, and sat.incipient ≈ x: the azeotrope
 ```
 
 ---
@@ -100,12 +105,14 @@ equimolar. Values assigned to `mix.mole_fraction` later are not checked.
 
 | Attribute | Default | Options |
 |---|---|---|
-| `eos` | `preos` | `preos`, `srkeos`, `pr78eos`, `psrkeos`, `umrprueos`, `umr_pru_model(variant)`, `vtpreos`, `vtpr_model(variant)`, `ppr78eos`, `cpaeos`, `cpa_model(...)`, `pcsafteos`, `gcpcsafteos`, `pcsaft_model(...)`, `gamma_phi` |
-| `activity_model` | `nrtl` | `nrtl`, `wilson`, `uniquac`, `unifac`, `unifac_dortmund`, `unifac_nist`, `unifac_psrk`, `unifac_fv`, `unifac_model(variant)`, `unifac_fv_model(variant)` |
-| `mixing_rule` | `1` | 1 = van der Waals, 2 = Huron–Vidal, 3 = MHV1, 4 = MHV2, 5 = Wong–Sandler, 6 = UMR, 7 = VTPR |
-| `phase` | `1` | 1 = liquid Z-root, 2 = vapor Z-root |
-| `fugacity_switch` | `1` | 1 = compute fugacity, 0 = skip |
-| `residual_switch` | `1` | 1 = compute residual properties, 0 = skip (they are NaN); flashes skip them |
+| `eos` | `preos` | `preos`, `srkeos`, `pr78eos`, `psrkeos`, `umrprueos`, `vtpreos`, `ppr78eos`, `cpaeos`, `pcsafteos`, `gcpcsafteos`, `saftgammamieeos`, `gamma_phi` (and factory helpers such as `umr_pru_model`, `vtpr_model`, `cpa_model`, `pcsaft_model`, `saft_gamma_mie_model` in `pvttool.eos`) |
+| `activity_model` | `nrtl` | `nrtl`, `wilson`, `uniquac`, `unifac`, `unifac_dortmund`, `unifac_nist`, `unifac_psrk`, `unifac_fv`, `unifac_model(variant)` (plus `unifac_fv_model(variant)` in `pvttool.activity`) |
+| `mixing_rule` | `"vdw"` | `"vdw"` (van der Waals), `"hv"` (Huron–Vidal), `"mhv1"`, `"mhv2"`, `"ws"` (Wong–Sandler), `"umr"`, `"vtpr"` |
+| `phase` | `"liquid"` | `"liquid"`, `"vapor"` |
+| `compute_fugacity` | `True` | `True` = compute fugacity, `False` = skip |
+| `compute_residuals` | `True` | `True` = compute residual properties, `False` = skip (they are NaN); flashes skip them |
+
+Invalid values for `mixing_rule`, `phase`, `compute_fugacity`, or `compute_residuals` raise `ValueError`.
 
 ### `FlashOptions` attributes
 
@@ -125,7 +132,7 @@ A `BIP(n)` has all its matrices set to zero. Set those the model needs, and give
 
 ```python
 import numpy as np
-from pvttool import BIP, add_components, add_mixture
+from pvttool import BIP, Component, Mixture
 
 bip = BIP(2)
 
@@ -137,17 +144,17 @@ bip.nrtl_cons = np.array([[0.0, -1000.0], [3500.0, 0.0]])   # A [J/mol]
 bip.nrtl_tdep = np.array([[0.0, 0.5], [-0.5, 0.0]])         # B [J/(mol·K)]
 bip.nrtl_alfa = np.array([[0.0, 0.3], [0.3, 0.0]])          # non-randomness
 
-comps = add_components(["Methanol", "Water"])
-mix = add_mixture(comps, T=322.91, p=26131.0, mole_fraction=[0.35, 0.65], bip=bip)
+comps = Component.from_database_array(["Methanol", "Water"])
+mix = Mixture(comps, temperature=322.91, pressure=26131.0, mole_fraction=[0.35, 0.65], bip=bip)
 ```
 
 Fitted parameters for many pairs come with the package, from ChemSep: kij of Peng and Robinson's equation for 178
 pairs, NRTL for 321 and UNIQUAC for 255. A missing pair is an error, unless `missing="zero"`.
 
 ```python
-from pvttool import BIP, add_components
+from pvttool import BIP, Component
 
-comps = add_components(["Ethanol", "Water", "Acetone"])
+comps = Component.from_database_array(["Ethanol", "Water", "Acetone"])
 bip = BIP.from_database(comps, "NRTL")      # or "UNIQUAC", or "PR"
 ```
 
@@ -166,17 +173,17 @@ All BIP attributes: `eos_cons`, `eos_tdep`, `nrtl_cons`, `nrtl_tdep`, `nrtl_tdep
 
 | Function | Description |
 |---|---|
-| `vle_flash(mix, thermo, opts)` | VLE flash, vapor fraction ∈ [0, 1]; a single phase gives 0 (liquid) or 1 (vapor). Warns if it does not converge |
-| `vle_flash_negative(mix, thermo, opts)` | VLE flash, vapor fraction also outside [0, 1]; NaN and a warning if there are no two phases |
-| `lle_flash(mix, thermo, opts)` | LLE flash (two liquid phases), started from the phases the stability test finds |
+| `vle_flash(mix, thermo, opts)` | VLE flash, vapor fraction ∈ [0, 1]; returns a frozen `VLEResult(y, x, beta_v, state, converged)`. Warns if it does not converge |
+| `vle_flash_negative(mix, thermo, opts)` | VLE flash, vapor fraction also outside [0, 1]; returns `VLEResult` (NaN and a warning if there are no two phases) |
+| `lle_flash(mix, thermo, opts)` | LLE flash (two liquid phases), started from the phases the stability test finds; returns a frozen `LLEResult(x1, x2, beta, split, converged)` with `(1 - beta) * x1 + beta * x2 == z` |
 | `vlle_flash(mix, thermo, opts)` | Three-phase VLLE flash handling `"L"`, `"V"`, `"VL"`, `"LL"`, and `"VLL"`; returns a `VLLEResult`. At most two liquids: where a third would form, it warns and sets `converged=False` |
-| `bubble_pressure(mix, thermo, opts)` | Bubble-point pressure at fixed T; returns `(P_bub, y, flag)` |
-| `bubble_temperature(mix, thermo, opts)` | Bubble-point temperature at fixed P; returns `(T_bub, y, flag)` |
-| `dew_pressure(mix, thermo, opts)` | Dew-point pressure at fixed T; returns `(P_dew, x, flag)` |
-| `dew_temperature(mix, thermo, opts)` | Dew-point temperature at fixed P; returns `(T_dew, x, flag)` |
+| `bubble_pressure(mix, thermo, opts)` | Bubble-point pressure at fixed T; returns `SaturationResult(T, P, incipient, converged)` |
+| `bubble_temperature(mix, thermo, opts)` | Bubble-point temperature at fixed P; returns `SaturationResult(T, P, incipient, converged)` |
+| `dew_pressure(mix, thermo, opts)` | Dew-point pressure at fixed T; returns `SaturationResult(T, P, incipient, converged)` |
+| `dew_temperature(mix, thermo, opts)` | Dew-point temperature at fixed P; returns `SaturationResult(T, P, incipient, converged)` |
 | `phase_envelope(mix, thermo)` | The whole saturation curve, with the critical point, cricondenbar and cricondentherm; returns a `PhaseEnvelope` |
 
-Where there is no bubble or dew point (above the critical temperature or the cricondentherm, for example), `flag` is `False` and the values are NaN.
+Where there is no bubble or dew point (above the critical temperature or the cricondentherm, for example), `converged` is `False` and the values are NaN.
 
 ### Stability tests
 
@@ -190,8 +197,9 @@ Per-test `flag` values: `1` = stable, `2` = unstable (a trial phase with S > 1),
 
 ### EOS functions
 
-Signature: `z_liq, z_vap, fugacity, HR, props = eos(mixture, thermo)`, where `props`
-is a dict of residual properties.
+Signature: `res = eos(mixture, thermo)`, where `res` is a frozen `EOSResult` dataclass
+with attributes `z_liq`, `z_vap`, `Z`, `fugacity`, and residual properties `HR`, `SR`, `GR`, `VR`,
+`Cp_R`, `Cv_R`, `dP_dT`, `dP_dv`.
 
 | Function | Description |
 |---|---|
@@ -199,10 +207,12 @@ is a dict of residual properties.
 | `srkeos` | Soave–Redlich–Kwong (1972) |
 | `pr78eos` | Peng–Robinson with 1978 alpha correction (better for ω > 0.491) |
 | `psrkeos` | PSRK: SRK + Mathias–Copeman alpha + MHV1 (q1 = −0.64663) + UNIFAC (PSRK table) |
-| `umrprueos` | UMR-PRU: PR78 + quadratic covolume + Universal Mixing Rule + SG/UNIFAC residual (`umr_pru_model(variant)` for other tables) |
-| `ppr78eos` | E-PPR78: `pr78eos` with kij(T) predicted from groups; `ppr78_kij(comps, T)` gives the kij |
-| `cpaeos` | sCPA: SRK + Wertheim hydrogen-bonding association (`cpa_model(combining_rule=..., cross_assoc=...)`) |
-| `pcsafteos`, `gcpcsafteos` | PC(P)-SAFT and homosegmented GC-PC-SAFT (Sauer et al. 2014; Rehner et al. 2023; `pcsaft_model(...)`) |
+| `umrprueos` | UMR-PRU: PR78 + quadratic covolume + Universal Mixing Rule + SG/UNIFAC residual (`pvttool.eos.umr_pru_model(variant)` for other tables) |
+| `vtpreos` | VTPR: PR78 + Twu alpha + volume translation + residual UNIFAC (`pvttool.eos.vtpr_model(variant)` for other tables) |
+| `ppr78eos` | E-PPR78: `pr78eos` with kij(T) predicted from groups; `pvttool.eos.ppr78_kij(comps, T)` gives the kij |
+| `cpaeos` | sCPA: SRK + Wertheim hydrogen-bonding association (`pvttool.eos.cpa_model(combining_rule=..., cross_assoc=...)`) |
+| `pcsafteos`, `gcpcsafteos` | PC(P)-SAFT and homosegmented GC-PC-SAFT (Sauer et al. 2014; Rehner et al. 2023; `pvttool.eos.pcsaft_model(...)`) |
+| `saftgammamieeos` | Heteronuclear SAFT-γ-Mie group-contribution EOS (`pvttool.eos.saft_gamma_mie_model(...)`) |
 | `gamma_phi` | Not an equation of state, but used as one: `thermo.activity_model` for the liquid, an ideal gas for the vapor |
 
 `gcpcsafteos` finds the groups from `Component.smiles` with RDKit (`pip install 'pvttool[groups]'`). A component that the
@@ -213,9 +223,10 @@ gas is wrong for carboxylic acids. `ppr78eos` raises a `ValueError` for a compon
 published parameters.
 
 `psrkeos` takes the Mathias–Copeman constants from `Component.mathias_copeman`, which is filled in
-for database components (`mathias_copeman(cas)` looks up ChemSep's PSRK table, 350 components);
+for database components (`pvttool.eos.mathias_copeman(cas)` looks up ChemSep's PSRK table, 350 components);
 without them it uses SRK's alpha function. The table's constants are poor for 18 components (such as
-acrylic acid and nitroethane); these are left out, and use SRK's. Two helpers work with any of the equations of state:
+acrylic acid and nitroethane); these are left out, and use SRK's. Two helpers work with any of the equations of state
+(defined in `pvttool.eos.properties`, re-exported from `pvttool.eos` and `pvttool`):
 
 | Function | Description |
 |---|---|
@@ -254,19 +265,19 @@ saturated_liquid_volume(c.Tc, c.acentric_factor, 320.0, 89.4e-6, 298.15)    # fr
 
 `phase_properties(mix, thermo, phase=None, volume_shift=None, formation=False)` gives a `PhaseProperties` with `Z`,
 `molar_volume`, `molar_mass`, `density`, `H`, `S`, `G`, `U`, `Cp`, `Cv`, `speed_of_sound`, `joule_thomson`,
-`thermal_expansion` and `compressibility`, all in SI units and per mole. `phase` is 1 for the liquid and 2 for the vapor. H and S
+`thermal_expansion` and `compressibility`, all in SI units and per mole. `phase` is `"liquid"` or `"vapor"`. H and S
 are zero for each component as an ideal gas at 298.15 K and 1 bar, or with `formation=True` its enthalpy of formation and
 standard entropy.
 
 ```python
-from pvttool import ThermoModel, add_components, add_mixture, phase_properties, ppr78eos, vle_flash, volume_shift
+from pvttool import Component, Mixture, ThermoModel, phase_properties, ppr78eos, vle_flash, volume_shift
 
 thermo = ThermoModel(eos=ppr78eos)
-comps = add_components(["Methane", "Propane", "Carbon dioxide"])
-y, x, V = vle_flash(add_mixture(comps, 250.0, 3e6, [0.6, 0.3, 0.1]), thermo)
+comps = Component.from_database_array(["Methane", "Propane", "Carbon dioxide"])
+res = vle_flash(Mixture(comps, 250.0, 3e6, [0.6, 0.3, 0.1]), thermo)
 shift = volume_shift(comps, thermo)
-liquid = phase_properties(add_mixture(comps, 250.0, 3e6, x), thermo, 1, volume_shift=shift)
-vapor = phase_properties(add_mixture(comps, 250.0, 3e6, y), thermo, 2, volume_shift=shift)
+liquid = phase_properties(Mixture(comps, 250.0, 3e6, res.x), thermo, "liquid", volume_shift=shift)
+vapor = phase_properties(Mixture(comps, 250.0, 3e6, res.y), thermo, "vapor", volume_shift=shift)
 liquid.density, vapor.density, vapor.H - liquid.H       # kg/m³, kg/m³, J/mol
 ```
 
@@ -274,17 +285,17 @@ liquid.density, vapor.density, vapor.H - liquid.H       # kg/m³, kg/m³, J/mol
 287 liquids falls from 4.5 to 2.5 % for `preos` and from 15 to 3.2 % for `srkeos`. Heat capacities of gases are within a few
 percent, but the speed of sound in liquids is 10 to 20 % low for hydrocarbons and useless for water.
 
-**Residual properties** (keys of the `props` dict):
+**Residual properties** (attributes of `EOSResult`):
 
-| Key | Units | Description |
+| Attribute | Units | Description |
 |---|---|---|
-| `props["HR"]` | J/mol | Residual enthalpy |
-| `props["SR"]` | J/(mol·K) | Residual entropy |
-| `props["GR"]` | J/mol | Residual Gibbs energy |
-| `props["VR"]` | m³/mol | Residual molar volume = RT(Z−1)/P |
-| `props["Cp_R"]` | J/(mol·K) | Residual isobaric heat capacity |
-| `props["Cv_R"]` | J/(mol·K) | Residual isochoric heat capacity |
-| `props["dP_dT"]`, `props["dP_dv"]` | Pa/K, Pa·mol/m³ | Derivatives of the pressure, at constant volume and at constant temperature |
+| `res.HR` | J/mol | Residual enthalpy |
+| `res.SR` | J/(mol·K) | Residual entropy |
+| `res.GR` | J/mol | Residual Gibbs energy |
+| `res.VR` | m³/mol | Residual molar volume = RT(Z−1)/P |
+| `res.Cp_R` | J/(mol·K) | Residual isobaric heat capacity |
+| `res.Cv_R` | J/(mol·K) | Residual isochoric heat capacity |
+| `res.dP_dT`, `res.dP_dv` | Pa/K, Pa·mol/m³ | Derivatives of the pressure, at constant volume and at constant temperature |
 
 ### Activity models
 
@@ -295,25 +306,25 @@ All share the signature `g_ert, gamma = model(T, x, components, bip)`.
 | `nrtl` | Non-Random Two-Liquid |
 | `wilson` | Wilson model |
 | `uniquac` | Universal Quasi-Chemical |
-| `unifac`, `unifac_dortmund`, `unifac_psrk`, `unifac_model(variant)` | UNIFAC group contribution: reads `Component.unifac_groups[variant]` |
-| `unifac_fv`, `unifac_fv_gammas`, `unifac_fv_model(variant)` | Entropic free-volume UNIFAC (Elbro et al. 1990) for size-asymmetric mixtures; with the tables `"UNIFAC"`, `"UNIFAC-LLE"`, `"UNIFAC 2.0"` and `"PSRK"` only |
+| `unifac`, `unifac_dortmund`, `unifac_psrk`, `unifac_model(variant)` | UNIFAC group contribution: reads `Component.groups[variant]` |
+| `unifac_fv` | Entropic free-volume UNIFAC (Elbro et al. 1990) for size-asymmetric mixtures (`unifac_fv_gammas`, `unifac_fv_model(variant)` live in `pvttool.activity`); with `"UNIFAC"`, `"UNIFAC-LLE"`, `"UNIFAC 2.0"` and `"PSRK"` only |
 
-**UNIFAC** (`pvttool.activity.unifac`) has six parameter tables (`UNIFAC_VARIANTS`),
-each with its references (`unifac_parameters(variant).references`): `"UNIFAC"`
+**UNIFAC** (`pvttool.activity.unifac`) has eight parameter tables (`UNIFAC_VARIANTS`),
+each with its references (`pvttool.activity.unifac_parameters(variant).references`): `"UNIFAC"`
 (original, VLE), `"UNIFAC-LLE"` (Magnussen et al. 1981), `"UNIFAC 2.0"` (matrix
 completed by machine learning, Hayer et al. 2025), `"Dortmund"` (modified UNIFAC,
-2016 public matrix), `"Dortmund 2.0"` and `"PSRK"`. The tables are those the
+2016 public matrix), `"Dortmund 2.0"`, `"NIST"`, `"VTPR"`, and `"PSRK"`. The tables are those the
 `thermo` package ships, written to `src/pvttool/data/unifac/` by
-`scripts/convert_unifac.py`. `unifac_gammas(T, x, groups, variant)` and
+`scripts/convert_unifac.py`. `pvttool.activity.unifac_gammas(T, x, groups, variant)` and
 `gamma_infinite(T, solute, solvent, x_solvent, variant)` take the groups directly;
 `gamma_infinite_many` does many solutes in several compositions of one solvent in one call.
 
 Wherever a function takes a `variant`, it also takes a `UnifacParameters`, such as the result of
-`extend_parameters(base, subgroups, main_groups, interactions)`: a table with more `Subgroup`s, main
+`pvttool.activity.extend_parameters(base, subgroups, main_groups, interactions)`: a table with more `Subgroup`s, main
 groups or interactions. A mixture that a table cannot describe raises `UnknownSubgroup` or
 `MissingInteraction`, both of them `UnifacError` (a `ValueError`).
 
-Components of the database have their groups (`Component.unifac_groups`) where the tables cover them.
+Components of the database have their groups (`Component.groups`) where the tables cover them.
 `pvttool.groups.unifac_groups(smiles, variant)` finds those of any molecule with
 ugropy (optional: `pip install 'pvttool[groups]'`).
 
@@ -378,12 +389,12 @@ here only show the form:
 
 ```python
 import numpy as np
-from pvttool import BIP, add_components, binary_solubility, nrtl
+from pvttool import BIP, Component, binary_solubility, nrtl
 
 bip = BIP(2)
 bip.nrtl_cons = np.array([[0.0, 1200.0], [8700.0, 0.0]])    # J/mol
 bip.nrtl_alfa = np.array([[0.0, 0.2], [0.2, 0.0]])
-butanol, water = add_components(["1-Butanol", "Water"])
+butanol, water = Component.from_database_array(["1-Butanol", "Water"])
 binary_solubility(298.15, butanol, water, nrtl, bip=bip)    # state "lle"
 ```
 
@@ -421,23 +432,29 @@ K_oa = 1 / air_water_partition(298.15, g_o, v_o, 12690.0)   # K_ow = K_oa K_aw
 
 ### Mixing rules
 
-| Number | Name | Notes |
+| Value | Name | Notes |
 |---|---|---|
-| 1 | van der Waals | No activity model needed |
-| 2 | Huron–Vidal (HV) | Requires activity model |
-| 3 | Modified HV-1 (MHV1) | Requires activity model (PSRK: its own q1) |
-| 4 | Modified HV-2 (MHV2) | Requires activity model |
-| 5 | Wong–Sandler (WS) | Requires activity model and `kij`; matches quadratic second virial coefficient |
-| 6 | Universal Mixing Rule (UMR) | Requires activity model; uses quadratic covolume `b_ij` |
+| `"vdw"` | van der Waals | No activity model needed |
+| `"hv"` | Huron–Vidal (HV) | Requires activity model |
+| `"mhv1"` | Modified HV-1 (MHV1) | Requires activity model (PSRK: its own q1) |
+| `"mhv2"` | Modified HV-2 (MHV2) | Requires activity model |
+| `"ws"` | Wong–Sandler (WS) | Requires activity model and `kij`; matches quadratic second virial coefficient |
+| `"umr"` | Universal Mixing Rule (UMR) | Requires activity model; uses quadratic covolume `b_ij` |
+| `"vtpr"` | Volume-Translated PR (VTPR) | Requires residual activity model; uses quadratic covolume `b_ij` |
+
+### Submodule exports
+
+The top-level `pvttool` namespace exposes the curated 79-symbol core API. Specialist helpers live in submodules:
+
+* `pvttool.eos` — EOS model factories (`cpa_model`, `pcsaft_model`, `saft_gamma_mie_model`, `umr_pru_model`, `vtpr_model`), parameter tables and loaders, `mathias_copeman`, `twu_pr`, `ppr78_kij`, monomer-fraction helpers, `select_z_roots`.
+* `pvttool.activity` — `unifac_parameters`, `unifac_gammas`, `unifac_fv_gammas`, `unifac_fv_model`, `unifac_excess_enthalpy`, `excess_enthalpy_infinite*`, `extend_parameters`, `Subgroup`, `UnifacParameters`, exceptions, transfer/solution enthalpies, batch helpers, and concentration unit conversions.
+* `pvttool.volume` — `costald_liquid_volume`, `group_liquid_volume` (plus `saturated_liquid_volume`, `liquid_molar_volume`).
+* `pvttool.groups` — `NoGroups`, `unifac_groups`, `estimate_component` (optional `ugropy` extra).
 
 ### Convenience functions
 
 | Function | Description |
 |---|---|
-| `add_components(names)` | Load a list of `Component` objects from the database |
-| `add_mixture(comp, T, p, mole_fraction=None, bip=None)` | Create a `Mixture` (default: equimolar, zero BIP) |
-| `add_thermo()` | Create a `ThermoModel` with defaults |
-| `zero_bip(comp)` | Create a zero `BIP` |
 | `normalize(v)` | Scale a vector to sum to 1 |
 | `wilson_correlation(mix)` | Wilson's estimate of the K-values |
 

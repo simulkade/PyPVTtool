@@ -6,10 +6,10 @@ import numpy as np
 import pytest
 
 from pvttool import (
+    Component,
     FlashOptions,
-    add_components,
-    add_mixture,
-    add_thermo,
+    Mixture,
+    ThermoModel,
     eos_vapor_pressure,
     stability_lle_test,
     stability_test,
@@ -17,11 +17,9 @@ from pvttool import (
 
 
 def test_stability_test_returns_correct_structure():
-    comps = add_components(["Methane", "n-Decane"])
-    mix = add_mixture(comps, T=300.0, p=5e6)
-    mix.mole_fraction = np.array([0.5, 0.5])
-    thermo = add_thermo()
-    flags, SL, SV, result = stability_test(mix, thermo)
+    comps = Component.from_database_array(["Methane", "n-Decane"])
+    mix = Mixture(comps, temperature=300.0, pressure=5e6, mole_fraction=[0.5, 0.5])
+    flags, SL, SV, result = stability_test(mix, ThermoModel())
     assert len(flags) == 2
     assert all(f in (1, 2, 3) for f in flags)
     assert np.isfinite(SL)
@@ -33,11 +31,9 @@ def test_stability_test_returns_correct_structure():
 
 def test_stability_test_unstable_ch4_c10():
     """CH4-Decane 50:50 at 300 K, 5 MPa is typically unstable (two-phase)."""
-    comps = add_components(["Methane", "n-Decane"])
-    mix = add_mixture(comps, T=300.0, p=5e6)
-    mix.mole_fraction = np.array([0.5, 0.5])
-    thermo = add_thermo()
-    flags, SL, SV, result = stability_test(mix, thermo)
+    comps = Component.from_database_array(["Methane", "n-Decane"])
+    mix = Mixture(comps, temperature=300.0, pressure=5e6, mole_fraction=[0.5, 0.5])
+    flags, SL, SV, result = stability_test(mix, ThermoModel())
     assert result["overall"] == "unstable"
     assert flags == [2, 2]
     assert SL > 1.0 and SV > 1.0
@@ -45,41 +41,33 @@ def test_stability_test_unstable_ch4_c10():
 
 def test_stability_test_stable_pure_methane_gas():
     """Pure methane at 300 K, 1 bar is a single-phase gas (stable)."""
-    comps = add_components(["Methane"])
-    mix = add_mixture(comps, T=300.0, p=1e5)
-    mix.mole_fraction = np.array([1.0])
-    thermo = add_thermo()
-    flags, SL, SV, result = stability_test(mix, thermo)
+    comps = Component.from_database_array(["Methane"])
+    mix = Mixture(comps, temperature=300.0, pressure=1e5, mole_fraction=[1.0])
+    flags, SL, SV, result = stability_test(mix, ThermoModel())
     assert result["overall"] == "stable"
 
 
 def test_stability_lle_test_structure():
-    comps = add_components(["Methanol", "Water"])
-    mix = add_mixture(comps, T=300.0, p=1e5)
-    mix.mole_fraction = np.array([0.5, 0.5])
-    thermo = add_thermo()
-    flags, SL, SV, result = stability_lle_test(mix, thermo)
+    comps = Component.from_database_array(["Methanol", "Water"])
+    mix = Mixture(comps, temperature=300.0, pressure=1e5, mole_fraction=[0.5, 0.5])
+    flags, SL, SV, result = stability_lle_test(mix, ThermoModel())
     assert len(flags) == 2
     assert "overall" in result
     assert result["overall"] in ("stable", "unstable", "inconclusive")
 
 
 def test_stability_result_message_contains_temperature():
-    comps = add_components(["Methane", "n-Decane"])
-    mix = add_mixture(comps, T=300.0, p=5e6)
-    mix.mole_fraction = np.array([0.5, 0.5])
-    thermo = add_thermo()
-    _, _, _, result = stability_test(mix, thermo)
+    comps = Component.from_database_array(["Methane", "n-Decane"])
+    mix = Mixture(comps, temperature=300.0, pressure=5e6, mole_fraction=[0.5, 0.5])
+    _, _, _, result = stability_test(mix, ThermoModel())
     assert "300.00" in result["message"]
 
 
 def test_stability_with_options():
-    comps = add_components(["Methane", "n-Decane"])
-    mix = add_mixture(comps, T=300.0, p=5e6)
-    mix.mole_fraction = np.array([0.5, 0.5])
-    thermo = add_thermo()
+    comps = Component.from_database_array(["Methane", "n-Decane"])
+    mix = Mixture(comps, temperature=300.0, pressure=5e6, mole_fraction=[0.5, 0.5])
     opts = FlashOptions(max_iteration=30, convergence_max_error=1e-8)
-    flags, SL, SV, result = stability_test(mix, thermo, opts)
+    flags, SL, SV, result = stability_test(mix, ThermoModel(), opts)
     assert len(flags) == 2
 
 
@@ -91,7 +79,7 @@ def test_stability_with_options():
     (["Methane", "Propane"], 400.0, 39.8e6),  # supercritical
 ])
 def test_a_single_phase_is_stable(names, T, p):
-    flags, SL, SV, result = stability_test(add_mixture(add_components(names), T, p), add_thermo())
+    flags, SL, SV, result = stability_test(Mixture(Component.from_database_array(names), T, p), ThermoModel())
     assert result["overall"] == "stable"
     assert flags == [1, 1]
     assert SL <= 1.0 + 1e-5 and SV <= 1.0 + 1e-5
@@ -99,10 +87,10 @@ def test_a_single_phase_is_stable(names, T, p):
 
 def test_stability_of_a_pure_component_changes_at_its_vapour_pressure():
     """S is the ratio of the fugacity coefficients: 1 at the vapour pressure, less on both sides."""
-    comp = add_components(["Propane"])
-    P = eos_vapor_pressure(comp[0], 280.0, add_thermo())
+    comp = Component.from_database_array(["Propane"])
+    P = eos_vapor_pressure(comp[0], 280.0, ThermoModel())
     for p in (0.5 * P, 0.99 * P, 1.01 * P, 2.0 * P):
-        flags, SL, SV, _ = stability_test(add_mixture(comp, 280.0, p), add_thermo())
+        flags, SL, SV, _ = stability_test(Mixture(comp, 280.0, p), ThermoModel())
         assert flags == [1, 1]
         assert (SV if p > P else SL) < 1.0
 
@@ -111,18 +99,17 @@ def test_stability_of_a_pure_component_changes_at_its_vapour_pressure():
 @pytest.mark.parametrize("p", [1e5, 2e6, 6e6])
 def test_stability_agrees_with_a_scan_of_the_tangent_plane_distance(z, p):
     """Carbon dioxide and n-decane with kij: the same answer as all trial compositions give."""
-    mix = add_mixture(add_components(["Carbon dioxide", "n-Decane"]), 320.0, p)
-    mix.mole_fraction = np.array([z, 1.0 - z])
+    mix = Mixture(Component.from_database_array(["Carbon dioxide", "n-Decane"]), 320.0, p, mole_fraction=[z, 1.0 - z])
     mix.bip.eos_cons = np.array([[0.0, 0.11], [0.11, 0.0]])
-    thermo = add_thermo()
+    thermo = ThermoModel()
 
     def potentials(x):
         out = []
-        for phase in (1, 2):
+        for phase in ("liquid", "vapor"):
             m = dataclasses.replace(mix)
             m.mole_fraction, m.bip = x, mix.bip
-            th = dataclasses.replace(thermo, phase=phase, residual_switch=0)
-            out.append(np.log(x) + np.log(th.eos(m, th)[2]))
+            th = dataclasses.replace(thermo, phase=phase, compute_residuals=False)
+            out.append(np.log(x) + np.log(th.eos(m, th).fugacity))
         return out
 
     feed = min(potentials(mix.mole_fraction), key=lambda mu: mix.mole_fraction @ mu)

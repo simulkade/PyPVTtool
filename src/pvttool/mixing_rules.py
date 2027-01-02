@@ -7,7 +7,7 @@ import numpy as np
 from pvttool._constants import R
 from pvttool._jet import Jet2, jet_outer, jet_sqrt
 from pvttool.classes.mixture import Mixture
-from pvttool.classes.thermo_model import ThermoModel
+from pvttool.classes.thermo_model import ThermoModel, VALID_MIXING_RULES
 
 
 def mixing_rule(
@@ -25,7 +25,7 @@ def mixing_rule(
     mixture : Mixture
         Mixture state (provides temperature, mole_fraction, bip, components).
     thermo : ThermoModel
-        Thermodynamic model (provides mixing_rule number and activity_model).
+        Thermodynamic model (provides mixing_rule name and activity_model).
     ai : np.ndarray, shape (n,)
         Pure-component a(T) parameters [Pa*m^6/mol^2].
     bi : np.ndarray, shape (n,)
@@ -45,7 +45,8 @@ def mixing_rule(
     Raises
     ------
     ValueError
-        If ``mixing_rule`` is not in ``1..7`` or Wong-Sandler is singular.
+        If ``mixing_rule`` is not one of :data:`~pvttool.classes.thermo_model.VALID_MIXING_RULES`
+        or Wong-Sandler is singular.
     """
     return mix_parameters(mixture, thermo, ai, bi, s1, Q)[:2]
 
@@ -60,7 +61,7 @@ def mix_parameters(mixture, thermo, ai, bi, s1, Q, kij=None) -> tuple[float, flo
     bip = mixture.bip
     rule = thermo.mixing_rule
 
-    if rule == 1:
+    if rule == "vdw":
         b = float(x @ bi)
         if kij is None:
             kij = bip.eos_cons + bip.eos_tdep * T
@@ -68,10 +69,10 @@ def mix_parameters(mixture, thermo, ai, bi, s1, Q, kij=None) -> tuple[float, flo
         a = float(x @ aij @ x)
         return a, b, (2.0 * (aij @ x) - a * bi / b) / (b * R * T), bi
 
-    if rule not in (2, 3, 4, 5, 6, 7):
-        raise ValueError(f"Unknown mixing_rule {rule!r}; expected 1..7")
+    if rule not in VALID_MIXING_RULES:
+        raise ValueError(f"Unknown mixing_rule {rule!r}; expected one of {VALID_MIXING_RULES}")
 
-    if rule == 5:
+    if rule == "ws":
         # Wong-Sandler mixing rule (Wong and Sandler 1992).
         alphai = ai / (bi * R * T)
         if len(x) == 1:
@@ -94,7 +95,7 @@ def mix_parameters(mixture, thermo, ai, bi, s1, Q, kij=None) -> tuple[float, flo
         b_bar = (2.0 * (Bij @ x) - b * (1.0 - alpha_bar)) / denom
         return float(a), float(b), alpha_bar, b_bar
 
-    if rule == 6:
+    if rule == "umr":
         # Universal Mixing Rule (UMR, Voutsas et al. 2004).
         root_b = np.sqrt(bi)
         bij = 0.25 * (root_b[:, None] + root_b[None, :]) ** 2
@@ -108,7 +109,7 @@ def mix_parameters(mixture, thermo, ai, bi, s1, Q, kij=None) -> tuple[float, flo
         alpha_bar = alphai + ln_gamma / q1
         return float(alpha * b * R * T), float(b), alpha_bar, b_bar
 
-    if rule == 7:
+    if rule == "vtpr":
         # VTPR mixing rule (Ahlers and Gmehling 2001).
         b34 = bi ** 0.75
         bij = (0.5 * (b34[:, None] + b34[None, :])) ** (4.0 / 3.0)
@@ -127,7 +128,7 @@ def mix_parameters(mixture, thermo, ai, bi, s1, Q, kij=None) -> tuple[float, flo
     ln_gamma = np.log(gamma)
     alphai = ai / (bi * R * T)
 
-    if rule == 2:
+    if rule == "hv":
         alpha = float(x @ alphai) - g / s1
         return alpha * b * R * T, b, alphai - ln_gamma / s1, bi
 
@@ -135,7 +136,7 @@ def mix_parameters(mixture, thermo, ai, bi, s1, Q, kij=None) -> tuple[float, flo
     q1, q2 = float(Q[0]), float(Q[1])
     ln_b = np.log(b / bi)
     rhs = float(x @ (q1 * alphai + q2 * alphai**2 + ln_b) + g)
-    if rule == 3:
+    if rule == "mhv1":
         alpha = rhs / q1
     else:
         alpha = (-q1 - np.sqrt(max(q1**2 + 4.0 * q2 * rhs, 0.0))) / (2.0 * q2)
@@ -182,7 +183,7 @@ def mix_parameters_dT(
             return kij
         return Jet2(np.asarray(kij, dtype=float), 0.0, 0.0)
 
-    if rule == 1:
+    if rule == "vdw":
         b = float(x @ bi)
         b_jet = Jet2(b, 0.0, 0.0)
         k_j = _kij_jet()
@@ -192,10 +193,10 @@ def mix_parameters_dT(
         alpha_bar = (2.0 * (aij.v @ x) - a_jet.v * bi / b) / (b * R * T)
         return a_jet, b_jet, alpha_bar, bi
 
-    if rule not in (2, 3, 4, 5, 6, 7):
-        raise ValueError(f"Unknown mixing_rule {rule!r}; expected 1..7")
+    if rule not in VALID_MIXING_RULES:
+        raise ValueError(f"Unknown mixing_rule {rule!r}; expected one of {VALID_MIXING_RULES}")
 
-    if rule == 5:
+    if rule == "ws":
         alphai = ai / (bi * RT)
         if len(x) == 1:
             return (x @ ai).as_float(), Jet2(float(x @ bi), 0.0, 0.0), alphai.v, bi
@@ -227,7 +228,7 @@ def mix_parameters_dT(
         b_bar = (2.0 * (Bij.v @ x) - b_jet.v * (1.0 - alpha_bar)) / denom.v
         return a_jet, b_jet, alpha_bar, b_bar
 
-    if rule == 6:
+    if rule == "umr":
         root_b = np.sqrt(bi)
         bij = 0.25 * (root_b[:, None] + root_b[None, :]) ** 2
         b = float(x @ bij @ x)
@@ -239,7 +240,7 @@ def mix_parameters_dT(
         a_jet = (b * (x @ (ai / bi)) + (b * R / q1) * (T_j * g_jet)).as_float()
         return a_jet, Jet2(b, 0.0, 0.0), alphai_v + ln_gamma / q1, b_bar
 
-    if rule == 7:
+    if rule == "vtpr":
         b34 = bi ** 0.75
         bij = (0.5 * (b34[:, None] + b34[None, :])) ** (4.0 / 3.0)
         b = float(x @ bij @ x)
@@ -256,7 +257,7 @@ def mix_parameters_dT(
     ln_gamma = np.log(gamma)
     alphai = ai / (bi * RT)
 
-    if rule == 2:
+    if rule == "hv":
         a_jet = (b * (x @ (ai / bi)) - (b * R / s1) * (T_j * g_jet)).as_float()
         return a_jet, Jet2(b, 0.0, 0.0), alphai.v - ln_gamma / s1, bi
 
@@ -265,7 +266,7 @@ def mix_parameters_dT(
     alphai_v = ai.v / (bi * R * T)
     rhs = (x @ (q1 * alphai + q2 * (alphai * alphai) + ln_b)).as_float() + g_jet
     rhs_v = float(x @ (q1 * alphai_v + q2 * alphai_v**2 + ln_b) + g_jet.v)
-    if rule == 3:
+    if rule == "mhv1":
         alpha_j = rhs / q1
         alpha_v = rhs_v / q1
     else:

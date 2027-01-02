@@ -4,8 +4,7 @@ import numpy as np
 import pytest
 from scipy.optimize import brentq
 
-from pvttool import (Component, ThermoModel, add_components, add_mixture, bubble_pressure, gamma_infinite, gamma_phi,
-                     unifac)
+from pvttool import Component, Mixture, ThermoModel, bubble_pressure, gamma_infinite, gamma_phi, unifac
 from pvttool.classes.component import _identifiers
 
 pytest.importorskip("ugropy")
@@ -38,7 +37,7 @@ def test_unifac_groups_gives_the_groups_of_the_database():
     compared = 0
     for cas, r in records:
         for variant in ("UNIFAC", "Dortmund"):
-            stored = Component.from_database(cas).unifac_groups.get(variant)
+            stored = Component.from_database(cas).groups.get(variant)
             if stored:
                 compared += 1
                 assert unifac_groups(r["smiles"], variant) == stored, (r["smiles"], variant)
@@ -59,7 +58,7 @@ def test_estimates_against_the_database(name, Tb):
     assert e.dh_vap(Tb) == pytest.approx(c.dh_vap(Tb), rel=0.06)
     assert e.cp_ig(400.0) == pytest.approx(c.cp_ig(400.0), rel=0.03)
     assert e.dhf_ig == pytest.approx(c.dhf_ig, abs=1e4)
-    assert e.unifac_groups["UNIFAC"] == c.unifac_groups["UNIFAC"]
+    assert e.groups["UNIFAC"] == c.groups["UNIFAC"]
     assert np.isnan(e.cp_liq(300.0))
 
 
@@ -70,11 +69,11 @@ def test_the_boiling_point_is_estimated_if_not_given():
 
 
 def test_an_estimated_component_in_a_mixture():
-    water = add_components(["Water"])[0]
+    water = Component.from_database_array(["Water"])[0]
     ether = estimate_component("CCCOCCO", Tb=424.5)         # 2-propoxyethanol, not in the database
-    mix = add_mixture([ether, water], 350.0, 1e5, [0.2, 0.8])
-    P, y, ok = bubble_pressure(mix, ThermoModel(eos=gamma_phi, activity_model=unifac))
-    assert ok and water.vapor_pressure(350.0) * 0.8 < P < 1e5 and y[0] < 0.2
+    mix = Mixture([ether, water], 350.0, 1e5, [0.2, 0.8])
+    bub = bubble_pressure(mix, ThermoModel(eos=gamma_phi, activity_model=unifac))
+    assert bub.converged and water.vapor_pressure(350.0) * 0.8 < bub.P < 1e5 and bub.incipient[0] < 0.2
 
 
 def test_molecules_the_method_does_not_cover():
@@ -132,7 +131,7 @@ def test_from_smiles_fallback_and_external_constants():
     # Fallback to estimate_component with Tm / dH_fus passed through.
     c = Component.from_smiles("CCCOCCO", name="2-propoxyethanol", Tb=424.5, Tm=200.0, dH_fus=9000.0)
     assert c.name == "2-propoxyethanol" and c.Tm == 200.0 and c.dH_fus == 9000.0
-    assert "UNIFAC" in c.unifac_groups
+    assert "UNIFAC" in c.groups
 
     # External critical constants bypass Joback (e.g. C30, which Joback rejects).
     c30 = Component.from_smiles(
@@ -140,7 +139,7 @@ def test_from_smiles_fallback_and_external_constants():
         Tc=843.0, Pc=8.0e5, acentric_factor=1.28, Tm=339.0, dH_fus=69000.0,
     )
     assert c30.name == "n-triacontane" and c30.Tc == 843.0 and c30.Tm == 339.0 and c30.dH_fus == 69000.0
-    assert c30.unifac_groups["UNIFAC"] == {1: 2, 2: 28}
+    assert c30.groups["UNIFAC"] == {1: 2, 2: 28}
 
     # The average molar mass, not that of the lightest isotopes (DDT: 351.91)
     ddt = Component.from_smiles("Clc1ccc(cc1)C(c1ccc(Cl)cc1)C(Cl)(Cl)Cl", Tc=830.0, Pc=2.2e6, acentric_factor=0.6)

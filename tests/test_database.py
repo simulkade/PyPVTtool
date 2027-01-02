@@ -11,11 +11,9 @@ import numpy as np
 import pytest
 
 import pvttool
-from pvttool import (
-    Component, add_components, cpa_parameters, eos_vapor_pressure, mathias_copeman,
-    pcsaft_parameters, twu_pr,
-)
+from pvttool import Component, eos_vapor_pressure
 from pvttool._constants import R
+from pvttool.eos import cpa_parameters, mathias_copeman, pcsaft_parameters, twu_pr
 from pvttool.eos.psrk import POOR_MATHIAS_COPEMAN
 from pvttool.eos.vtpr import POOR_TWU_PR
 
@@ -32,7 +30,7 @@ ASSOCIATING = {
 
 @pytest.fixture(scope="module")
 def database():
-    return add_components(NAMES)
+    return Component.from_database_array(NAMES)
 
 
 # --- lookup ---
@@ -49,7 +47,7 @@ def test_an_ambiguous_formula_lists_its_matches():
     assert all(name in str(e.value) for name, formula in zip(NAMES, DB["component_formula"], strict=True)
                if formula == "C8H16")
     with pytest.raises(ValueError, match="Ethanol, Dimethyl ether"):
-        add_components(["Water", "C2H6O"])
+        Component.from_database_array(["Water", "C2H6O"])
 
 
 def test_an_unknown_name_is_a_key_error():
@@ -265,6 +263,7 @@ def test_enthalpy_of_vaporization_away_from_the_boiling_point(name, Tr, rel):
     assert c.dh_vap(Tr * c.Tc) == pytest.approx(_clapeyron(c, Tr * c.Tc), rel=rel)
 
 
+@pytest.mark.slow
 def test_the_repair_script_finds_nothing_left_to_repair(monkeypatch):
     pytest.importorskip("chemicals")
     script = Path(__file__).parent.parent / "scripts" / "repair_puredata.py"
@@ -308,40 +307,57 @@ def test_search():
 
 def test_groups_describe_the_molecule(database):
     """The masses of the UNIFAC groups' atoms: every group table has water, and alkanes by their formula."""
-    from pvttool import unifac_parameters
+    from pvttool.activity import unifac_parameters
 
     for c in database:
-        for variant, groups in c.unifac_groups.items():
+        for variant, groups in c.groups.items():
             if variant != "E-PPR78":
                 assert set(groups) <= set(unifac_parameters(variant).subgroups), (c.name, variant)
     water = Component.from_database("Water")
-    assert set(water.unifac_groups) == {"UNIFAC", "UNIFAC 2.0", "UNIFAC-LLE", "Dortmund", "Dortmund 2.0",
+    assert set(water.groups) == {"UNIFAC", "UNIFAC 2.0", "UNIFAC-LLE", "Dortmund", "Dortmund 2.0",
                                         "NIST", "VTPR", "PSRK", "E-PPR78"}
     ids = json.loads((ROOT / "data" / "identifiers.json").read_text())["components"]
     assert sum("NIST" in r["groups"] for r in ids.values()) >= 400
     assert sum("VTPR" in r["groups"] for r in ids.values()) >= 340
-    octane = Component.from_database("n-Octane").unifac_groups
+    octane = Component.from_database("n-Octane").groups
     assert octane["UNIFAC"] == octane["Dortmund 2.0"] == {1: 2, 2: 6}
     assert octane["E-PPR78"] == {"CH3": 2, "CH2": 6}
 
 
 def test_gases_have_psrk_groups():
     for name in ("Methane", "Carbon dioxide", "Nitrogen", "Hydrogen", "Oxygen", "Hydrogen sulfide", "Nitrous oxide"):
-        assert sum(Component.from_database(name).unifac_groups["PSRK"].values()) == 1
+        assert sum(Component.from_database(name).groups["PSRK"].values()) == 1
 
 
 def test_psrk_from_names_alone():
     """CO2 in water at 300 K: 1.0 mol-% needs about 1.7 MPa (Henry's constant 1.67e8 Pa)."""
-    from pvttool import ThermoModel, add_components, add_mixture, bubble_pressure, psrkeos
+    from pvttool import Mixture, ThermoModel, bubble_pressure, psrkeos
 
-    mix = add_mixture(add_components(["CO2", "Water"]), 300.0, 1e5, [0.01, 0.99])
-    P, y, ok = bubble_pressure(mix, ThermoModel(eos=psrkeos))
-    assert ok and P == pytest.approx(1.7e6, rel=0.25) and y[0] > 0.99
+    mix = Mixture(Component.from_database_array(["CO2", "Water"]), 300.0, 1e5, [0.01, 0.99])
+    bub = bubble_pressure(mix, ThermoModel(eos=psrkeos))
+    assert bub.converged and bub.P == pytest.approx(1.7e6, rel=0.25) and bub.incipient[0] > 0.99
 
 
 def test_critical_volume_of_hydrazine():
     c = Component.from_database("Hydrazine")
     assert c.Vc == pytest.approx(96.1e-6) and c.Zc == pytest.approx(0.261, abs=1e-3)
+
+
+@pytest.mark.parametrize("name, expected_vc_cm3", [
+    ("Chloroethane", 198.0),
+    ("Cyanogen", 149.0),
+    ("Formamide", 125.0),
+    ("n-Octadecane", 1189.0),
+    ("n-Eicosane", 1325.0),
+    ("Phenol", 283.0),
+    ("p-Cresol", 349.0),
+    ("o-Cresol", 336.0),
+    ("N,N-Dimethylaniline", 407.0),
+])
+def test_repaired_critical_volumes(name, expected_vc_cm3):
+    c = Component.from_database(name)
+    assert c.Vc * 1e6 == pytest.approx(expected_vc_cm3, rel=0.01)
+    assert c.Zc == pytest.approx(c.Pc * c.Vc / (R * c.Tc), rel=1e-6)
 
 
 @pytest.mark.parametrize("name, tm, hfus", [

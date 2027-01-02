@@ -7,7 +7,7 @@ The functions here take arrays of critical constants and an acentric factor
 * :func:`saturation_pressure`: the pressure at which the liquid and vapour
   fugacity coefficients are equal, by Newton's method on ``ln P``, where the
   slope of ``ln(phi_L / phi_V)`` is ``Z_L - Z_V`` (the same scheme as
-  :func:`pvttool.eos.psrk.eos_vapor_pressure`, which solves one database
+  :func:`pvttool.eos.properties.eos_vapor_pressure`, which solves one database
   component through a :class:`~pvttool.ThermoModel`);
 * :func:`vaporization_enthalpy`: the enthalpy of vaporisation at saturation,
   the difference of the two phases' residual enthalpies (exact for the EOS,

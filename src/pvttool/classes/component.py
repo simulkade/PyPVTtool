@@ -22,6 +22,14 @@ if TYPE_CHECKING:
 # Correlation functions (translated directly from MATLAB function handles)
 # ---------------------------------------------------------------------------
 
+def _lee_kesler_psat_coefs(Tc: float, Pc: float, omega: float) -> list[float]:
+    """Extended-Antoine coefficients matching the Lee-Kesler vapor-pressure correlation."""
+    f0 = (5.92714, 6.09648, 1.28862, 0.169347)
+    f1 = (15.2518, 15.6875, 13.4721, 0.43577)
+    a = [x + omega * y for x, y in zip(f0, f1)]
+    return [math.log(Pc) + a[0] + a[2] * math.log(Tc), -a[1] * Tc, -a[2], a[3] / Tc**6, 6.0]
+
+
 def _vapor_pressure(T: float, coef: list[float]) -> float:
     """Extended Antoine: Psat = exp(c0 + c1/T + c2*ln(T) + c3*T^c4) [Pa]."""
     return math.exp(coef[0] + coef[1] / T + coef[2] * math.log(T) + coef[3] * T ** coef[4])
@@ -168,7 +176,7 @@ def _number(x: float | None) -> float:
 
 
 def _component_groups(groups: dict) -> dict:
-    """``Component.unifac_groups`` from the file's groups, whose keys are strings."""
+    """``Component.groups`` from the file's groups, whose keys are strings."""
     out = {variant: dict(g) if variant == "E-PPR78" else {int(k): n for k, n in g.items()}
            for variant, g in groups.items()}
     for variant in ("UNIFAC", "Dortmund"):
@@ -278,13 +286,13 @@ class Component:
     dh_comb: float
 
     # Size and surface for UNIQUAC; for a component of the database, from its UNIFAC or PSRK groups
-    uniquacR: float = 0.0
-    uniquacQ: float = 0.0
+    uniquac_r: float = 0.0
+    uniquac_q: float = 0.0
     # CAS registry number, where known
     cas: str = ""
-    # UNIFAC subgroups by variant: {"UNIFAC": {subgroup number: count}, ...}, and the groups of ppr78eos:
-    # {"E-PPR78": {group name: count}}; filled in for a component of the database, where they exist
-    unifac_groups: dict = field(default_factory=dict)
+    # Group decompositions by system/variant: e.g. {"UNIFAC": {subgroup: count}, ...},
+    # {"E-PPR78": {group: count}}, {"GC-PC-SAFT": ...}, {"SAFT-gamma-Mie": ...}
+    groups: dict = field(default_factory=dict)
     # Mathias-Copeman constants (c1, c2, c3) of the SRK alpha function, for PSRK;
     # set from the CAS number for a component of the database, unless they are poor
     mathias_copeman: Optional[tuple] = None
@@ -302,11 +310,21 @@ class Component:
     Tm: float = math.nan
     dH_fus: float = math.nan
 
-    def solid_fugacity_ratio(self, T: float, dCp: float = 0.0) -> float:
-        """Natural logarithm of the pure solid/liquid fugacity ratio ``ln(f_S / f_L)`` at ``T`` [K]."""
+    def solid_fugacity_ratio(self, T: float, dCp: float | str = 0.0) -> float:
+        """Natural logarithm of the pure solid/liquid fugacity ratio ``ln(f_S / f_L)`` at ``T`` [K].
+
+        ``dCp`` may be a constant ``Cp_L - Cp_S`` [J/(mol K)] or ``"entropy"``
+        (setting ``dCp = dH_fus / Tm``).
+        """
         from pvttool.activity.solubility import solid_fugacity_ratio
 
         return float(solid_fugacity_ratio(T, self.Tm, self.dH_fus, dCp=dCp))
+
+    def solid_vapor_pressure(self, T: float, dCp: float | str = 0.0) -> float:
+        """Solid (sublimation) vapor pressure [Pa] at ``T`` [K] from liquid vapor pressure and fusion data."""
+        from pvttool.activity.solubility import solid_vapor_pressure
+
+        return float(solid_vapor_pressure(T, self.vapor_pressure(T), self.Tm, self.dH_fus, dCp=dCp))
 
     def vapor_pressure(self, T: float) -> float:
         """Return saturation pressure [Pa] at temperature T [K].
@@ -391,7 +409,7 @@ class Component:
         MW: float = math.nan,
         formula: str = "",
         cas: str = "",
-        unifac_groups: dict | None = None,
+        groups: dict | None = None,
         mathias_copeman: tuple | None = None,
         Vc: float = math.nan,
         Tm: float = math.nan,
@@ -415,8 +433,8 @@ class Component:
         MW : float, optional
             Molar mass [kg/mol].
         formula, cas : str, optional
-        unifac_groups : dict, optional
-            UNIFAC subgroups by variant.
+        groups : dict, optional
+            Group decompositions by system/variant.
         mathias_copeman : tuple, optional
             ``(c1, c2, c3)`` for PSRK.
         Vc : float, optional
@@ -444,7 +462,7 @@ class Component:
                    cp_liq_coefs=nan5, cp_liq_T_range=[math.nan, math.nan], cp_ig_eq_num=2,
                    cp_ig_coefs=nan5, cp_ig_T_range=[math.nan, math.nan], dhf_ig=math.nan,
                    dgf_ig=math.nan, ds_ig=math.nan, dh_comb=math.nan, cas=cas,
-                   unifac_groups=dict(unifac_groups or {}), mathias_copeman=mathias_copeman,
+                   groups=dict(groups or {}), mathias_copeman=mathias_copeman,
                    cpa=cpa, pcsaft=pcsaft, smiles=smiles, Tm=Tm, dH_fus=dH_fus)
 
     @classmethod
@@ -490,19 +508,23 @@ class Component:
         Tm: float | None = None,
         dH_fus: float | None = None,
         MW: float | None = None,
+        estimate_psat: bool = True,
     ) -> "Component":
         """Resolve a component from a SMILES string.
 
         Checks the built-in database first (by exact SMILES, and by RDKit canonical SMILES when
         ``rdkit`` is installed).  On a database miss, uses user-supplied ``(Tc, Pc, acentric_factor)``
-        if all three are given (also assigning UNIFAC groups and RDKit MW/formula when ``ugropy`` /
-        ``rdkit`` are available), otherwise falls back to :func:`pvttool.groups.estimate_component`
+        if all three are given (also assigning group decompositions and RDKit MW/formula when
+        ``ugropy`` / ``rdkit`` are available, and Lee–Kesler ``psat_coefs`` when
+        ``estimate_psat=True``), otherwise falls back to :func:`pvttool.groups.estimate_component`
         when ``estimate=True`` (with the values given here in place of its estimates), or raises ``KeyError``
         when ``estimate=False``.
 
         For a compound of the database, a given ``Tc``, ``Pc`` or ``acentric_factor`` leaves the measured
         vapour pressure and enthalpy of vaporization as they are, up to ``Tc`` at most.  ``Tb`` serves only for
-        the estimates; where it is not used, there is a ``UserWarning``.
+        the estimates; where it is not used, there is a ``UserWarning``.  Pass ``estimate_psat=False``
+        to leave ``psat_coefs`` as NaN when supplying all three critical constants for a non-database
+        compound.
 
         Raises
         ------
@@ -614,13 +636,23 @@ class Component:
                 float(acentric_factor),
                 MW=mw_val,
                 formula=formula,
-                unifac_groups=groups,
+                groups=groups,
                 Vc=math.nan if Vc is None else float(Vc),
                 Tm=math.nan if Tm is None else float(Tm),
                 dH_fus=math.nan if dH_fus is None else float(dH_fus),
                 smiles=smi,
             )
-            comp.uniquacR, comp.uniquacQ = r_val, q_val
+            comp.uniquac_r, comp.uniquac_q = r_val, q_val
+            if (
+                estimate_psat
+                and math.isfinite(comp.Tc)
+                and comp.Tc > 0.0
+                and math.isfinite(comp.Pc)
+                and comp.Pc > 0.0
+                and math.isfinite(comp.acentric_factor)
+            ):
+                comp.psat_coefs = _lee_kesler_psat_coefs(comp.Tc, comp.Pc, comp.acentric_factor)
+                comp.psat_T_range = [0.5 * comp.Tc, comp.Tc]
             return comp
 
         if estimate:
@@ -733,9 +765,9 @@ class Component:
             ds_ig=_number(db["ds_ideal_gas"][i]),
             dh_comb=_number(db["dh_combustion"][i]),
             cas=cas,
-            uniquacR=r,
-            uniquacQ=q,
-            unifac_groups=groups,
+            uniquac_r=r,
+            uniquac_q=q,
+            groups=groups,
             smiles=known["smiles"],
             mathias_copeman=None if cas in POOR_MATHIAS_COPEMAN else mathias_copeman(cas),
             twu_pr=None if tp is None else tp[:3],

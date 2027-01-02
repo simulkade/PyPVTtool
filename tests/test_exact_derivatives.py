@@ -10,9 +10,8 @@ from pvttool import (
     BIP,
     UNIFAC_VARIANTS,
     Component,
+    Mixture,
     ThermoModel,
-    add_components,
-    add_mixture,
     gamma_phi,
     nrtl,
     ppr78eos,
@@ -20,21 +19,19 @@ from pvttool import (
     preos,
     psrkeos,
     srkeos,
-    umr_pru_model,
     umrprueos,
     unifac,
     unifac_dortmund,
-    unifac_excess_enthalpy,
     unifac_fv,
     unifac_model,
     uniquac,
-    vtpr_model,
     vtpreos,
     wilson,
 )
 from pvttool._constants import R
 from pvttool._jet import Jet2, jet_exp, jet_log, jet_outer, jet_sqrt
-from pvttool.eos import _cubic, gamma_phi as gamma_phi_mod, ppr78, psrk, vtpr
+from pvttool.activity import unifac_excess_enthalpy
+from pvttool.eos import _cubic, gamma_phi as gamma_phi_mod, ppr78, psrk, umr_pru_model, vtpr, vtpr_model
 
 
 def _fd_d1_d2(fn, T, h=1e-4):
@@ -67,7 +64,6 @@ def test_dt_constants_retired():
 def test_jet2_scalar_and_array_operations():
     T = 2.3
     x = Jet2(T, 1.0, 0.0)
-    # f(T) = exp(log(T^2 + 1) / sqrt(T)) * (3 - 1 / T)
     j = jet_exp(jet_log(x * x + 1.0) / jet_sqrt(x)) * (3.0 - 1.0 / x)
 
     def f(t):
@@ -78,7 +74,6 @@ def test_jet2_scalar_and_array_operations():
     assert j.d1 == pytest.approx(d1_ref, rel=1e-13)
     assert j.d2 == pytest.approx(d2_ref, rel=1e-6)
 
-    # Array ops including matmul and outer with scalar-zero derivatives.
     a = np.array([1.0, 2.0])
     u = Jet2(np.array([T, T * T]), np.array([1.0, 2.0 * T]), np.array([0.0, 2.0]))
     w = Jet2(np.array([2.0, 3.0]), 0.0, 0.0)
@@ -104,7 +99,6 @@ def test_alpha_functions_exact_derivatives():
     np.testing.assert_allclose(j.d1, d1, rtol=1e-13)
     np.testing.assert_allclose(j.d2, d2, rtol=1e-6)
 
-    # Mathias-Copeman with nonzero c2, c3 including right at Tc +/- 1e-4 K.
     C = np.array([[1.2, -0.4, 0.8], [0.9, 0.3, -0.5]])
     mc = psrk._mathias_copeman_alpha(Tc, C)
     for t in (350.0, Tc[0] - 1e-4, Tc[0] + 1e-4):
@@ -116,8 +110,7 @@ def test_alpha_functions_exact_derivatives():
         np.testing.assert_allclose(jm.d1, d1m, rtol=1e-7)
         np.testing.assert_allclose(jm.d2, d2m, rtol=1e-7)
 
-    # VTPR Twu (1991) alpha + Soave fallback.
-    comps = add_components(["Ethanol", "n-Decane"])
+    comps = Component.from_database_array(["Ethanol", "n-Decane"])
     assert comps[0].twu_pr is not None
     ta = vtpr._vtpr_alpha(comps, np.array([c.Tc for c in comps]), np.array([c.acentric_factor for c in comps]))
     jt = ta._dT(350.0)
@@ -128,7 +121,7 @@ def test_alpha_functions_exact_derivatives():
 
 
 def test_ppr78_kij_exact_derivatives_and_single_warning():
-    pair = add_components(["Methane", "Carbon dioxide"])
+    pair = Component.from_database_array(["Methane", "Carbon dioxide"])
     kij = ppr78._kij(pair)
     T = 320.0
     j = kij._dT(T)
@@ -138,18 +131,17 @@ def test_ppr78_kij_exact_derivatives_and_single_warning():
     np.testing.assert_allclose(j.d1, d1, rtol=1e-8, atol=1e-11)
     np.testing.assert_allclose(j.d2, d2, rtol=1e-8, atol=1e-12)
 
-    # Single warning per ppr78eos evaluation when |kij| > 1.
-    ext = add_components(["Methane", "Carbon dioxide", "n-Decane", "Water"])
-    mix = add_mixture(ext, 350.0, 3e6, [0.5, 0.3, 0.15, 0.05])
+    ext = Component.from_database_array(["Methane", "Carbon dioxide", "n-Decane", "Water"])
+    mix = Mixture(ext, 350.0, 3e6, [0.5, 0.3, 0.15, 0.05])
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        ppr78eos(mix, ThermoModel(eos=ppr78eos, phase=1))
+        ppr78eos(mix, ThermoModel(eos=ppr78eos, phase="liquid"))
     kij_warns = [w for w in caught if "|kij| exceeds 1.0" in str(w.message)]
     assert len(kij_warns) == 1
 
 
 def test_nrtl_wilson_uniquac_exact_dT():
-    comps = add_components(["Ethanol", "Water", "Acetone"])
+    comps = Component.from_database_array(["Ethanol", "Water", "Acetone"])
     x = np.array([0.25, 0.45, 0.30])
     T = 330.0
     bip = BIP(3)
@@ -178,7 +170,7 @@ def test_nrtl_wilson_uniquac_exact_dT():
 
 @pytest.mark.parametrize("variant", list(UNIFAC_VARIANTS))
 def test_all_unifac_variants_exact_dT(variant):
-    comps = add_components(["Ethanol", "Water", "Benzene"])
+    comps = Component.from_database_array(["Ethanol", "Water", "Benzene"])
     x = np.array([0.2, 0.6, 0.2])
     T = 325.0
     m = unifac_model(variant)
@@ -187,7 +179,7 @@ def test_all_unifac_variants_exact_dT(variant):
     assert j.v == pytest.approx(g0, rel=1e-13)
     np.testing.assert_allclose(gam, gam0, rtol=1e-13)
 
-    groups = [c.unifac_groups[variant] for c in comps]
+    groups = [c.groups[variant] for c in comps]
     h_ex = unifac_excess_enthalpy(T, x, groups, variant)[0]
     assert -R * T**2 * j.d1 == pytest.approx(h_ex, rel=1e-12)
     d2 = _d2_from_d1(lambda t: m._dT(t, x, comps, None)[0].d1, T, h=1e-3)
@@ -195,7 +187,7 @@ def test_all_unifac_variants_exact_dT(variant):
 
 
 def test_unifac_fv_umr_vtpr_ge_exact_dT():
-    comps = add_components(["n-Hexane", "n-Hexadecane"])
+    comps = Component.from_database_array(["n-Hexane", "n-Hexadecane"])
     x = np.array([0.35, 0.65])
     T = 310.0
     j, gam = unifac_fv._dT(T, x, comps, None)
@@ -207,23 +199,22 @@ def test_unifac_fv_umr_vtpr_ge_exact_dT():
     assert j.d1 == pytest.approx(d1, rel=1e-7)
     assert j.d2 == pytest.approx(d2, rel=1e-8)
 
-    # Also verify exact dT hooks attached to UMR-PRU and VTPR internal ge_models.
-    ew = add_components(["Ethanol", "Water"])
+    ew = Component.from_database_array(["Ethanol", "Water"])
     xe = np.array([0.4, 0.6])
     for name, fn in (("UMR-PRU", umr_pru_model), ("VTPR", vtpr_model)):
         eos = fn("Dortmund")
-        th = ThermoModel(eos=eos, phase=1)
-        m0 = add_mixture(ew, 340.0, 2e5, xe)
-        p0 = eos(m0, th)[4]
+        th = ThermoModel(eos=eos, phase="liquid")
+        m0 = Mixture(ew, 340.0, 2e5, xe)
+        r0 = eos(m0, th)
         h = 1e-3
-        hp = eos(add_mixture(ew, 340.0 + h, 2e5, xe), th)[4]["HR"]
-        hm = eos(add_mixture(ew, 340.0 - h, 2e5, xe), th)[4]["HR"]
-        assert p0["Cp_R"] == pytest.approx((hp - hm) / (2.0 * h), rel=1e-5), name
+        hp = eos(Mixture(ew, 340.0 + h, 2e5, xe), th).HR
+        hm = eos(Mixture(ew, 340.0 - h, 2e5, xe), th).HR
+        assert r0.Cp_R == pytest.approx((hp - hm) / (2.0 * h), rel=1e-5), name
 
 
 def _benzene_water():
-    comps = add_components(["Benzene", "Water"])
-    mix = add_mixture(comps, 400.0, 8e5, [0.35, 0.65])
+    comps = Component.from_database_array(["Benzene", "Water"])
+    mix = Mixture(comps, 400.0, 8e5, [0.35, 0.65])
     off = 1.0 - np.eye(2)
     mix.bip.eos_cons = 0.08 * off
     mix.bip.eos_tdep = 3e-4 * off
@@ -234,21 +225,21 @@ def _benzene_water():
 
 
 _EOS_CASES = [
-    ("PR-vdW", ThermoModel(eos=preos, mixing_rule=1)),
-    ("PR78-HV", ThermoModel(eos=pr78eos, mixing_rule=2, activity_model=nrtl)),
-    ("SRK-MHV1", ThermoModel(eos=srkeos, mixing_rule=3, activity_model=nrtl)),
-    ("SRK-MHV2", ThermoModel(eos=srkeos, mixing_rule=4, activity_model=nrtl)),
-    ("PR-WS", ThermoModel(eos=preos, mixing_rule=5, activity_model=nrtl)),
-    ("SRK-WS", ThermoModel(eos=srkeos, mixing_rule=5, activity_model=nrtl)),
-    ("PR-MHV1-UNIFAC", ThermoModel(eos=preos, mixing_rule=3, activity_model=unifac)),
-    ("PR-MHV1-FV", ThermoModel(eos=preos, mixing_rule=3, activity_model=unifac_fv)),
+    ("PR-vdW", ThermoModel(eos=preos, mixing_rule="vdw")),
+    ("PR78-HV", ThermoModel(eos=pr78eos, mixing_rule="hv", activity_model=nrtl)),
+    ("SRK-MHV1", ThermoModel(eos=srkeos, mixing_rule="mhv1", activity_model=nrtl)),
+    ("SRK-MHV2", ThermoModel(eos=srkeos, mixing_rule="mhv2", activity_model=nrtl)),
+    ("PR-WS", ThermoModel(eos=preos, mixing_rule="ws", activity_model=nrtl)),
+    ("SRK-WS", ThermoModel(eos=srkeos, mixing_rule="ws", activity_model=nrtl)),
+    ("PR-MHV1-UNIFAC", ThermoModel(eos=preos, mixing_rule="mhv1", activity_model=unifac)),
+    ("PR-MHV1-FV", ThermoModel(eos=preos, mixing_rule="mhv1", activity_model=unifac_fv)),
     ("PSRK", ThermoModel(eos=psrkeos)),
     ("UMR-PRU", ThermoModel(eos=umrprueos)),
     ("VTPR", ThermoModel(eos=vtpreos)),
 ]
 
 
-@pytest.mark.parametrize("phase", [1, 2], ids=["liquid", "vapour"])
+@pytest.mark.parametrize("phase", ["liquid", "vapor"])
 @pytest.mark.parametrize("name, thermo", _EOS_CASES, ids=[c[0] for c in _EOS_CASES])
 def test_cubic_eos_exact_residual_identities(name, thermo, phase):
     mix = _benzene_water()
@@ -259,27 +250,30 @@ def test_cubic_eos_exact_residual_identities(name, thermo, phase):
     def eval_at(t):
         m = dataclasses.replace(mix, temperature=t, pressure=P)
         m.mole_fraction, m.bip = mix.mole_fraction, mix.bip
-        return th.eos(m, th)
+        with warnings.catch_warnings():
+            if name == "PR-MHV1-FV":
+                warnings.filterwarnings("ignore", message=".*aqueous", category=RuntimeWarning)
+            return th.eos(m, th)
 
-    _, _, phi0, _, props = eval_at(T)
-    _, _, phi1, _, p1 = eval_at(T + h)
-    _, _, phi2, _, p2 = eval_at(T - h)
-    g1 = float(mix.mole_fraction @ np.log(phi1))
-    g2 = float(mix.mole_fraction @ np.log(phi2))
+    r0 = eval_at(T)
+    r1 = eval_at(T + h)
+    r2 = eval_at(T - h)
+    g1 = float(mix.mole_fraction @ np.log(r1.fugacity))
+    g2 = float(mix.mole_fraction @ np.log(r2.fugacity))
     hr_fd = -R * T**2 * (g1 - g2) / (2.0 * h)
-    cp_fd = (p1["HR"] - p2["HR"]) / (2.0 * h)
-    assert props["HR"] == pytest.approx(hr_fd, rel=1e-6), name
-    assert props["Cp_R"] == pytest.approx(cp_fd, rel=1e-4, abs=1e-3), name
+    cp_fd = (r1.HR - r2.HR) / (2.0 * h)
+    assert r0.HR == pytest.approx(hr_fd, rel=1e-6), name
+    assert r0.Cp_R == pytest.approx(cp_fd, rel=1e-4, abs=1e-3), name
 
 
 def test_gamma_phi_exact_excess_enthalpy_and_near_tc():
-    comps = add_components(["Ethanol", "Water"])
+    comps = Component.from_database_array(["Ethanol", "Water"])
     x = np.array([0.4, 0.6])
     T = 320.0
-    th = ThermoModel(eos=gamma_phi, activity_model=unifac_dortmund, phase=1)
-    hr_mix = gamma_phi(add_mixture(comps, T, 1e5, x), th)[3]
-    pure = [gamma_phi(add_mixture([c], T, 1e5, [1.0]), th)[3] for c in comps]
-    groups = [c.unifac_groups["Dortmund"] for c in comps]
+    th = ThermoModel(eos=gamma_phi, activity_model=unifac_dortmund, phase="liquid")
+    hr_mix = gamma_phi(Mixture(comps, T, 1e5, x), th).HR
+    pure = [gamma_phi(Mixture([c], T, 1e5, [1.0]), th).HR for c in comps]
+    groups = [c.groups["Dortmund"] for c in comps]
     assert hr_mix - float(x @ pure) == pytest.approx(unifac_excess_enthalpy(T, x, groups, "Dortmund")[0], rel=1e-12)
 
     for model in (nrtl, wilson, uniquac, unifac_fv):
@@ -291,23 +285,25 @@ def test_gamma_phi_exact_excess_enthalpy_and_near_tc():
         elif model is wilson:
             bip.wilson_cons = np.array([[1.0, 0.4], [0.7, 1.0]])
             bip.wilson_tdep = np.array([[0.0, 5e-4], [-3e-4, 0.0]])
-        th_m = ThermoModel(eos=gamma_phi, activity_model=model, phase=1)
-        m0 = add_mixture(comps, T, 1e5, x, bip)
-        p0 = gamma_phi(m0, th_m)[4]
-        h = 1e-3
-        pp = gamma_phi(add_mixture(comps, T + h, 1e5, x, bip), th_m)[4]
-        pm = gamma_phi(add_mixture(comps, T - h, 1e5, x, bip), th_m)[4]
-        assert p0["Cp_R"] == pytest.approx((pp["HR"] - pm["HR"]) / (2.0 * h), rel=1e-5)
+        th_m = ThermoModel(eos=gamma_phi, activity_model=model, phase="liquid")
+        m0 = Mixture(comps, T, 1e5, x, bip)
+        with warnings.catch_warnings():
+            if model is unifac_fv:
+                warnings.filterwarnings("ignore", message=".*aqueous", category=RuntimeWarning)
+            r0 = gamma_phi(m0, th_m)
+            h = 1e-3
+            rp = gamma_phi(Mixture(comps, T + h, 1e5, x, bip), th_m)
+            rm = gamma_phi(Mixture(comps, T - h, 1e5, x, bip), th_m)
+        assert r0.Cp_R == pytest.approx((rp.HR - rm.HR) / (2.0 * h), rel=1e-5)
 
-    # Very close to Tc: exact derivative has no finite-difference straddling issue.
     ethanol = comps[0]
     t_near = ethanol.Tc - 1e-8
-    p_near = gamma_phi(add_mixture([ethanol], t_near, 1e5), th)[4]
-    assert np.isfinite(p_near["HR"]) and np.isfinite(p_near["Cp_R"])
+    r_near = gamma_phi(Mixture([ethanol], t_near, 1e5), th)
+    assert np.isfinite(r_near.HR) and np.isfinite(r_near.Cp_R)
 
 
 def test_custom_callables_without_dT_use_fallback():
-    comps = add_components(["Ethanol", "Water"])
+    comps = Component.from_database_array(["Ethanol", "Water"])
     x = np.array([0.4, 0.6])
     T = 330.0
 
@@ -316,32 +312,29 @@ def test_custom_callables_without_dT_use_fallback():
         lng = np.array([A * z[1] ** 2, A * z[0] ** 2])
         return float(z @ lng), np.exp(lng)
 
-    # Custom activity model with cubic MHV1 and with gamma_phi.
-    mix = add_mixture(comps, T, 2e5, x)
-    th_c = ThermoModel(eos=preos, mixing_rule=3, activity_model=margules, phase=1)
-    p_c = preos(mix, th_c)[4]
+    mix = Mixture(comps, T, 2e5, x)
+    th_c = ThermoModel(eos=preos, mixing_rule="mhv1", activity_model=margules, phase="liquid")
+    r_c = preos(mix, th_c)
     h = 1e-3
-    hp = preos(add_mixture(comps, T + h, 2e5, x), th_c)[4]["HR"]
-    hm = preos(add_mixture(comps, T - h, 2e5, x), th_c)[4]["HR"]
-    assert p_c["Cp_R"] == pytest.approx((hp - hm) / (2.0 * h), rel=1e-4)
+    hp = preos(Mixture(comps, T + h, 2e5, x), th_c).HR
+    hm = preos(Mixture(comps, T - h, 2e5, x), th_c).HR
+    assert r_c.Cp_R == pytest.approx((hp - hm) / (2.0 * h), rel=1e-4)
 
-    th_g = ThermoModel(eos=gamma_phi, activity_model=margules, phase=1)
-    p_g = gamma_phi(mix, th_g)[4]
-    assert np.isfinite(p_g["HR"]) and np.isfinite(p_g["Cp_R"])
+    th_g = ThermoModel(eos=gamma_phi, activity_model=margules, phase="liquid")
+    r_g = gamma_phi(mix, th_g)
+    assert np.isfinite(r_g.HR) and np.isfinite(r_g.Cp_R)
 
-    # Custom alpha function without _dT.
     Tc = np.array([c.Tc for c in comps])
     custom_alpha = lambda t: (Tc / t) ** 0.5  # noqa: E731
-    res = _cubic.evaluate(mix, ThermoModel(eos=preos, phase=1), _cubic.PR, custom_alpha)
-    assert np.isfinite(res[3]) and np.isfinite(res[4]["Cp_R"])
+    res = _cubic.evaluate(mix, ThermoModel(eos=preos, phase="liquid"), _cubic.PR, custom_alpha)
+    assert np.isfinite(res.HR) and np.isfinite(res.Cp_R)
 
-    # Subclass overriding vapor_pressure.
     class CustomComp(Component):
         def vapor_pressure(self, t: float) -> float:
             return super().vapor_pressure(t)
 
     eth_sub = CustomComp(**dataclasses.asdict(comps[0]))
-    p_sub = gamma_phi(add_mixture([eth_sub], 320.0, 1e5), th_g)[4]
-    p_std = gamma_phi(add_mixture([comps[0]], 320.0, 1e5), th_g)[4]
-    assert p_sub["HR"] == pytest.approx(p_std["HR"], rel=1e-6)
-    assert p_sub["Cp_R"] == pytest.approx(p_std["Cp_R"], rel=1e-4)
+    r_sub = gamma_phi(Mixture([eth_sub], 320.0, 1e5), th_g)
+    r_std = gamma_phi(Mixture([comps[0]], 320.0, 1e5), th_g)
+    assert r_sub.HR == pytest.approx(r_std.HR, rel=1e-6)
+    assert r_sub.Cp_R == pytest.approx(r_std.Cp_R, rel=1e-4)

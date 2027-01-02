@@ -2,9 +2,9 @@
 import numpy as np
 import pytest
 
-from pvttool import BIP, Component, add_components, groups, nrtl, wilson
+from pvttool import BIP, Component, groups, nrtl, wilson
 from pvttool._constants import R
-from pvttool.activity.solubility import binary_solubility, solid_fugacity_ratio
+from pvttool.activity.solubility import binary_solubility, solid_fugacity_ratio, solid_vapor_pressure
 from pvttool.activity.unifac import (
     UNIFAC_VARIANTS,
     extend_parameters,
@@ -76,6 +76,7 @@ def _pair(solute, solvent, variant):
     return unifac_groups(solute, variant), unifac_groups(solvent, variant)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("variant", list(UNIFAC_VARIANTS))
 @pytest.mark.parametrize("n", list(WAX))
 @pytest.mark.parametrize("ln_f", [-0.3, -5.0, -25.0])
@@ -94,6 +95,7 @@ def test_a_high_melting_solid_below_the_grid():
     assert r.state == "sle" and r.x1 == pytest.approx(2.19e-18, rel=0.01)
 
 
+@pytest.mark.slow
 def test_solubility_falls_steadily_with_the_fugacity_ratio():
     """No jump where x crosses the grid's lower end."""
     solute, water = _pair("CCCCCCCCCC", "O", "UNIFAC")
@@ -113,6 +115,7 @@ def test_a_solid_at_its_melting_point_in_a_miscible_solvent():
     assert r.state == "sle" and r.x1 == pytest.approx(1.0, abs=1e-12)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("variant", ["UNIFAC", "Dortmund", "PSRK"])
 def test_a_narrow_gap_near_the_consolute_point_is_found(variant):
     """Tetracontane in octanol splits over a narrow range only; both phases are
@@ -139,6 +142,7 @@ def test_an_extended_table_gives_the_solubility_of_its_base():
         assert (a.x1, a.state) == (b.x1, b.state)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("variant", list(UNIFAC_VARIANTS))
 @pytest.mark.parametrize("solute", ["CCCCCCCCO", "CCCCCCCCCCCCCCCC", WAX[40]])
 def test_the_gap_is_the_same_from_either_side(variant, solute):
@@ -163,9 +167,10 @@ def test_a_gap_narrower_than_the_old_grid(variant, T_, solute, solvent):
 
 def _component(name, smiles, variant):
     return Component.from_critical(name, 500.0, 4e6, 0.3,
-                                   unifac_groups={variant: unifac_groups(smiles, variant)})
+                                   groups={variant: unifac_groups(smiles, variant)})
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("solute, solvent, ln_f", [
     ("CCCCCCCCO", "O", 0.0), ("CCO", "O", 0.0), ("c1ccc2ccccc2c1", "CCCCCCCCO", -1.15),
     ("c1ccc2cc3ccccc3cc2c1", "O", -25.0), ("CCCCO", "O", -1e-6), ("C" * 40, "CCCCCCCCO", 0.0),
@@ -207,7 +212,7 @@ def _nrtl_bip(tau12, tau21):
 
 
 def test_nrtl_from_either_side():
-    comps = add_components(["1-Butanol", "Water"])
+    comps = Component.from_database_array(["1-Butanol", "Water"])
     bip, swapped = _nrtl_bip(0.5, 3.5), _nrtl_bip(3.5, 0.5)
     r = binary_solubility(T, *comps, nrtl, bip=bip)
     q = binary_solubility(T, *comps[::-1], nrtl, bip=swapped)
@@ -221,7 +226,7 @@ def test_nrtl_from_either_side():
 def test_wilson_never_splits():
     bip = BIP(2)
     bip.wilson_cons = np.array([[1.0, 0.01], [0.02, 1.0]])
-    assert binary_solubility(T, *add_components(["1-Butanol", "Water"]), wilson,
+    assert binary_solubility(T, *Component.from_database_array(["1-Butanol", "Water"]), wilson,
                              bip=bip).state == "miscible"
 
 
@@ -280,3 +285,53 @@ def test_solid_fugacity_ratio_warns_when_dcp_gives_positive_ln_f():
     with pytest.warns(RuntimeWarning, match="ln\\(f_S/f_L\\) > 0"):
         ln_f = solid_fugacity_ratio(200.0, 300.0, 5000.0, dCp=100.0)
     assert ln_f > 0.0
+
+
+def test_solid_fugacity_ratio_entropy_mode():
+    """dCp='entropy' yields -(dH_fus / (R Tm)) ln(Tm / T), strictly <= 0 for all T < Tm."""
+    import warnings
+
+    Tm, dH = 400.0, 20000.0
+    Ts = np.array([100.0, 200.0, 298.15, 399.0, 400.0, 450.0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ln_f = solid_fugacity_ratio(Ts, Tm, dH, dCp="entropy")
+    expected = np.where(Ts >= Tm, 0.0, -(dH / (R * Tm)) * np.log(Tm / Ts))
+    np.testing.assert_allclose(ln_f, expected, rtol=1e-14)
+    assert np.all(ln_f[:4] < 0.0)
+    assert ln_f[4] == 0.0 and ln_f[5] == 0.0
+
+    # Verify van 't Hoff slope d ln F / dT = (dH_fus / Tm) / (R T)
+    t, h = 300.0, 0.01
+    slope = (solid_fugacity_ratio(t + h, Tm, dH, dCp="entropy")
+             - solid_fugacity_ratio(t - h, Tm, dH, dCp="entropy")) / (2.0 * h)
+    assert slope == pytest.approx((dH / Tm) / (R * t), rel=1e-8)
+
+    with pytest.raises(ValueError, match="unknown dCp option"):
+        solid_fugacity_ratio(300.0, Tm, dH, dCp="invalid")
+
+    # Works via Component method and solid_solubility
+    naph = Component.from_database("Naphthalene")
+    assert naph.solid_fugacity_ratio(298.15, dCp="entropy") == pytest.approx(
+        float(solid_fugacity_ratio(298.15, naph.Tm, naph.dH_fus, dCp="entropy")), rel=1e-14
+    )
+    from pvttool.activity.lle import solid_solubility
+    s = solid_solubility(298.15, naph, Component.from_database("Benzene"), dCp="entropy")
+    assert s.state == "sle" and 0.0 < s.x1 < 1.0
+
+
+def test_solid_vapor_pressure():
+    naph = Component.from_database("Naphthalene")
+    p_liq = naph.vapor_pressure(298.15)
+    p_sub = float(solid_vapor_pressure(298.15, p_liq, naph.Tm, naph.dH_fus))
+    assert p_sub == pytest.approx(p_liq * np.exp(naph.solid_fugacity_ratio(298.15)), rel=1e-14)
+    assert p_sub < p_liq
+    assert naph.solid_vapor_pressure(298.15) == pytest.approx(p_sub, rel=1e-14)
+    assert naph.solid_vapor_pressure(298.15, dCp="entropy") == pytest.approx(
+        p_liq * np.exp(naph.solid_fugacity_ratio(298.15, dCp="entropy")), rel=1e-14
+    )
+    assert float(solid_vapor_pressure(naph.Tm + 10.0, p_liq, naph.Tm, naph.dH_fus)) == pytest.approx(p_liq)
+    p_arr = solid_vapor_pressure([298.15, naph.Tm + 5.0], [p_liq, p_liq], naph.Tm, naph.dH_fus)
+    assert p_arr.shape == (2,) and p_arr[0] < p_arr[1]
+    with pytest.raises(ValueError, match="negative"):
+        solid_vapor_pressure(298.15, -1.0, naph.Tm, naph.dH_fus)
