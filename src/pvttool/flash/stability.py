@@ -30,7 +30,7 @@ class Trial:
     status: int  # the public flag: 1 stable, 2 unstable, 3 inconclusive
 
 
-def run_trial(fluid: Fluid, d: np.ndarray, Z_feed: float, ln_Y: np.ndarray, phase: int,
+def run_trial(fluid: Fluid, d: np.ndarray, Z_feed: float, ln_Y: np.ndarray, phase: str,
               options: FlashOptions,
               refs: list[tuple[np.ndarray, float]] | None = None,
               tpd_min: float = TPD_MIN) -> Trial:
@@ -108,7 +108,7 @@ def corners(fluid: Fluid) -> list[np.ndarray]:
     return out
 
 
-def feed_potential(fluid: Fluid, phase: int = STABLE) -> tuple[np.ndarray, float, int]:
+def feed_potential(fluid: Fluid, phase: str = STABLE) -> tuple[np.ndarray, float, str]:
     """``ln z + ln phi(z)``, the compressibility factor and the phase of the feed."""
     ln_phi, Z, phase = fluid.ln_phi(fluid.z, phase)
     return fluid.ln_z + ln_phi, Z, phase
@@ -187,7 +187,7 @@ def stability_lle_test(
 ) -> tuple[list[int], float, float, dict]:
     """Michelsen stability test of a liquid against a split into two liquids.
 
-    The feed and the trial phases are all evaluated as liquid (Z-root 1).  The trial phases start
+    The feed and the trial phases are all evaluated as liquid (``phase="liquid"``).  The trial phases start
     rich in each component in turn: the more volatile components in Test 1, the others in Test 2.
 
     Parameters

@@ -1,6 +1,6 @@
 [project]
 name = "pvttool"
-version = "0.6.0"
+version = "1.0.0"
 description = "Phase equilibria and thermodynamic properties by cubic equations of state and UNIFAC"
 readme = "README.md"
 license = "MIT"

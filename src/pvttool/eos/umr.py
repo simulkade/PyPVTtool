@@ -4,7 +4,7 @@ UMR-PRU (Voutsas, Magoulas and Tassios 2004, Ind. Eng. Chem. Res. 43, 6238-6246)
 combines the Peng-Robinson (1978) equation of state with
 
 * the quadratic covolume ``b_ij = ((sqrt(b_i) + sqrt(b_j)) / 2)^2``;
-* the Universal Mixing Rule (``mixing_rule = 6``, ``q1 = -0.53``);
+* the Universal Mixing Rule (``mixing_rule = "umr"``, ``q1 = -0.53``);
 * the Staverman-Guggenheim combinatorial part plus the UNIFAC residual part
   (no Flory-Huggins term, because the quadratic ``b_ij`` already accounts for size asymmetry).
 
@@ -31,6 +31,7 @@ from pvttool.classes.mixture import Mixture
 from pvttool.classes.thermo_model import ThermoModel
 from pvttool.eos._cubic import PR, critical_constants, evaluate, no_ge, soave_alpha
 from pvttool.eos.pure import _kappa
+from pvttool.eos.result import EOSResult
 
 
 def umr_pru_model(variant: "str | UnifacParameters" = "PSRK"):
@@ -44,7 +45,7 @@ def umr_pru_model(variant: "str | UnifacParameters" = "PSRK"):
     Returns
     -------
     Callable
-        EOS function with signature ``(mixture, thermo) -> (z_liq, z_vap, fugacity, HR, props)``.
+        EOS function with signature ``(mixture, thermo) -> EOSResult``.
     """
     p = unifac_parameters(variant)
     name = p.variant
@@ -52,10 +53,10 @@ def umr_pru_model(variant: "str | UnifacParameters" = "PSRK"):
     def ge_model(T: float, x: np.ndarray, components: list, bip=None) -> tuple[float, np.ndarray]:
         groups = []
         for c in components:
-            g = (getattr(c, "unifac_groups", None) or {}).get(name)
+            g = (getattr(c, "groups", None) or {}).get(name)
             if not g:
                 raise UnifacError(f"UMR-PRU ({name}): component {c.name!r} has no groups for it "
-                                  f"(Component.unifac_groups[{name!r}])")
+                                  f"(Component.groups[{name!r}])")
             groups.append(g)
         x_arr = np.asarray(x, dtype=float)
         ln_g = _ln_gamma_sg_res(_setup(groups, p), float(T), x_arr)
@@ -64,10 +65,10 @@ def umr_pru_model(variant: "str | UnifacParameters" = "PSRK"):
     def ge_model_dT(T: float, x: np.ndarray, components: list, bip=None) -> tuple[Jet2, np.ndarray]:
         groups = []
         for c in components:
-            g = (getattr(c, "unifac_groups", None) or {}).get(name)
+            g = (getattr(c, "groups", None) or {}).get(name)
             if not g:
                 raise UnifacError(f"UMR-PRU ({name}): component {c.name!r} has no groups for it "
-                                  f"(Component.unifac_groups[{name!r}])")
+                                  f"(Component.groups[{name!r}])")
             groups.append(g)
         x_arr = np.asarray(x, dtype=float)
         ln0, ln1, ln2 = _ln_gamma_sg_res_dT(_setup(groups, p), float(T), x_arr)
@@ -78,11 +79,11 @@ def umr_pru_model(variant: "str | UnifacParameters" = "PSRK"):
     def eos(
         mixture: Mixture,
         thermo: ThermoModel,
-    ) -> tuple[float, float, np.ndarray, float, dict]:
+    ) -> EOSResult:
         """The UMR-PRU equation of state (Peng-Robinson 1978 with the Universal Mixing Rule)."""
         th = dataclasses.replace(
             thermo,
-            mixing_rule=6,
+            mixing_rule="umr",
             activity_model=ge_model if len(mixture.components) > 1 else no_ge,
         )
         Tc, _, omega = critical_constants(mixture)

@@ -15,8 +15,11 @@ ROOT = Path(__file__).parent.parent
 README = re.findall(r"```python\n(.*?)```", (ROOT / "README.md").read_text(encoding="utf-8"), re.S)
 
 
-@pytest.mark.parametrize("module", ["pvttool", "pvttool.activity", "pvttool.eos", "pvttool.flash",
-                                    "pvttool.classes"])
+@pytest.mark.parametrize(
+    "module",
+    ["pvttool", "pvttool.activity", "pvttool.eos", "pvttool.flash", "pvttool.classes",
+     "pvttool.volume", "pvttool.groups"],
+)
 def test_all_names_exist_once(module):
     m = importlib.import_module(module)
     assert len(set(m.__all__)) == len(m.__all__)
@@ -26,12 +29,16 @@ def test_all_names_exist_once(module):
             assert getattr(pvttool, name) is getattr(m, name)
 
 
-def test_solubility_and_unifac_tables_are_public():
-    for name in ("binary_solubility", "BinarySolubility", "extend_parameters", "Subgroup",
-                 "UnifacParameters", "UnifacError", "UnknownSubgroup", "MissingInteraction"):
+def test_core_and_activity_exports():
+    for name in ("EOSResult", "VLEResult", "LLEResult", "SaturationResult",
+                 "binary_solubility", "BinarySolubility"):
         assert name in pvttool.__all__
+    for name in ("extend_parameters", "Subgroup", "UnifacParameters",
+                 "UnifacError", "UnknownSubgroup", "MissingInteraction"):
+        assert name in pvttool.activity.__all__
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("i", range(len(README)))
 def test_readme_code_runs(i):
     if "pvttool.groups" in README[i]:
@@ -53,3 +60,11 @@ def test_import_needs_numpy_and_scipy_only():
             "print([m for m in ('matplotlib', 'ugropy', 'chemicals', 'thermo') if m in sys.modules])")
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
     assert done.stdout.strip() == "[]", done.stderr
+
+
+def test_version_matches_pyproject():
+    import tomllib
+
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert pvttool.__version__ == pyproject["project"]["version"]
+    assert "__version__" in pvttool.__all__

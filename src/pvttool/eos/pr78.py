@@ -7,12 +7,13 @@ import numpy as np
 from pvttool.classes.mixture import Mixture
 from pvttool.classes.thermo_model import ThermoModel
 from pvttool.eos._cubic import PR, critical_constants, evaluate, soave_alpha
+from pvttool.eos.result import EOSResult
 
 
 def pr78eos(
     mixture: Mixture,
     thermo: ThermoModel,
-) -> tuple[float, float, np.ndarray, float, dict]:
+) -> EOSResult:
     """Peng-Robinson EOS with 1978 alpha-function correction.
 
     Identical to PREOS except the m-parameter is modified for components
@@ -30,16 +31,8 @@ def pr78eos(
 
     Returns
     -------
-    z_liq : float
-        Liquid compressibility factor.
-    z_vap : float
-        Vapor compressibility factor.
-    fugacity : np.ndarray, shape (n,)
-        Fugacity coefficients.
-    HR : float
-        Residual molar enthalpy [J/mol].
-    props : dict
-        Residual properties: ``HR, SR, GR, VR, Cp_R, Cv_R``.
+    EOSResult
+        Compressibility factors, fugacity coefficients, and residual properties.
     """
     Tc, _, omega = critical_constants(mixture)
     m = np.where(

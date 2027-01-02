@@ -11,8 +11,6 @@ from pvttool import (
     FlashOptions,
     Mixture,
     ThermoModel,
-    add_components,
-    add_mixture,
     normalize,
     preos,
 )
@@ -75,7 +73,7 @@ def test_bip_initialization():
 
 
 def test_mixture_equimolar_default():
-    comps = add_components(["Methane", "Ethane"])
+    comps = Component.from_database_array(["Methane", "Ethane"])
     mix = Mixture(comps, 300.0, 1e6)
     assert len(mix.components) == 2
     assert mix.mole_fraction.sum() == pytest.approx(1.0)
@@ -86,9 +84,22 @@ def test_mixture_equimolar_default():
 def test_thermo_model_defaults():
     thermo = ThermoModel()
     assert thermo.eos is preos
-    assert thermo.mixing_rule == 1
-    assert thermo.phase == 1
-    assert thermo.fugacity_switch == 1
+    assert thermo.mixing_rule == "vdw"
+    assert thermo.phase == "liquid"
+    assert thermo.compute_fugacity is True
+    assert thermo.compute_residuals is True
+
+
+@pytest.mark.parametrize("bad_rule", [1, 2, 7, "invalid"])
+def test_thermo_model_rejects_invalid_mixing_rule(bad_rule):
+    with pytest.raises(ValueError, match="mixing_rule"):
+        ThermoModel(mixing_rule=bad_rule)
+
+
+@pytest.mark.parametrize("bad_phase", [1, 2, "gas", "solid"])
+def test_thermo_model_rejects_invalid_phase(bad_phase):
+    with pytest.raises(ValueError, match="phase"):
+        ThermoModel(phase=bad_phase)
 
 
 def test_flash_options_defaults():
@@ -101,17 +112,16 @@ def test_flash_options_defaults():
 
 
 def test_mixture_takes_a_composition_and_bip():
-    comps = add_components(["Methane", "Propane"])
+    comps = Component.from_database_array(["Methane", "Propane"])
     bip = BIP(2)
     bip.eos_cons[0, 1] = bip.eos_cons[1, 0] = 0.01
     z = np.array([0.3, 0.7])
-    for mix in (Mixture(comps, 300.0, 1e6, z, bip),
-                add_mixture(comps, 300.0, 1e6, mole_fraction=[0.3, 0.7], bip=bip)):
-        assert mix.mole_fraction == pytest.approx([0.3, 0.7])
-        assert mix.bip is bip
-        mix.mole_fraction[0] = 0.5              # a copy: the caller's array stays
+    mix = Mixture(comps, 300.0, 1e6, z, bip)
+    assert mix.mole_fraction == pytest.approx([0.3, 0.7])
+    assert mix.bip is bip
+    mix.mole_fraction[0] = 0.5              # a copy: the caller's array stays
     assert z[0] == 0.3
-    assert add_mixture(comps, 300.0, 1e6, [1, 0]).mole_fraction.dtype == float
+    assert Mixture(comps, 300.0, 1e6, [1, 0]).mole_fraction.dtype == float
 
 
 @pytest.mark.parametrize("z, message", [
@@ -120,18 +130,18 @@ def test_mixture_takes_a_composition_and_bip():
     ([0.0, 0.0], "normalize")])
 def test_mixture_rejects_a_wrong_composition(z, message):
     with pytest.raises(ValueError, match=message):
-        add_mixture(add_components(["Methane", "Propane"]), 300.0, 1e6, mole_fraction=z)
+        Mixture(Component.from_database_array(["Methane", "Propane"]), 300.0, 1e6, mole_fraction=z)
 
 
 def test_mixture_rejects_a_bip_of_another_size():
     with pytest.raises(ValueError, match="3 components"):
-        add_mixture(add_components(["Methane", "Propane"]), 300.0, 1e6, bip=BIP(3))
+        Mixture(Component.from_database_array(["Methane", "Propane"]), 300.0, 1e6, bip=BIP(3))
 
 
 def test_replace_keeps_the_composition_and_bip():
     """It used to go back to equimolar and zero BIPs without a word."""
     bip = BIP(2)
-    mix = add_mixture(add_components(["Methane", "Propane"]), 300.0, 1e6, [0.3, 0.7], bip)
+    mix = Mixture(Component.from_database_array(["Methane", "Propane"]), 300.0, 1e6, [0.3, 0.7], bip)
     hot = dataclasses.replace(mix, temperature=350.0)
     assert hot.mole_fraction == pytest.approx([0.3, 0.7])
     assert hot.bip is bip
@@ -194,3 +204,22 @@ def test_from_smiles_overrides_on_a_database_compound():
     assert Component.from_smiles("CCO", Tc=520.0).psat_T_range == eth.psat_T_range
     with pytest.warns(UserWarning, match="in the database"):
         Component.from_smiles("CCO", Tb=351.4)
+
+
+def test_from_smiles_synthesizes_lee_kesler_psat_by_default():
+    # Non-DB molecule (PCB-153) with supplied critical constants
+    smi = "Clc1cc(Cl)c(-c2cc(Cl)c(Cl)cc2Cl)cc1Cl"
+    c = Component.from_smiles(smi, Tc=860.0, Pc=1.5e6, acentric_factor=0.65)
+    assert np.all(np.isfinite(c.psat_coefs))
+    assert c.vapor_pressure(400.0) > 0.0
+    assert c.psat_T_range == [430.0, 860.0]
+
+    c_no = Component.from_smiles(smi, Tc=860.0, Pc=1.5e6, acentric_factor=0.65, estimate_psat=False)
+    assert np.all(np.isnan(c_no.psat_coefs))
+
+
+def test_component_groups_and_uniquac_attributes():
+    eth = Component.from_database("Ethanol")
+    assert "UNIFAC" in eth.groups
+    assert eth.uniquac_r > 0.0
+    assert eth.uniquac_q > 0.0

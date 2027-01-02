@@ -9,7 +9,7 @@ import numpy as np
 
 from pvttool._constants import R
 from pvttool.classes.mixture import Mixture
-from pvttool.classes.thermo_model import ThermoModel
+from pvttool.classes.thermo_model import Phase, ThermoModel
 from pvttool.volume import saturated_liquid_volume
 
 #: The reference state of the ideal gas: 298.15 K and 1 bar.
@@ -74,7 +74,7 @@ def _ideal_gas(components, x, T: float) -> tuple[float, float, float]:
 def phase_properties(
     mixture: Mixture,
     thermo: ThermoModel,
-    phase: int | None = None,
+    phase: Phase | None = None,
     volume_shift: np.ndarray | None = None,
     formation: bool = False,
 ) -> PhaseProperties:
@@ -90,8 +90,8 @@ def phase_properties(
         The phase's temperature, pressure and composition.
     thermo : ThermoModel
         The model; its switches are ignored.
-    phase : int, optional
-        1 = liquid, 2 = vapour (default: ``thermo.phase``).
+    phase : {"liquid", "vapor"}, optional
+        Phase to evaluate (default: ``thermo.phase``).
     volume_shift : array_like, shape (n,), optional
         A volume [m³/mol] for each component to subtract from the equation of state's (Péneloux et al. 1982),
         such as :func:`volume_shift` gives.  It improves the density of liquids, and leaves phase
@@ -111,32 +111,56 @@ def phase_properties(
     T, P = float(mixture.temperature), float(mixture.pressure)
     x = np.asarray(mixture.mole_fraction, dtype=float)
     components = mixture.components
-    th = dataclasses.replace(thermo, phase=phase or thermo.phase, fugacity_switch=0, residual_switch=1)
-    z_liq, z_vap, _, _, res = th.eos(mixture, th)
+    th = dataclasses.replace(
+        thermo,
+        phase=phase if phase is not None else thermo.phase,
+        compute_fugacity=False,
+        compute_residuals=True,
+    )
+    res = th.eos(mixture, th)
 
     # The shift c changes v to v - c at the same P, so H and G change by -c P, and S and Cp do not
+    if volume_shift is not None:
+        _check_volume_shift_eos(thermo.eos)
     c = 0.0 if volume_shift is None else float(x @ np.asarray(volume_shift, dtype=float))
-    v = (z_liq if th.phase == 1 else z_vap) * R * T / P - c
+    v = res.Z * R * T / P - c
 
     cp_ig, dh, ds = _ideal_gas(components, x, T)
     positive = x > 0
     mixing = -R * float(x[positive] @ np.log(x[positive]))
-    H = dh + res["HR"] - c * P
-    S = ds - R * np.log(P / P_REF) + mixing + res["SR"]
+    H = dh + res.HR - c * P
+    S = ds - R * np.log(P / P_REF) + mixing + res.SR
     if formation:
         H += sum(xi * k.dhf_ig for xi, k in zip(x, components) if xi > 0)
         S += sum(xi * k.ds_ig for xi, k in zip(x, components) if xi > 0)
-    Cp, Cv = cp_ig + res["Cp_R"], cp_ig - R + res["Cv_R"]
+    Cp, Cv = cp_ig + res.Cp_R, cp_ig - R + res.Cv_R
 
     molar_mass = float(x @ [k.MW for k in components])
-    dv_dT = -res["dP_dT"] / res["dP_dv"]
-    w2 = -v**2 * res["dP_dv"] * Cp / Cv / molar_mass
+    dv_dT = -res.dP_dT / res.dP_dv
+    w2 = -v**2 * res.dP_dv * Cp / Cv / molar_mass
     return PhaseProperties(
         Z=P * v / (R * T), molar_volume=v, molar_mass=molar_mass, density=molar_mass / v,
         H=H, S=S, G=H - T * S, U=H - P * v, Cp=Cp, Cv=Cv,
         speed_of_sound=float(np.sqrt(w2)) if w2 > 0 else float("nan"),
         joule_thomson=(T * dv_dT - v) / Cp, thermal_expansion=dv_dT / v,
-        compressibility=-1.0 / (v * res["dP_dv"]))
+        compressibility=-1.0 / (v * res.dP_dv))
+
+
+def _check_volume_shift_eos(eos) -> None:
+    """Reject EOS functions that already translate volumes or are non-cubic."""
+    from pvttool.eos.gamma_phi import gamma_phi
+
+    if eos is gamma_phi:
+        raise ValueError("volume_shift does not apply to gamma_phi (it already uses Yamada-Gunn liquid volumes)")
+    mod = getattr(eos, "__module__", "")
+    if mod == "pvttool.eos.vtpr":
+        raise ValueError("volume_shift does not apply to VTPR (it already applies built-in volume translation)")
+    if mod == "pvttool.eos.cpa":
+        raise ValueError("volume_shift does not apply to CPA (it is already fitted to liquid volumes)")
+    if mod.startswith("pvttool.eos.pcsaft"):
+        raise ValueError("volume_shift does not apply to PC-SAFT / GC-PC-SAFT (non-cubic EOS fitted to liquid densities)")
+    if mod.startswith("pvttool.eos.saft_gamma_mie"):
+        raise ValueError("volume_shift does not apply to SAFT-gamma-Mie (non-cubic EOS fitted to liquid densities)")
 
 
 def volume_shift(components: list, thermo: ThermoModel) -> np.ndarray:
@@ -149,13 +173,12 @@ def volume_shift(components: list, thermo: ThermoModel) -> np.ndarray:
     Raises
     ------
     ValueError
-        If ``thermo.eos`` is :func:`~pvttool.gamma_phi`, or any component lacks a positive finite ``Vc``.
+        If ``thermo.eos`` is :func:`~pvttool.gamma_phi`, VTPR, CPA, PC-SAFT, or GC-PC-SAFT,
+        or any component lacks a positive finite ``Vc``.
     """
-    from pvttool.eos.gamma_phi import gamma_phi
-    from pvttool.eos.psrk import eos_vapor_pressure
+    from pvttool.eos.properties import eos_vapor_pressure
 
-    if thermo.eos is gamma_phi:
-        raise ValueError("volume_shift does not apply to gamma_phi (it already uses Yamada-Gunn liquid volumes)")
+    _check_volume_shift_eos(thermo.eos)
 
     out = []
     for c in components:
@@ -163,7 +186,7 @@ def volume_shift(components: list, thermo: ThermoModel) -> np.ndarray:
             raise ValueError(f"volume_shift: component {c.name!r} needs a positive finite critical volume Vc")
         T = 0.7 * c.Tc
         P = eos_vapor_pressure(c, T, thermo)
-        th = dataclasses.replace(thermo, phase=1, fugacity_switch=0, residual_switch=0)
-        v = th.eos(Mixture([c], T, P), th)[0] * R * T / P
+        th = dataclasses.replace(thermo, phase="liquid", compute_fugacity=False, compute_residuals=False)
+        v = th.eos(Mixture([c], T, P), th).z_liq * R * T / P
         out.append(v - float(saturated_liquid_volume(c.Tc, c.acentric_factor, T, c.Vc)))
     return np.array(out)

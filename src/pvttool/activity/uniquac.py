@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 from pvttool._constants import R
-from pvttool._jet import Jet2
+from pvttool._jet import Jet2, jet_log
 
 _z = 10  # coordination number
 
@@ -25,7 +25,7 @@ def uniquac(
     x : np.ndarray, shape (n,)
         Mole fractions.
     components : list[Component]
-        Pure-component objects (uses ``uniquacR`` and ``uniquacQ`` attributes).
+        Pure-component objects (uses ``uniquac_r`` and ``uniquac_q`` attributes).
     bip : BIP
         Binary interaction parameters.  Uses ``uniquac_cons``, ``uniquac_tdep``,
         ``uniquac_r`` and ``uniquac_q``.
@@ -38,12 +38,12 @@ def uniquac(
         Activity coefficients.
     """
     x = np.asarray(x, dtype=float)
-    r = bip.uniquac_r if np.any(bip.uniquac_r != 0) else np.array([c.uniquacR for c in components])
-    q = bip.uniquac_q if np.any(bip.uniquac_q != 0) else np.array([c.uniquacQ for c in components])
+    r = bip.uniquac_r if np.any(bip.uniquac_r != 0) else np.array([c.uniquac_r for c in components])
+    q = bip.uniquac_q if np.any(bip.uniquac_q != 0) else np.array([c.uniquac_q for c in components])
 
     if not (np.all(r > 0) and np.all(q > 0)):
         raise ValueError("UNIQUAC needs r and q of every component: set bip.uniquac_r and bip.uniquac_q, "
-                         "or Component.uniquacR and uniquacQ")
+                         "or Component.uniquac_r and uniquac_q")
 
     A = bip.uniquac_cons + bip.uniquac_tdep * T
     np.fill_diagonal(A, 0.0)
@@ -61,20 +61,20 @@ def uniquac(
     return float(x @ ln_gamma), np.exp(ln_gamma)
 
 
-def _uniquac_dT(
+def _uniquac_ln_gamma_dT(
     T: float,
     x: np.ndarray,
     components: list,
     bip,
-) -> tuple[Jet2, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     x = np.asarray(x, dtype=float)
     T = float(T)
-    r = bip.uniquac_r if np.any(bip.uniquac_r != 0) else np.array([c.uniquacR for c in components])
-    q = bip.uniquac_q if np.any(bip.uniquac_q != 0) else np.array([c.uniquacQ for c in components])
+    r = bip.uniquac_r if np.any(bip.uniquac_r != 0) else np.array([c.uniquac_r for c in components])
+    q = bip.uniquac_q if np.any(bip.uniquac_q != 0) else np.array([c.uniquac_q for c in components])
 
     if not (np.all(r > 0) and np.all(q > 0)):
         raise ValueError("UNIQUAC needs r and q of every component: set bip.uniquac_r and bip.uniquac_q, "
-                         "or Component.uniquacR and uniquacQ")
+                         "or Component.uniquac_r and uniquac_q")
 
     cons = np.array(bip.uniquac_cons, dtype=float, copy=True)
     tdep = np.array(bip.uniquac_tdep, dtype=float, copy=True)
@@ -92,15 +92,24 @@ def _uniquac_dT(
     S0 = theta @ tau0
     S1 = theta @ tau1
     S2 = theta @ tau2
-    lnS1 = S1 / S0
-    lnS2 = S2 / S0 - lnS1 * lnS1
 
+    tau = Jet2(tau0, tau1, tau2)
+    S = Jet2(S0, S1, S2)
     ln_comb = 1.0 - V + np.log(V) - _z / 2.0 * q * (1.0 - V / F + np.log(V / F))
-    ln_res = q * (1.0 - np.log(S0) - tau0 @ (theta / S0))
-    ln_gamma = ln_comb + ln_res
-    # The residual gE/RT simplifies identically to -sum_i x_i q_i ln S_i.
-    g_jet = Jet2(float(x @ ln_gamma), float(-(x * q) @ lnS1), float(-(x * q) @ lnS2))
-    return g_jet, np.exp(ln_gamma)
+    ln_res = q * (1.0 - jet_log(S) - tau @ (theta / S))
+    return ln_comb + ln_res.v, ln_res.d1, ln_res.d2
+
+
+def _uniquac_dT(
+    T: float,
+    x: np.ndarray,
+    components: list,
+    bip,
+) -> tuple[Jet2, np.ndarray]:
+    x = np.asarray(x, dtype=float)
+    ln0, ln1, ln2 = _uniquac_ln_gamma_dT(T, x, components, bip)
+    return Jet2(float(x @ ln0), float(x @ ln1), float(x @ ln2)), np.exp(ln0)
 
 
 uniquac._dT = _uniquac_dT
+uniquac._ln_gamma_dT = _uniquac_ln_gamma_dT

@@ -13,10 +13,10 @@ hydrocarbon pair that is two-phase over a wide pressure range at 300 K.
 import numpy as np
 
 from pvttool import (
+    Component,
     FlashOptions,
-    add_components,
-    add_mixture,
-    add_thermo,
+    Mixture,
+    ThermoModel,
     stability_test,
     vle_flash,
 )
@@ -24,9 +24,9 @@ from pvttool import (
 # ---------------------------------------------------------------------------
 # System setup
 # ---------------------------------------------------------------------------
-comps = add_components(["Methane", "n-Decane"])
+comps = Component.from_database_array(["Methane", "n-Decane"])
 z = np.array([0.60, 0.40])
-thermo = add_thermo()
+thermo = ThermoModel()
 opts = FlashOptions()
 flash_opts = FlashOptions(accuracy=1e-7, iteration=150)
 
@@ -34,7 +34,7 @@ flash_opts = FlashOptions(accuracy=1e-7, iteration=150)
 # 1. Single-point stability test at 300 K, 5 MPa
 # ---------------------------------------------------------------------------
 T, P = 300.0, 5e6
-mix = add_mixture(comps, T=T, p=P, mole_fraction=z)
+mix = Mixture(comps, temperature=T, pressure=P, mole_fraction=z)
 
 flags, SL, SV, result = stability_test(mix, thermo, opts)
 
@@ -51,16 +51,16 @@ print(f"SL    : {SL:.4f}  (trial liquid saturation from Test 2)")
 # ---------------------------------------------------------------------------
 if result["overall"] == "unstable":
     print("\nMixture is unstable — running VLE flash …")
-    y, x, V = vle_flash(mix, thermo, flash_opts)
-    print(f"\n  Vapor fraction V = {V:.4f}")
-    print(f"  Vapor phase  y  = {y}")
-    print(f"  Liquid phase x  = {x}")
+    vle = vle_flash(mix, thermo, flash_opts)
+    print(f"\n  Vapor fraction V = {vle.beta_v:.4f}")
+    print(f"  Vapor phase  y  = {vle.y}")
+    print(f"  Liquid phase x  = {vle.x}")
 
     # Verify equilibrium: Ki = yi/xi should equal phi_Li/phi_Vi
-    K = y / np.where(x > 1e-10, x, 1e-10)
+    K = vle.y / np.where(vle.x > 1e-10, vle.x, 1e-10)
     print(f"\n  K-values (y/x) = {K}")
 
-    z_check = V * y + (1.0 - V) * x
+    z_check = vle.beta_v * vle.y + (1.0 - vle.beta_v) * vle.x
     print(f"  Mass balance error: {np.max(np.abs(z_check - z)):.2e}")
 
 # ---------------------------------------------------------------------------
@@ -75,6 +75,6 @@ print("-" * 40)
 
 pressures = [0.5e6, 1e6, 2e6, 5e6, 10e6, 20e6, 30e6]
 for p_val in pressures:
-    mix_s = add_mixture(comps, T=300.0, p=p_val, mole_fraction=z)
+    mix_s = Mixture(comps, temperature=300.0, pressure=p_val, mole_fraction=z)
     flags_s, _, _, res = stability_test(mix_s, thermo, opts)
     print(f"{p_val/1e6:>10.1f}  {res['overall']:>14}  {str(flags_s):>10}")

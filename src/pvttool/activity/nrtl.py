@@ -54,12 +54,12 @@ def nrtl(
     return float(x @ ratio), np.exp(ln_gamma)
 
 
-def _nrtl_dT(
+def _nrtl_ln_gamma_dT(
     T: float,
     x: np.ndarray,
     components: list,
     bip,
-) -> tuple[Jet2, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     x = np.asarray(x, dtype=float)
     T = float(T)
     A0 = np.array(
@@ -89,9 +89,20 @@ def _nrtl_dT(
     S = x @ G
     tG = tau * G
     ratio = (x @ tG) / S
-    g_jet = (x @ ratio).as_float()
-    ln_gamma = ratio.v + tG.v @ (x / S.v) - G.v @ (x * ratio.v / S.v)
-    return g_jet, np.exp(ln_gamma)
+    ln_gamma = ratio + tG @ (x / S) - G @ (x * ratio / S)
+    return ln_gamma.v, ln_gamma.d1, ln_gamma.d2
+
+
+def _nrtl_dT(
+    T: float,
+    x: np.ndarray,
+    components: list,
+    bip,
+) -> tuple[Jet2, np.ndarray]:
+    x = np.asarray(x, dtype=float)
+    ln0, ln1, ln2 = _nrtl_ln_gamma_dT(T, x, components, bip)
+    return Jet2(float(x @ ln0), float(x @ ln1), float(x @ ln2)), np.exp(ln0)
 
 
 nrtl._dT = _nrtl_dT
+nrtl._ln_gamma_dT = _nrtl_ln_gamma_dT

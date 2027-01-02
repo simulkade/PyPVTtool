@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from pvttool._jet import Jet2
+from pvttool._jet import Jet2, jet_log
 
 
 def wilson(
@@ -49,6 +49,24 @@ def wilson(
     return float(-x @ np.log(S)), np.exp(ln_gamma)
 
 
+def _wilson_ln_gamma_dT(
+    T: float,
+    x: np.ndarray,
+    components: list,
+    bip,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    x = np.asarray(x, dtype=float)
+    T = float(T)
+    L0 = np.array(bip.wilson_cons + bip.wilson_tdep * T, dtype=float, copy=True)
+    L1 = np.array(bip.wilson_tdep, dtype=float, copy=True)
+    np.fill_diagonal(L0, 1.0)
+    np.fill_diagonal(L1, 0.0)
+    L = Jet2(L0, L1, 0.0)
+    S = L @ x
+    ln_gamma = 1.0 - jet_log(S) - (x / S) @ L
+    return ln_gamma.v, ln_gamma.d1, ln_gamma.d2
+
+
 def _wilson_dT(
     T: float,
     x: np.ndarray,
@@ -56,17 +74,9 @@ def _wilson_dT(
     bip,
 ) -> tuple[Jet2, np.ndarray]:
     x = np.asarray(x, dtype=float)
-    T = float(T)
-    L0 = np.array(bip.wilson_cons + bip.wilson_tdep * T, dtype=float, copy=True)
-    L1 = np.array(bip.wilson_tdep, dtype=float, copy=True)
-    np.fill_diagonal(L0, 1.0)
-    np.fill_diagonal(L1, 0.0)
-    S0 = L0 @ x
-    S1 = L1 @ x
-    r = S1 / S0
-    g_jet = Jet2(float(-x @ np.log(S0)), float(-x @ r), float(x @ (r * r)))
-    ln_gamma = 1.0 - np.log(S0) - (x / S0) @ L0
-    return g_jet, np.exp(ln_gamma)
+    ln0, ln1, ln2 = _wilson_ln_gamma_dT(T, x, components, bip)
+    return Jet2(float(x @ ln0), float(x @ ln1), float(x @ ln2)), np.exp(ln0)
 
 
 wilson._dT = _wilson_dT
+wilson._ln_gamma_dT = _wilson_ln_gamma_dT

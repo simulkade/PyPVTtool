@@ -206,13 +206,30 @@ def restore_digits(db: Database) -> None:
 
 
 def repair_critical_volume(db: Database) -> None:
-    """Hydrazine: 158 cm3/mol (Zc = 0.43) is 4.9 times the liquid's volume at 298 K, where other liquids have
-    2.7 to 3.2.  PSRK's table has 96.1 (Zc = 0.26, ratio 3.0)."""
+    """Repair corrupted or outdated critical volumes against consensus sources and experimental liquid volumes.
+
+    Hydrazine: 158 cm3/mol (Zc = 0.43) is 4.9 times the liquid's volume at 298 K, where other liquids have
+    2.7 to 3.2.  PSRK's table has 96.1 (Zc = 0.26, ratio 3.0).  The remaining nine entries were 12-32 % off
+    experimental liquid molar volumes (neon_audit3.md, Finding 2.3).
+    """
     c = db.columns
-    i = db.row("Hydrazine")
-    if c["Vc"][i] > 1.5e-4:
-        vc = Vc(c["cas"][i], method="PSRK")
-        db.set(i, "", Vc=vc, Zc=c["Pc"][i] * vc / (R * c["Tc"][i]))
+    fixes = (
+        ("Hydrazine", "PSRK"),
+        ("Chloroethane", "CRC"),
+        ("Cyanogen", "CRC"),
+        ("Formamide", "PSRK"),
+        ("n-Octadecane", "IUPAC"),
+        ("n-Eicosane", "CRC"),
+        ("Phenol", "CRC"),
+        ("p-Cresol", "CRC"),
+        ("o-Cresol", "CRC"),
+        ("N,N-Dimethylaniline", "CRC"),
+    )
+    for name, method in fixes:
+        i = db.row(name)
+        vc = float(Vc(c["cas"][i], method=method))
+        if abs(c["Vc"][i] - vc) > 1e-9:
+            db.set(i, "", Vc=vc, Zc=c["Pc"][i] * vc / (R * c["Tc"][i]))
 
 
 def repair_melting_data(db: Database) -> None:

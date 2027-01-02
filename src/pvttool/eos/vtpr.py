@@ -8,10 +8,10 @@ Peng-Robinson (1978) equation of state with
   and :attr:`~pvttool.Component.volume_translation`, looked up by CAS via
   :func:`twu_pr`); without them, PR78's Soave alpha function and Yamada-Gunn
   volume shift at ``0.7 Tc`` (when ``Vc`` is known);
-* the VTPR mixing rule (``mixing_rule = 7``, ``q1 = -0.53087``) with the
+* the VTPR mixing rule (``mixing_rule = "vtpr"``, ``q1 = -0.53087``) with the
   combining rule ``b_ij = ((b_i^(3/4) + b_j^(3/4)) / 2)^(4/3)``;
 * the residual-only modified UNIFAC (VTPR) gE model (no combinatorial part,
-  reading each component's ``unifac_groups["VTPR"]``).
+  reading each component's ``groups["VTPR"]``).
 """
 
 from __future__ import annotations
@@ -39,6 +39,7 @@ from pvttool.classes.thermo_model import ThermoModel
 from pvttool.eos._cubic import PR, coefficients, critical_constants, evaluate, no_ge, polish
 from pvttool.eos._roots import select_z_roots
 from pvttool.eos.pure import _kappa, saturation_pressure
+from pvttool.eos.result import EOSResult
 from pvttool.volume import saturated_liquid_volume
 
 #: VTPR's universal mixing-rule constant.
@@ -157,7 +158,7 @@ def _yg_shift(Tc: float, Pc: float, omega: float, Vc: float, twu: tuple | None) 
         return float(zl * R * T7 / p_sat - v_yg)
 
     from pvttool.classes.component import Component
-    from pvttool.eos.psrk import eos_vapor_pressure
+    from pvttool.eos.properties import eos_vapor_pressure
 
     L, M, N = twu
     comp = Component.from_critical("_tmp", Tc, Pc, omega, Vc=Vc)
@@ -170,9 +171,9 @@ def _yg_shift(Tc: float, Pc: float, omega: float, Vc: float, twu: tuple | None) 
     def pure_eos(mix, th):
         return evaluate(mix, th, _VTPR, alpha)
 
-    th_pure = ThermoModel(eos=pure_eos, phase=1, fugacity_switch=0, residual_switch=0)
+    th_pure = ThermoModel(eos=pure_eos, phase="liquid", compute_fugacity=False, compute_residuals=False)
     p_sat = eos_vapor_pressure(comp, T7, th_pure)
-    zl = pure_eos(Mixture([comp], T7, p_sat), th_pure)[0]
+    zl = pure_eos(Mixture([comp], T7, p_sat), th_pure).z_liq
     return float(zl * R * T7 / p_sat - v_yg)
 
 
@@ -202,7 +203,7 @@ def vtpr_model(variant: "str | UnifacParameters" = "VTPR"):
     Returns
     -------
     Callable
-        EOS function with signature ``(mixture, thermo) -> (z_liq, z_vap, fugacity, HR, props)``.
+        EOS function with signature ``(mixture, thermo) -> EOSResult``.
     """
     p = unifac_parameters(variant)
     name = p.variant
@@ -210,10 +211,10 @@ def vtpr_model(variant: "str | UnifacParameters" = "VTPR"):
     def ge_model(T: float, x: np.ndarray, components: list, bip=None) -> tuple[float, np.ndarray]:
         groups = []
         for c in components:
-            g = (getattr(c, "unifac_groups", None) or {}).get(name)
+            g = (getattr(c, "groups", None) or {}).get(name)
             if not g:
                 raise UnifacError(f"VTPR ({name}): component {c.name!r} has no groups for it "
-                                  f"(Component.unifac_groups[{name!r}])")
+                                  f"(Component.groups[{name!r}])")
             groups.append(g)
         x_arr = np.asarray(x, dtype=float)
         ln_g = _ln_gamma_residual(_setup(groups, p), float(T), x_arr)
@@ -222,10 +223,10 @@ def vtpr_model(variant: "str | UnifacParameters" = "VTPR"):
     def ge_model_dT(T: float, x: np.ndarray, components: list, bip=None) -> tuple[Jet2, np.ndarray]:
         groups = []
         for c in components:
-            g = (getattr(c, "unifac_groups", None) or {}).get(name)
+            g = (getattr(c, "groups", None) or {}).get(name)
             if not g:
                 raise UnifacError(f"VTPR ({name}): component {c.name!r} has no groups for it "
-                                  f"(Component.unifac_groups[{name!r}])")
+                                  f"(Component.groups[{name!r}])")
             groups.append(g)
         x_arr = np.asarray(x, dtype=float)
         ln0, ln1, ln2 = _ln_gamma_residual_dT(_setup(groups, p), float(T), x_arr)
@@ -236,12 +237,12 @@ def vtpr_model(variant: "str | UnifacParameters" = "VTPR"):
     def eos(
         mixture: Mixture,
         thermo: ThermoModel,
-    ) -> tuple[float, float, np.ndarray, float, dict]:
+    ) -> EOSResult:
         """The VTPR equation of state (Peng-Robinson 1978 with Twu alpha, volume translation,
         and residual-only UNIFAC)."""
         th = dataclasses.replace(
             thermo,
-            mixing_rule=7,
+            mixing_rule="vtpr",
             activity_model=ge_model if len(mixture.components) > 1 else no_ge,
         )
         Tc, _, omega = critical_constants(mixture)

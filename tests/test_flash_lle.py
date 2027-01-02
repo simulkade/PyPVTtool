@@ -1,55 +1,54 @@
 """Tests for liquid-liquid equilibrium flash."""
 
+import dataclasses
 import warnings
 
 import numpy as np
 import pytest
 
 from pvttool import (
+    Component,
     FlashOptions,
+    LLEResult,
+    Mixture,
     ThermoModel,
-    add_components,
-    add_mixture,
-    add_thermo,
     lle_flash,
-    mathias_copeman,
     psrkeos,
     stability_lle_test,
 )
+from pvttool.eos import mathias_copeman
 
 
 def test_lle_flash_returns_valid_compositions():
     """lle_flash returns normalised compositions and fraction in [0,1]."""
-    comps = add_components(["Methanol", "Water"])
-    mix = add_mixture(comps, T=322.91, p=26131.0)
-    mix.mole_fraction = np.array([0.5, 0.5])
-    thermo = add_thermo()
-    opts = FlashOptions()
-    y2, x1, frac = lle_flash(mix, thermo, opts)
-    assert 0.0 <= frac <= 1.0
-    assert abs(y2.sum() - 1.0) < 1e-5
-    assert abs(x1.sum() - 1.0) < 1e-5
+    comps = Component.from_database_array(["Methanol", "Water"])
+    mix = Mixture(comps, temperature=322.91, pressure=26131.0, mole_fraction=[0.5, 0.5])
+    res = lle_flash(mix, ThermoModel(), FlashOptions())
+    assert isinstance(res, LLEResult)
+    assert res.converged
+    assert 0.0 <= res.beta <= 1.0
+    assert abs(res.x2.sum() - 1.0) < 1e-5
+    assert abs(res.x1.sum() - 1.0) < 1e-5
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        res.beta = 0.5
 
 
 def test_lle_flash_mass_balance():
-    """Mass balance: z = frac*y2 + (1-frac)*x1."""
-    comps = add_components(["Methanol", "Water"])
-    mix = add_mixture(comps, T=322.91, p=26131.0)
-    mix.mole_fraction = np.array([0.5, 0.5])
-    thermo = add_thermo()
-    y2, x1, frac = lle_flash(mix, thermo)
+    """Mass balance: z = beta*x2 + (1-beta)*x1."""
+    comps = Component.from_database_array(["Methanol", "Water"])
+    mix = Mixture(comps, temperature=322.91, pressure=26131.0, mole_fraction=[0.5, 0.5])
+    res = lle_flash(mix, ThermoModel())
     z = mix.mole_fraction
-    z_check = frac * y2 + (1.0 - frac) * x1
+    z_check = res.beta * res.x2 + (1.0 - res.beta) * res.x1
     np.testing.assert_allclose(z_check, z, atol=1e-12)
 
 
 def _butanol_water(x):
-    comps = add_components(["1-Butanol", "Water"])
+    comps = Component.from_database_array(["1-Butanol", "Water"])
     for comp, cas, groups in zip(comps, ("71-36-3", "7732-18-5"), ({1: 1, 2: 3, 14: 1}, {16: 1})):
         comp.mathias_copeman = mathias_copeman(cas)
-        comp.unifac_groups = {"PSRK": groups}
-    mix = add_mixture(comps, 298.15, 101325.0)
-    mix.mole_fraction = np.array([x, 1.0 - x])
+        comp.groups = {"PSRK": groups}
+    mix = Mixture(comps, 298.15, 101325.0, mole_fraction=[x, 1.0 - x])
     return mix, ThermoModel(eos=psrkeos)
 
 
@@ -62,17 +61,18 @@ def test_butanol_water_splits_inside_its_miscibility_gap(x, splits):
     assert stability_lle_test(mix, thermo)[3]["overall"] == ("unstable" if splits else "stable")
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        x2, x1, frac = lle_flash(mix, thermo)
+        res = lle_flash(mix, thermo)
+    assert res.converged and res.split == splits
     if splits:
-        assert sorted([x1[0], x2[0]]) == pytest.approx([0.0230, 0.4463], abs=1e-4)
-        assert 0.0 < frac < 1.0
-        np.testing.assert_allclose(frac * x2 + (1.0 - frac) * x1, mix.mole_fraction, atol=1e-12)
+        assert sorted([res.x1[0], res.x2[0]]) == pytest.approx([0.0230, 0.4463], abs=1e-4)
+        assert 0.0 < res.beta < 1.0
+        np.testing.assert_allclose(res.beta * res.x2 + (1.0 - res.beta) * res.x1, mix.mole_fraction, atol=1e-12)
     else:
-        assert frac == 0.0
-        np.testing.assert_array_equal(x1, mix.mole_fraction)
+        assert res.beta == 0.0
+        np.testing.assert_array_equal(res.x1, mix.mole_fraction)
 
 
 def test_phase_2_is_the_more_volatile_one_for_every_feed():
-    phases = [lle_flash(*_butanol_water(x))[:2] for x in (0.05, 0.2, 0.4)]
-    for x2, x1 in phases:
-        np.testing.assert_allclose([x2, x1], phases[0], atol=1e-6)
+    phases = [lle_flash(*_butanol_water(x)) for x in (0.05, 0.2, 0.4)]
+    for res in phases:
+        np.testing.assert_allclose([res.x2, res.x1], [phases[0].x2, phases[0].x1], atol=1e-6)

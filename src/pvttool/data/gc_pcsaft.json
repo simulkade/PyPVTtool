@@ -1,8 +1,9 @@
 {
-  "description": "Homosegmented GC-PCP-SAFT functional group parameters, SMARTS patterns, and binary group interaction parameters k_ab.",
+  "description": "Homosegmented GC-PCP-SAFT functional group parameters (with Rehner 2023 induced association sites and Gross & Sadowski 2002 H2O), SMARTS patterns, and binary group interaction parameters k_ab.",
   "references": [
     "Sauer, E.; Stavrou, M.; Gross, J. Ind. Eng. Chem. Res. 2014, 53, 14854-14864.",
-    "Rehner, P.; Bauer, G.; Gross, J. Int. J. Thermophys. 2023, 44, 179."
+    "Rehner, P.; Bauer, G.; Gross, J. Int. J. Thermophys. 2023, 44, 179.",
+    "Gross, J.; Sadowski, G. Ind. Eng. Chem. Res. 2002, 41, 5510-5515 (H2O)."
   ],
   "license": "Adapted from FeOs parameter files (MIT/Apache-2.0).",
   "smarts_order": [
@@ -15,6 +16,7 @@
     "C≡CH",
     "OH",
     "NH2",
+    "H2O",
     "CH_arom",
     "C_arom",
     "CH2_pent",
@@ -184,7 +186,15 @@
       "epsilon_k": 242.99,
       "mu": 2.4556,
       "q": 0.0,
-      "association_sites": [],
+      "association_sites": [
+        {
+          "na": 0.0,
+          "nb": 1.0,
+          "nc": 0.0,
+          "kappa_ab": 0.006825,
+          "epsilon_k_ab": 2508.568605957324
+        }
+      ],
       "smarts": "[$([CH1][C,c])]=O",
       "max": 1
     },
@@ -195,7 +205,15 @@
       "epsilon_k": 249.04,
       "mu": 3.2432,
       "q": 0.0,
-      "association_sites": [],
+      "association_sites": [
+        {
+          "na": 0.0,
+          "nb": 1.0,
+          "nc": 0.0,
+          "kappa_ab": 0.006825,
+          "epsilon_k_ab": 2109.2307097378066
+        }
+      ],
       "smarts": "[$([C]([C,c])([C,c]));!R]=O",
       "max": 1
     },
@@ -206,7 +224,15 @@
       "epsilon_k": 196.05,
       "mu": 1.3866,
       "q": 0.0,
-      "association_sites": [],
+      "association_sites": [
+        {
+          "na": 0.0,
+          "nb": 1.0,
+          "nc": 0.0,
+          "kappa_ab": 0.006825,
+          "epsilon_k_ab": 1608.5313444575868
+        }
+      ],
       "smarts": "[$([OX2H0][C]);!$([O][C]=O)][CH3]",
       "max": 1
     },
@@ -217,7 +243,15 @@
       "epsilon_k": 187.13,
       "mu": 2.744,
       "q": 0.0,
-      "association_sites": [],
+      "association_sites": [
+        {
+          "na": 0.0,
+          "nb": 1.0,
+          "nc": 0.0,
+          "kappa_ab": 0.006825,
+          "epsilon_k_ab": 1608.5313444575868
+        }
+      ],
       "smarts": "[$([O]([CX4H0,CX4H1,CX4H2])[CX4H2]);!$([O][C]=O);!R][CX4H2]",
       "max": 1
     },
@@ -228,7 +262,15 @@
       "epsilon_k": 229.63,
       "mu": 2.7916,
       "q": 0.0,
-      "association_sites": [],
+      "association_sites": [
+        {
+          "na": 0.0,
+          "nb": 2.0,
+          "nc": 0.0,
+          "kappa_ab": 0.006825,
+          "epsilon_k_ab": 1162.0362135393
+        }
+      ],
       "smarts": "[CH1](=O)[$([OH0][C,c])]",
       "max": 1
     },
@@ -239,7 +281,15 @@
       "epsilon_k": 222.52,
       "mu": 3.1652,
       "q": 0.0,
-      "association_sites": [],
+      "association_sites": [
+        {
+          "na": 0.0,
+          "nb": 2.0,
+          "nc": 0.0,
+          "kappa_ab": 0.006825,
+          "epsilon_k_ab": 1510.936433363258
+        }
+      ],
       "smarts": "[$([CH0][C,c]);!R](=O)[$([OH0]([C,c])[C,c])]",
       "max": 1
     },
@@ -278,6 +328,25 @@
         }
       ],
       "smarts": "[$([NH2][C,c]);!$([NH2][CH3])]"
+    },
+    "H2O": {
+      "molarweight": 18.01528,
+      "m": 1.0656,
+      "sigma": 3.0007,
+      "epsilon_k": 366.51,
+      "mu": 0.0,
+      "q": 0.0,
+      "association_sites": [
+        {
+          "na": 1.0,
+          "nb": 1.0,
+          "nc": 0.0,
+          "kappa_ab": 0.034868,
+          "epsilon_k_ab": 2500.7
+        }
+      ],
+      "smarts": "[OX2H2]",
+      "max": 1
     }
   },
   "binary": [

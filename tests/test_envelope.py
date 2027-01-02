@@ -4,9 +4,9 @@ import numpy as np
 import pytest
 
 from pvttool import (
-    add_components,
-    add_mixture,
-    add_thermo,
+    Component,
+    Mixture,
+    ThermoModel,
     bubble_pressure,
     dew_pressure,
     dew_temperature,
@@ -16,15 +16,13 @@ from pvttool import (
 
 
 def _mixture(names, z):
-    mix = add_mixture(add_components(names), T=300.0, p=1e6)
-    mix.mole_fraction = np.array(z)
-    return mix
+    return Mixture(Component.from_database_array(names), temperature=300.0, pressure=1e6, mole_fraction=z)
 
 
 @pytest.fixture(scope="module")
 def ch4_c3():
     mix = _mixture(["Methane", "Propane"], [0.3, 0.7])
-    return mix, phase_envelope(mix, add_thermo())
+    return mix, phase_envelope(mix, ThermoModel())
 
 
 def test_characteristic_points(ch4_c3):
@@ -51,18 +49,20 @@ def test_no_point_is_trivial(ch4_c3):
     assert np.count_nonzero(np.diff(env.is_bubble.astype(int))) == 1
 
 
+@pytest.mark.slow
 def test_points_agree_with_the_bubble_and_dew_pressures(ch4_c3):
     mix, env = ch4_c3
     dew_rising = ~env.is_bubble & (env.pressure < env.cricondentherm[1])
     for mask, function in ((env.is_bubble, bubble_pressure), (dew_rising, dew_pressure)):
         for i in np.nonzero(mask)[0][::6]:
             mix.temperature = env.temperature[i]
-            P, w, converged = function(mix, add_thermo())
-            assert converged
-            assert P == pytest.approx(env.pressure[i], rel=1e-5)
-            np.testing.assert_allclose(w, env.incipient[i], atol=1e-5)
+            res = function(mix, ThermoModel())
+            assert res.converged
+            assert res.P == pytest.approx(env.pressure[i], rel=1e-5)
+            np.testing.assert_allclose(res.incipient, env.incipient[i], atol=1e-5)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("names, z", [
     (["Methane", "n-Decane"], [0.6, 0.4]),       # the density ratio passes 1 away from the critical point
     (["Ethane", "Propane"], [0.5, 0.5]),         # close-boiling
@@ -70,7 +70,7 @@ def test_points_agree_with_the_bubble_and_dew_pressures(ch4_c3):
 ])
 def test_the_mixture_is_unstable_inside_and_stable_outside(names, z):
     mix = _mixture(names, z)
-    env = phase_envelope(mix, add_thermo())
+    env = phase_envelope(mix, ThermoModel())
     assert env.complete and env.critical_point and env.cricondenbar and env.cricondentherm
     ln_T, ln_P = np.log(env.temperature), np.log(env.pressure)
     for i in range(2, len(ln_T) - 2, 5):
@@ -80,14 +80,15 @@ def test_the_mixture_is_unstable_inside_and_stable_outside(names, z):
         for side, expected in ((1, "unstable"), (-1, "stable")):
             mix.temperature = np.exp(ln_T[i] + side * normal[0] / 10)
             mix.pressure = np.exp(ln_P[i] + side * normal[1])
-            assert stability_test(mix, add_thermo())[3]["overall"] == expected, (i, side)
+            assert stability_test(mix, ThermoModel())[3]["overall"] == expected, (i, side)
 
 
+@pytest.mark.slow
 def test_an_azeotrope_is_not_a_critical_point():
     """Carbon dioxide and ethane: the phases have the same composition once on each branch."""
     mix = _mixture(["Carbon dioxide", "Ethane"], [0.62, 0.38])
     mix.bip.eos_cons = np.array([[0.0, 0.13], [0.13, 0.0]])
-    env = phase_envelope(mix, add_thermo())
+    env = phase_envelope(mix, ThermoModel())
     assert env.complete
     assert np.count_nonzero(np.diff(env.is_bubble.astype(int))) == 1
     for branch in (env.is_bubble, ~env.is_bubble):
@@ -95,12 +96,12 @@ def test_an_azeotrope_is_not_a_critical_point():
         assert np.count_nonzero(np.diff(difference)) == 1
 
 
+@pytest.mark.slow
 def test_a_nearly_pure_mixture():
     """Its critical point is that of the main component, n-hexane (507.6 K, 30.25 bar)."""
-    comps = add_components(["n-Hexane", "Benzene"])
-    mix = add_mixture(comps, T=300.0, p=1e6)
-    mix.mole_fraction = np.array([0.999, 0.001])
-    env = phase_envelope(mix, add_thermo())
+    comps = Component.from_database_array(["n-Hexane", "Benzene"])
+    mix = Mixture(comps, temperature=300.0, pressure=1e6, mole_fraction=[0.999, 0.001])
+    env = phase_envelope(mix, ThermoModel())
     assert env.complete
     assert env.critical_point[0] == pytest.approx(comps[0].Tc, rel=1e-3)
     assert env.critical_point[1] == pytest.approx(comps[0].Pc, rel=1e-3)
@@ -109,24 +110,25 @@ def test_a_nearly_pure_mixture():
 def test_a_curve_that_does_not_close_is_incomplete():
     """Equimolar nitrogen and benzene: the pressure rises without limit at low temperature."""
     with pytest.warns(RuntimeWarning, match="without closing"):
-        env = phase_envelope(_mixture(["Nitrogen", "Benzene"], [0.5, 0.5]), add_thermo(), p_max=5e7)
+        env = phase_envelope(_mixture(["Nitrogen", "Benzene"], [0.5, 0.5]), ThermoModel(), p_max=5e7)
     assert not env.complete
     assert env.pressure[-1] > 5e7
 
 
+@pytest.mark.slow
 def test_start_pressure_and_absent_components():
     mix = _mixture(["Methane", "n-Decane", "Propane"], [0.3, 0.0, 0.7])
-    env = phase_envelope(mix, add_thermo(), p_start=5e5)
+    env = phase_envelope(mix, ThermoModel(), p_start=5e5)
     assert env.pressure[[0, -1]] == pytest.approx([5e5, 5e5])
     assert env.critical_point[0] == pytest.approx(346.3, abs=0.1)
     np.testing.assert_array_equal(env.incipient[:, 1], 0.0)
     mix.pressure = 5e5
-    assert dew_temperature(mix, add_thermo())[0] == pytest.approx(env.temperature[0], rel=1e-6)
+    assert dew_temperature(mix, ThermoModel()).T == pytest.approx(env.temperature[0], rel=1e-6)
 
 
 def test_a_single_component_has_no_envelope():
     with pytest.raises(ValueError, match="single component"):
-        phase_envelope(_mixture(["Methane"], [1.0]), add_thermo())
+        phase_envelope(_mixture(["Methane"], [1.0]), ThermoModel())
 
 
 def test_gamma_phi_is_rejected_cleanly():

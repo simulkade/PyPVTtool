@@ -483,8 +483,8 @@ def solid_solubility(
         ``ln(f_S / f_L)`` of the solute at ``T`` (<= 0).  If omitted and ``solute`` is a
         :class:`~pvttool.Component` with finite ``Tm`` and ``dH_fus``, computed via
         :meth:`Component.solid_fugacity_ratio`.
-    dCp : float, optional
-        Constant ``Cp_L - Cp_S`` [J/(mol K)] passed to ``solid_fugacity_ratio``.
+    dCp : float or {"entropy"}, optional
+        Constant ``Cp_L - Cp_S`` [J/(mol K)] or ``"entropy"`` passed to ``solid_fugacity_ratio``.
     model : str, UnifacParameters or callable
         Activity model (passed to :func:`activity_lle_flash`).
     bip : BIP, optional
@@ -644,7 +644,8 @@ def _in_two_liquids(T: float, comps: list, line, lo: float, ln_f: float, model, 
 
     def excess(v: float) -> float:
         r = flash(v)
-        return math.log(r.x1[0] * r.gamma1[0]) - ln_f
+        x0, g0 = (r.x2[0], r.gamma2[0]) if r.split and r.x2[0] > r.x1[0] else (r.x1[0], r.gamma1[0])
+        return math.log(x0 * g0) - ln_f
 
     while excess(lo) > 0.0:
         lo -= 1.0

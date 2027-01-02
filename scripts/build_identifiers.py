@@ -199,7 +199,7 @@ def _implausible(model: str, rows: dict) -> dict[str, str]:
         except KeyError:
             continue
         bip, f = _bip(model, pair, {key: row})[0], {"NRTL": nrtl, "UNIQUAC": uniquac}[model]
-        if model == "UNIQUAC" and not all(c.uniquacR for c in pair):
+        if model == "UNIQUAC" and not all(c.uniquac_r for c in pair):
             continue
         gamma = [f(350.0, np.array(x), pair, bip)[1][i] for i, x in enumerate(([0.0, 1.0], [1.0, 0.0]))]
         if not (min(gamma) > 1e-3 and max(gamma) < 1e5):

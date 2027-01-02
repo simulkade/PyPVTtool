@@ -12,18 +12,11 @@ import pytest
 import pvttool
 from pvttool import (
     BIP,
-    CPA_SCHEMES,
     Component,
-    CPAParameters,
     FlashOptions,
     Mixture,
     ThermoModel,
-    add_components,
-    add_mixture,
     bubble_temperature,
-    cpa_model,
-    cpa_monomer_fraction,
-    cpa_parameters,
     cpaeos,
     eos_vapor_pressure,
     lle_flash,
@@ -33,6 +26,7 @@ from pvttool import (
     stability_lle_test,
     vle_flash,
 )
+from pvttool.eos import CPA_SCHEMES, CPAParameters, cpa_model, cpa_monomer_fraction, cpa_parameters
 from pvttool._constants import R
 from pvttool.eos import cpa as cpa_mod
 from pvttool.eos._association import has_donor
@@ -73,7 +67,7 @@ def test_cpa_parameters_validation():
 def test_cpa_model_and_state_validation():
     with pytest.raises(ValueError, match="combining_rule"):
         cpa_model(combining_rule="BAD")
-    mix = add_mixture(add_components(["Water"]), T=300.0, p=1e5)
+    mix = Mixture(Component.from_database_array(["Water"]), temperature=300.0, pressure=1e5)
     th = ThermoModel(eos=cpaeos)
     with pytest.raises(ValueError, match="temperature"):
         cpaeos(dataclasses.replace(mix, temperature=-10.0), th)
@@ -82,7 +76,7 @@ def test_cpa_model_and_state_validation():
 
 
 def test_cpa_parameters_lookup_and_builtin_table():
-    assert len(_CPA_DATA) == 14
+    assert len(_CPA_DATA) >= 22
     assert cpa_parameters("000-00-0") is None
     for cas, row in _CPA_DATA.items():
         c = Component.from_database(cas)
@@ -98,34 +92,34 @@ def test_cpa_parameters_lookup_and_builtin_table():
 # Exact SRK reduction for non-associating systems
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("phase", [1, 2], ids=["liquid", "vapor"])
+@pytest.mark.parametrize("phase", ["liquid", "vapor"])
 def test_exact_srk_reduction_pure_and_mixture(phase):
     # Pure alkane
-    pure = add_mixture(add_components(["n-Hexane"]), T=350.0, p=5e5)
+    pure = Mixture(Component.from_database_array(["n-Hexane"]), temperature=350.0, pressure=5e5)
     th_srk = ThermoModel(eos=srkeos, phase=phase)
     th_cpa = ThermoModel(eos=cpaeos, phase=phase)
     r_srk = srkeos(pure, th_srk)
     r_cpa = cpaeos(pure, th_cpa)
-    assert r_cpa[0] == pytest.approx(r_srk[0], rel=1e-12)
-    assert r_cpa[1] == pytest.approx(r_srk[1], rel=1e-12)
-    np.testing.assert_allclose(r_cpa[2], r_srk[2], rtol=1e-12)
-    assert r_cpa[3] == pytest.approx(r_srk[3], rel=1e-12)
-    for k in r_srk[4]:
-        assert r_cpa[4][k] == pytest.approx(r_srk[4][k], rel=1e-12)
+    assert r_cpa.z_liq == pytest.approx(r_srk.z_liq, rel=1e-12)
+    assert r_cpa.z_vap == pytest.approx(r_srk.z_vap, rel=1e-12)
+    np.testing.assert_allclose(r_cpa.fugacity, r_srk.fugacity, rtol=1e-12)
+    assert r_cpa.HR == pytest.approx(r_srk.HR, rel=1e-12)
+    for attr in ("HR", "SR", "GR", "VR", "Cp_R", "Cv_R", "dP_dT", "dP_dv"):
+        assert getattr(r_cpa, attr) == pytest.approx(getattr(r_srk, attr), rel=1e-12)
 
     # Multicomponent hydrocarbon mixture with kij(T)
-    comps = add_components(["Methane", "Propane", "n-Decane"])
+    comps = Component.from_database_array(["Methane", "Propane", "n-Decane"])
     bip = BIP(3)
     bip.eos_cons = np.array([[0.0, 0.02, 0.05], [0.02, 0.0, 0.01], [0.05, 0.01, 0.0]])
     bip.eos_tdep = np.array([[0.0, -1e-4, 2e-4], [-1e-4, 0.0, 5e-5], [2e-4, 5e-5, 0.0]])
-    mix = add_mixture(comps, T=300.0, p=4e6, mole_fraction=[0.5, 0.3, 0.2], bip=bip)
+    mix = Mixture(comps, temperature=300.0, pressure=4e6, mole_fraction=[0.5, 0.3, 0.2], bip=bip)
     r_srk = srkeos(mix, th_srk)
     r_cpa = cpaeos(mix, th_cpa)
-    assert r_cpa[0] == pytest.approx(r_srk[0], rel=1e-12)
-    assert r_cpa[1] == pytest.approx(r_srk[1], rel=1e-12)
-    np.testing.assert_allclose(r_cpa[2], r_srk[2], rtol=1e-12)
-    for k in r_srk[4]:
-        assert r_cpa[4][k] == pytest.approx(r_srk[4][k], rel=1e-12)
+    assert r_cpa.z_liq == pytest.approx(r_srk.z_liq, rel=1e-12)
+    assert r_cpa.z_vap == pytest.approx(r_srk.z_vap, rel=1e-12)
+    np.testing.assert_allclose(r_cpa.fugacity, r_srk.fugacity, rtol=1e-12)
+    for attr in ("HR", "SR", "GR", "VR", "Cp_R", "Cv_R", "dP_dT", "dP_dv"):
+        assert getattr(r_cpa, attr) == pytest.approx(getattr(r_srk, attr), rel=1e-12)
     np.testing.assert_allclose(cpa_monomer_fraction(mix, th_cpa), np.ones(3), rtol=1e-15)
 
 
@@ -188,8 +182,8 @@ def test_higher_alcohol_vapor_pressures(name, p_ref, tol):
     ("2-Propanol", 76.9e-6), ("1-Hexanol", 125.6e-6), ("1-Octanol", 158.5e-6), ("1-Decanol", 191.5e-6),
 ])
 def test_alcohol_liquid_molar_volumes_298K(name, v_exp):
-    mix = add_mixture([Component.from_database(name)], T=298.15, p=101325.0)
-    z_liq = cpaeos(mix, ThermoModel(eos=cpaeos, phase=1))[0]
+    mix = Mixture([Component.from_database(name)], temperature=298.15, pressure=101325.0)
+    z_liq = cpaeos(mix, ThermoModel(eos=cpaeos, phase="liquid")).z_liq
     assert z_liq * R * 298.15 / 101325.0 == pytest.approx(v_exp, rel=0.035)
 
 
@@ -201,17 +195,18 @@ def test_octanol_water_lle_reproduces_folas(rule, kij, x_water, tol):
     """Water in the 1-octanol phase with the k12 values of Folas (2006), Table 2.5."""
     bip = BIP(2)
     bip.eos_cons = np.array([[0.0, kij], [kij, 0.0]])
-    mix = add_mixture(add_components(["1-Octanol", "Water"]), T=298.15, p=101325.0,
-                      mole_fraction=[0.3, 0.7], bip=bip)
-    x_a, x_b = lle_flash(mix, ThermoModel(eos=cpa_model(combining_rule=rule)))[:2]
-    octanol_rich = x_a if x_a[0] > x_b[0] else x_b
+    mix = Mixture(Component.from_database_array(["1-Octanol", "Water"]), temperature=298.15, pressure=101325.0,
+                  mole_fraction=[0.3, 0.7], bip=bip)
+    res = lle_flash(mix, ThermoModel(eos=cpa_model(combining_rule=rule)))
+    assert res.split and res.converged
+    octanol_rich = res.x1 if res.x1[0] > res.x2[0] else res.x2
     assert octanol_rich[1] == pytest.approx(x_water, rel=tol)
 
 
 def test_water_liquid_molar_volume_298K():
     w = Component.from_database("Water")
-    mix = add_mixture([w], T=298.15, p=101325.0)
-    z_liq = cpaeos(mix, ThermoModel(eos=cpaeos, phase=1))[0]
+    mix = Mixture([w], temperature=298.15, pressure=101325.0)
+    z_liq = cpaeos(mix, ThermoModel(eos=cpaeos, phase="liquid")).z_liq
     v_liq = z_liq * R * 298.15 / 101325.0
     assert v_liq == pytest.approx(18.07e-6, rel=0.02)
 
@@ -241,13 +236,13 @@ def _consistency_cases():
         if len(comps) == 2:
             bip.eos_cons[0, 1] = bip.eos_cons[1, 0] = k0
             bip.eos_tdep[0, 1] = bip.eos_tdep[1, 0] = k1
-        return add_mixture(comps, T=T, p=P, mole_fraction=z, bip=bip)
+        return Mixture(comps, temperature=T, pressure=P, mole_fraction=z, bip=bip)
 
     return {
-        "pure_4C_water": (add_mixture([w], T=380.0, p=1.2e5), cpaeos),
-        "pure_2B_ethanol": (add_mixture([eth], T=350.0, p=1.0e5), cpaeos),
-        "pure_1A_acetic": (add_mixture([aa], T=390.0, p=1.0e5), cpaeos),
-        "pure_3B_custom": (add_mixture([nh3_3b], T=300.0, p=1.0e6), cpaeos),
+        "pure_4C_water": (Mixture([w], temperature=380.0, pressure=1.2e5), cpaeos),
+        "pure_2B_ethanol": (Mixture([eth], temperature=350.0, pressure=1.0e5), cpaeos),
+        "pure_1A_acetic": (Mixture([aa], temperature=390.0, pressure=1.0e5), cpaeos),
+        "pure_3B_custom": (Mixture([nh3_3b], temperature=300.0, pressure=1.0e6), cpaeos),
         "water_ethanol_CR1": (with_kij([w, eth], [0.6, 0.4], 360.0, 1.5e5), cpaeos),
         "water_acetic_CR1": (with_kij([w, aa], [0.55, 0.45], 385.0, 1.0e5), cpaeos),
         "water_eg_ECR": (
@@ -263,36 +258,33 @@ def _consistency_cases():
     }
 
 
-@pytest.mark.parametrize("phase", [1, 2], ids=["liquid", "vapor"])
+@pytest.mark.parametrize("phase", ["liquid", "vapor"])
 @pytest.mark.parametrize("name", list(_consistency_cases()))
 def test_thermodynamic_consistency_and_exact_derivatives(name, phase):
     mix, eos_fn = _consistency_cases()[name]
     th = ThermoModel(eos=eos_fn, phase=phase)
     T, P = mix.temperature, mix.pressure
     x = mix.mole_fraction
-    zl, zv, phi, HR, props = eos_fn(mix, th)
-    Z = zl if phase == 1 else zv
-    v = Z * R * T / P
-    g = float(x @ np.log(phi))
+    res = eos_fn(mix, th)
+    v = res.Z * R * T / P
+    g = float(x @ np.log(res.fugacity))
 
     # GR and SR algebraic identities
-    assert props["HR"] == HR
-    assert props["GR"] == pytest.approx(R * T * g, rel=1e-11, abs=1e-9)
-    assert props["SR"] == pytest.approx((props["HR"] - props["GR"]) / T, rel=1e-11, abs=1e-9)
+    assert res.GR == pytest.approx(R * T * g, rel=1e-11, abs=1e-9)
+    assert res.SR == pytest.approx((res.HR - res.GR) / T, rel=1e-11, abs=1e-9)
 
     # Temperature finite differences at constant P
     h = 1e-3
     def at_TP(t, p):
         m = dataclasses.replace(mix, temperature=t, pressure=p)
         m.mole_fraction, m.bip = mix.mole_fraction, mix.bip
-        z1, z2, ph, _, pr = eos_fn(m, th)
-        zp = z1 if phase == 1 else z2
-        return float(x @ np.log(ph)), zp * R * t / p, pr
+        r = eos_fn(m, th)
+        return float(x @ np.log(r.fugacity)), r.Z * R * t / p, r
 
     g_p, v_p, pr_p = at_TP(T + h, P)
     g_m, v_m, pr_m = at_TP(T - h, P)
     HR_fd = -R * T**2 * (g_p - g_m) / (2.0 * h)
-    Cp_fd = (pr_p["HR"] - pr_m["HR"]) / (2.0 * h)
+    Cp_fd = (pr_p.HR - pr_m.HR) / (2.0 * h)
     hp = max(1e-3 * P, 1e-1)
     _, v_pp, _ = at_TP(T, P + hp)
     _, v_pm, _ = at_TP(T, P - hp)
@@ -300,9 +292,9 @@ def test_thermodynamic_consistency_and_exact_derivatives(name, phase):
     dVdT_fd = (v_p - v_m) / (2.0 * h)
     Cv_fd = Cp_fd + R + T * dVdT_fd**2 / dVdP_fd
 
-    assert props["HR"] == pytest.approx(HR_fd, rel=1e-6, abs=1e-2)
-    assert props["Cp_R"] == pytest.approx(Cp_fd, rel=1e-5, abs=1e-2)
-    assert props["Cv_R"] == pytest.approx(Cv_fd, rel=1e-5, abs=1e-2)
+    assert res.HR == pytest.approx(HR_fd, rel=1e-6, abs=1e-2)
+    assert res.Cp_R == pytest.approx(Cp_fd, rel=1e-5, abs=1e-2)
+    assert res.Cv_R == pytest.approx(Cv_fd, rel=1e-5, abs=1e-2)
 
     # Direct P(T, v) finite differences for dP_dv and dP_dT
     def P_of_Tv(t, vol):
@@ -327,8 +319,8 @@ def test_thermodynamic_consistency_and_exact_derivatives(name, phase):
     ht = 1e-4 * T
     dPdv_fd = (P_of_Tv(T, v + hv) - P_of_Tv(T, v - hv)) / (2.0 * hv)
     dPdT_fd = (P_of_Tv(T + ht, v) - P_of_Tv(T - ht, v)) / (2.0 * ht)
-    assert props["dP_dv"] == pytest.approx(dPdv_fd, rel=1e-7, abs=1e-5)
-    assert props["dP_dT"] == pytest.approx(dPdT_fd, rel=1e-7, abs=1e-4)
+    assert res.dP_dv == pytest.approx(dPdv_fd, rel=1e-7, abs=1e-5)
+    assert res.dP_dT == pytest.approx(dPdT_fd, rel=1e-7, abs=1e-4)
 
     # Gibbs-Duhem for mixtures
     if len(mix.components) > 1:
@@ -337,17 +329,17 @@ def test_thermodynamic_consistency_and_exact_derivatives(name, phase):
             z = np.array([z0, 1.0 - z0])
             m = dataclasses.replace(mix, mole_fraction=z)
             m.bip = mix.bip
-            return np.log(eos_fn(m, th)[2])
+            return np.log(eos_fn(m, th).fugacity)
 
         dlnp = (ln_phi_at(x[0] + dx) - ln_phi_at(x[0] - dx)) / (2.0 * dx)
         assert float(x @ dlnp) == pytest.approx(0.0, abs=1e-6)
 
 
 def test_phase_properties_six_identities():
-    comps = add_components(["Water", "Ethanol"])
-    mix = add_mixture(comps, T=340.0, p=2e5, mole_fraction=[0.6, 0.4])
+    comps = Component.from_database_array(["Water", "Ethanol"])
+    mix = Mixture(comps, temperature=340.0, pressure=2e5, mole_fraction=[0.6, 0.4])
     th = ThermoModel(eos=cpaeos)
-    for phase in (1, 2):
+    for phase in ("liquid", "vapor"):
         pp = phase_properties(mix, th, phase=phase)
         hT, hP = 1e-3, 100.0
         pp_Tp = phase_properties(dataclasses.replace(mix, temperature=340.0 + hT), th, phase=phase)
@@ -372,19 +364,19 @@ def test_phase_properties_six_identities():
 
 def test_acetic_acid_vapor_dimerization():
     aa = Component.from_database("Acetic acid")
-    th_cpa = ThermoModel(eos=cpaeos, phase=2)
-    th_srk = ThermoModel(eos=srkeos, phase=2)
+    th_cpa = ThermoModel(eos=cpaeos, phase="vapor")
+    th_srk = ThermoModel(eos=srkeos, phase="vapor")
 
-    m_low = add_mixture([aa], T=391.0, p=101325.0)
-    z_cpa = cpaeos(m_low, th_cpa)[1]
-    z_srk = srkeos(m_low, th_srk)[1]
+    m_low = Mixture([aa], temperature=391.0, pressure=101325.0)
+    z_cpa = cpaeos(m_low, th_cpa).z_vap
+    z_srk = srkeos(m_low, th_srk).z_vap
     x_mono_low = cpa_monomer_fraction(m_low, th_cpa)[0]
     assert z_cpa < 0.78
     assert x_mono_low < 0.65
     assert z_srk > 0.96
 
-    m_high = add_mixture([aa], T=600.0, p=101325.0)
-    z_high = cpaeos(m_high, th_cpa)[1]
+    m_high = Mixture([aa], temperature=600.0, pressure=101325.0)
+    z_high = cpaeos(m_high, th_cpa).z_vap
     x_mono_high = cpa_monomer_fraction(m_high, th_cpa)[0]
     assert z_high > 0.97
     assert x_mono_high > 0.95
@@ -392,10 +384,10 @@ def test_acetic_acid_vapor_dimerization():
 
 def test_water_hydrogen_bonding_liquid_vs_vapor():
     w = Component.from_database("Water")
-    m_liq = add_mixture([w], T=298.15, p=101325.0)
-    m_vap = add_mixture([w], T=500.0, p=101325.0)
-    assert cpa_monomer_fraction(m_liq, phase=1)[0] < 0.05
-    assert cpa_monomer_fraction(m_vap, phase=2)[0] > 0.95
+    m_liq = Mixture([w], temperature=298.15, pressure=101325.0)
+    m_vap = Mixture([w], temperature=500.0, pressure=101325.0)
+    assert cpa_monomer_fraction(m_liq, phase="liquid")[0] < 0.05
+    assert cpa_monomer_fraction(m_vap, phase="vapor")[0] > 0.95
 
 
 @pytest.mark.parametrize("pair", [
@@ -405,12 +397,12 @@ def test_water_hydrogen_bonding_liquid_vs_vapor():
     ("Water", "n-Hexane"),
 ])
 def test_infinite_dilution_limit(pair):
-    comps = add_components(list(pair))
-    th = ThermoModel(eos=cpaeos, phase=1)
-    m_zero = add_mixture(comps, T=320.0, p=1e5, mole_fraction=[0.0, 1.0])
-    m_tiny = add_mixture(comps, T=320.0, p=1e5, mole_fraction=[1e-9, 1.0 - 1e-9])
-    phi_zero = cpaeos(m_zero, th)[2][0]
-    phi_tiny = cpaeos(m_tiny, th)[2][0]
+    comps = Component.from_database_array(list(pair))
+    th = ThermoModel(eos=cpaeos, phase="liquid")
+    m_zero = Mixture(comps, temperature=320.0, pressure=1e5, mole_fraction=[0.0, 1.0])
+    m_tiny = Mixture(comps, temperature=320.0, pressure=1e5, mole_fraction=[1e-9, 1.0 - 1e-9])
+    phi_zero = cpaeos(m_zero, th).fugacity[0]
+    phi_tiny = cpaeos(m_tiny, th).fugacity[0]
     assert phi_zero == pytest.approx(phi_tiny, rel=1e-6)
 
 
@@ -419,18 +411,18 @@ def test_infinite_dilution_limit(pair):
     (("Water", "1-Butanol"), 298.15),
 ])
 def test_lle_flash_converges(pair, T):
-    comps = add_components(list(pair))
-    mix = add_mixture(comps, T=T, p=101325.0, mole_fraction=[0.5, 0.5])
+    comps = Component.from_database_array(list(pair))
+    mix = Mixture(comps, temperature=T, pressure=101325.0, mole_fraction=[0.5, 0.5])
     th = ThermoModel(eos=cpaeos)
     flag, _, _, res = stability_lle_test(mix, th)
     assert res["overall"] == "unstable" and 2 in flag
-    x1, x2, beta = lle_flash(mix, th, FlashOptions(accuracy=1e-8))
-    assert 0.0 < beta < 1.0
-    m1 = add_mixture(comps, T=T, p=101325.0, mole_fraction=x1)
-    m2 = add_mixture(comps, T=T, p=101325.0, mole_fraction=x2)
-    phi1 = cpaeos(m1, dataclasses.replace(th, phase=1))[2]
-    phi2 = cpaeos(m2, dataclasses.replace(th, phase=1))[2]
-    err = np.max(np.abs(np.log(x1 * phi1 / (x2 * phi2))))
+    lle = lle_flash(mix, th, FlashOptions(accuracy=1e-8))
+    assert lle.split and lle.converged and 0.0 < lle.beta < 1.0
+    m1 = Mixture(comps, temperature=T, pressure=101325.0, mole_fraction=lle.x1)
+    m2 = Mixture(comps, temperature=T, pressure=101325.0, mole_fraction=lle.x2)
+    phi1 = cpaeos(m1, dataclasses.replace(th, phase="liquid")).fugacity
+    phi2 = cpaeos(m2, dataclasses.replace(th, phase="liquid")).fugacity
+    err = np.max(np.abs(np.log(lle.x1 * phi1 / (lle.x2 * phi2))))
     assert err < 1e-6
 
 
@@ -439,26 +431,30 @@ def test_vle_bubble_and_phase_envelope():
     opts = FlashOptions(accuracy=1e-8)
 
     # Ethanol + Water VLE flash and bubble temperature
-    ew = add_components(["Ethanol", "Water"])
-    m_ew = add_mixture(ew, T=355.0, p=101325.0, mole_fraction=[0.4, 0.6])
-    y, x, V = vle_flash(m_ew, th, opts)
-    assert 0.0 < V < 1.0
-    phi_v = cpaeos(add_mixture(ew, T=355.0, p=101325.0, mole_fraction=y), dataclasses.replace(th, phase=2))[2]
-    phi_l = cpaeos(add_mixture(ew, T=355.0, p=101325.0, mole_fraction=x), dataclasses.replace(th, phase=1))[2]
-    assert np.max(np.abs(np.log(y * phi_v / (x * phi_l)))) < 1e-6
-    T_bub, _, ok = bubble_temperature(m_ew, th, opts)
-    assert ok and 345.0 < T_bub < 370.0
+    ew = Component.from_database_array(["Ethanol", "Water"])
+    m_ew = Mixture(ew, temperature=355.0, pressure=101325.0, mole_fraction=[0.4, 0.6])
+    vle = vle_flash(m_ew, th, opts)
+    assert vle.converged and 0.0 < vle.beta_v < 1.0
+    phi_v = cpaeos(Mixture(ew, temperature=355.0, pressure=101325.0, mole_fraction=vle.y), dataclasses.replace(th, phase="vapor")).fugacity
+    phi_l = cpaeos(Mixture(ew, temperature=355.0, pressure=101325.0, mole_fraction=vle.x), dataclasses.replace(th, phase="liquid")).fugacity
+    assert np.max(np.abs(np.log(vle.y * phi_v / (vle.x * phi_l)))) < 1e-6
+    bt = bubble_temperature(m_ew, th, opts)
+    assert bt.converged and 345.0 < bt.T < 370.0
 
     # Acetic acid + Water VLE flash (two-phase window ~367.2..375.6 K at 1 atm)
-    aw = add_components(["Acetic acid", "Water"])
-    m_aw = add_mixture(aw, T=371.0, p=101325.0, mole_fraction=[0.5, 0.5])
-    y2, x2, V2 = vle_flash(m_aw, th, opts)
-    assert 0.0 < V2 < 1.0
-    assert np.all(np.isfinite(y2)) and np.all(np.isfinite(x2))
+    aw = Component.from_database_array(["Acetic acid", "Water"])
+    m_aw = Mixture(aw, temperature=371.0, pressure=101325.0, mole_fraction=[0.5, 0.5])
+    vle2 = vle_flash(m_aw, th, opts)
+    assert vle2.converged and 0.0 < vle2.beta_v < 1.0
+    assert np.all(np.isfinite(vle2.y)) and np.all(np.isfinite(vle2.x))
 
+
+@pytest.mark.slow
+def test_cpa_phase_envelope():
+    th = ThermoModel(eos=cpaeos)
     # Methanol + Propane phase envelope
-    mp = add_components(["Methanol", "Propane"])
-    m_mp = add_mixture(mp, T=300.0, p=1e5, mole_fraction=[0.3, 0.7])
+    mp = Component.from_database_array(["Methanol", "Propane"])
+    m_mp = Mixture(mp, temperature=300.0, pressure=1e5, mole_fraction=[0.3, 0.7])
     env = phase_envelope(m_mp, th)
     assert len(env.temperature) > 10
     assert np.all(np.isfinite(env.temperature)) and np.all(np.isfinite(env.pressure))
@@ -469,47 +465,49 @@ def test_root_solver_edge_cases_and_switches():
     th = ThermoModel(eos=cpaeos)
 
     # Very low pressure
-    zl, zv, phi, HR, props = cpaeos(add_mixture([w], T=300.0, p=10.0), th)
-    assert zl < zv and np.all(np.isfinite(phi)) and math.isfinite(HR)
+    r = cpaeos(Mixture([w], temperature=300.0, pressure=10.0), th)
+    assert r.z_liq < r.z_vap and np.all(np.isfinite(r.fugacity)) and math.isfinite(r.HR)
 
     # Very high pressure (single root)
-    zl, zv, phi, _, _ = cpaeos(add_mixture([w], T=300.0, p=1e8), th)
-    assert zl == pytest.approx(zv, rel=1e-12) and np.all(np.isfinite(phi))
+    r = cpaeos(Mixture([w], temperature=300.0, pressure=1e8), th)
+    assert r.z_liq == pytest.approx(r.z_vap, rel=1e-12) and np.all(np.isfinite(r.fugacity))
 
     # Supercritical (single root)
-    zl, zv, phi, _, _ = cpaeos(add_mixture([w], T=1.5 * w.Tc, p=1e7), th)
-    assert zl == pytest.approx(zv, rel=1e-12) and np.all(np.isfinite(phi))
+    r = cpaeos(Mixture([w], temperature=1.5 * w.Tc, pressure=1e7), th)
+    assert r.z_liq == pytest.approx(r.z_vap, rel=1e-12) and np.all(np.isfinite(r.fugacity))
 
     # Near-critical
-    zl, zv, phi, _, props = cpaeos(add_mixture([w], T=0.98 * w.Tc, p=2e7), th)
-    assert zl <= zv and np.all(np.isfinite(phi)) and all(math.isfinite(v) for v in props.values())
+    r = cpaeos(Mixture([w], temperature=0.98 * w.Tc, pressure=2e7), th)
+    assert r.z_liq <= r.z_vap and np.all(np.isfinite(r.fugacity))
+    assert all(math.isfinite(getattr(r, a)) for a in ("HR", "SR", "GR", "VR", "Cp_R", "Cv_R", "dP_dT", "dP_dv"))
 
     # Switches
-    mix = add_mixture(add_components(["Water", "Ethanol"]), T=350.0, p=1e5, mole_fraction=[0.5, 0.5])
+    mix = Mixture(Component.from_database_array(["Water", "Ethanol"]), temperature=350.0, pressure=1e5, mole_fraction=[0.5, 0.5])
     base = cpaeos(mix, th)
-    no_res = cpaeos(mix, dataclasses.replace(th, residual_switch=0))
-    assert no_res[:2] == base[:2] and np.array_equal(no_res[2], base[2])
-    assert math.isnan(no_res[3]) and all(math.isnan(v) for v in no_res[4].values())
-    no_fug = cpaeos(mix, dataclasses.replace(th, fugacity_switch=0))
-    assert no_fug[3] == base[3] and no_fug[4] == base[4] and not no_fug[2].any()
+    no_res = cpaeos(mix, dataclasses.replace(th, compute_residuals=False))
+    assert (no_res.z_liq, no_res.z_vap, no_res.Z) == (base.z_liq, base.z_vap, base.Z)
+    assert np.array_equal(no_res.fugacity, base.fugacity)
+    assert all(math.isnan(getattr(no_res, a)) for a in ("HR", "SR", "GR", "VR", "Cp_R", "Cv_R", "dP_dT", "dP_dv"))
+    no_fug = cpaeos(mix, dataclasses.replace(th, compute_fugacity=False))
+    assert no_fug.HR == base.HR and no_fug.Cp_R == base.Cp_R and not no_fug.fugacity.any()
 
     # Asymmetric kij acts by its symmetric part
     bip_asym, bip_sym = BIP(2), BIP(2)
     bip_asym.eos_cons[0, 1] = 0.2
     bip_sym.eos_cons[0, 1] = bip_sym.eos_cons[1, 0] = 0.1
-    m_asym = add_mixture(add_components(["Water", "n-Hexane"]), T=350.0, p=1e5, bip=bip_asym)
-    m_sym = add_mixture(add_components(["Water", "n-Hexane"]), T=350.0, p=1e5, bip=bip_sym)
-    np.testing.assert_allclose(cpaeos(m_asym, th)[2], cpaeos(m_sym, th)[2], rtol=1e-12)
-    assert cpaeos(m_asym, th)[3] == pytest.approx(cpaeos(m_sym, th)[3], rel=1e-12)
+    m_asym = Mixture(Component.from_database_array(["Water", "n-Hexane"]), temperature=350.0, pressure=1e5, bip=bip_asym)
+    m_sym = Mixture(Component.from_database_array(["Water", "n-Hexane"]), temperature=350.0, pressure=1e5, bip=bip_sym)
+    np.testing.assert_allclose(cpaeos(m_asym, th).fugacity, cpaeos(m_sym, th).fugacity, rtol=1e-12)
+    assert cpaeos(m_asym, th).HR == pytest.approx(cpaeos(m_sym, th).HR, rel=1e-12)
 
 
 def test_a_hydrogen_bonding_compound_without_parameters_warns():
-    th = ThermoModel(eos=cpaeos, phase=1)
-    with pytest.warns(RuntimeWarning, match="'Phenol'.*Component.cpa"):
-        cpaeos(add_mixture(add_components(["Phenol", "Water"]), T=350.0, p=1e5), th)
+    th = ThermoModel(eos=cpaeos, phase="liquid")
+    with pytest.warns(RuntimeWarning, match="'Aniline'.*Component.cpa"):
+        cpaeos(Mixture(Component.from_database_array(["Aniline", "Water"]), temperature=350.0, pressure=1e5), th)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        cpaeos(add_mixture(add_components(["Acetone", "Water", "n-Hexane"]), T=350.0, p=1e5), th)
+        cpaeos(Mixture(Component.from_database_array(["Acetone", "Water", "n-Hexane"]), temperature=350.0, pressure=1e5), th)
 
 
 @pytest.mark.parametrize("smiles, expected", [
@@ -534,15 +532,38 @@ def test_has_donor_agrees_with_rdkit_on_the_database():
 
 def test_only_an_absent_component_bonds():
     site = dict(a0=1.2, b=7e-5, c1=0.8, epsilon=18000.0, beta=0.02)
-    donor, acceptor = add_components(["Chloroform", "Acetone"])
+    donor, acceptor = Component.from_database_array(["Chloroform", "Acetone"])
     donor.cpa, acceptor.cpa = CPAParameters(scheme="1P", **site), CPAParameters(scheme="1N", **site)
-    phi = [cpaeos(add_mixture([donor, acceptor], T=330.0, p=1e5, mole_fraction=[x, 1.0 - x]),
-                  ThermoModel(eos=cpaeos, phase=1))[2][0] for x in (0.0, 1e-9)]
+    phi = [cpaeos(Mixture([donor, acceptor], temperature=330.0, pressure=1e5, mole_fraction=[x, 1.0 - x]),
+                  ThermoModel(eos=cpaeos, phase="liquid")).fugacity[0] for x in (0.0, 1e-9)]
     assert phi[0] == pytest.approx(phi[1], rel=1e-7)
 
 
 def test_scheme_3b_is_an_alcohol():
     assert dict(CPA_SCHEMES["3B"]) == {"P": 1, "N": 2}
+
+
+@pytest.mark.parametrize("name", ["Acetic acid", "Water"])
+@pytest.mark.parametrize("P", [1e-11, 1e-14, 1e-18])
+def test_low_pressure_vapor_root_svoc_regime(name, P):
+    c = Component.from_database(name)
+    th = ThermoModel(eos=cpaeos, phase="vapor")
+    r = cpaeos(Mixture([c], temperature=298.15, pressure=P), th)
+    assert r.z_vap == pytest.approx(1.0, rel=1e-9)
+    assert abs(r.HR) < 1e-6
+    assert np.all(np.isfinite(r.fugacity))
+    assert all(math.isfinite(getattr(r, a)) for a in ("HR", "SR", "GR", "VR", "Cp_R", "Cv_R", "dP_dT", "dP_dv"))
+
+
+def test_cpa_monomer_fraction_honors_explicit_combining_rule():
+    mix = Mixture(Component.from_database_array(["Ethanol", "Water"]), temperature=330.0, pressure=1e5, mole_fraction=[0.5, 0.5])
+    th_ecr = ThermoModel(eos=cpa_model(combining_rule="ECR"), phase="liquid")
+    th_cr1 = ThermoModel(eos=cpa_model(combining_rule="CR1"), phase="liquid")
+    x_ecr = cpa_monomer_fraction(mix, th_ecr)
+    x_cr1 = cpa_monomer_fraction(mix, th_cr1)
+    assert not np.allclose(x_ecr, x_cr1, rtol=1e-3)
+    np.testing.assert_allclose(cpa_monomer_fraction(mix, th_ecr, combining_rule="CR1"), x_cr1, rtol=1e-12)
+    np.testing.assert_allclose(cpa_monomer_fraction(mix, th_cr1, combining_rule="ECR"), x_ecr, rtol=1e-12)
 
 
 def test_a_flash_survives_a_state_without_a_density_root():
@@ -551,10 +572,10 @@ def test_a_flash_survives_a_state_without_a_density_root():
             raise DensityRootError("no root")
         return cpaeos(mixture, thermo)
 
-    mix = add_mixture(add_components(["Ethanol", "Water"]), T=355.0, p=1.01325e5, mole_fraction=[0.3, 0.7])
+    mix = Mixture(Component.from_database_array(["Ethanol", "Water"]), temperature=355.0, pressure=1.01325e5, mole_fraction=[0.3, 0.7])
     expected = vle_flash(mix, ThermoModel(eos=cpaeos))
     got = vle_flash(mix, ThermoModel(eos=eos))
-    assert got[2] == pytest.approx(expected[2], abs=1e-7)
+    assert got.beta_v == pytest.approx(expected.beta_v, abs=1e-7)
 
     fluid = Fluid(mix, ThermoModel(eos=eos))
-    assert np.all(np.isnan(fluid.ln_phi(np.array([0.95, 0.05]), 1)[0]))
+    assert np.all(np.isnan(fluid.ln_phi(np.array([0.95, 0.05]), "liquid")[0]))

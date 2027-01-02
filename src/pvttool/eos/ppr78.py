@@ -22,9 +22,10 @@ from pvttool.classes.mixture import Mixture
 from pvttool.classes.thermo_model import ThermoModel
 from pvttool.eos._cubic import PR, critical_constants, evaluate, soave_alpha
 from pvttool.eos.pure import _kappa
+from pvttool.eos.result import EOSResult
 
 _DATA = Path(__file__).parent.parent / "data" / "ppr78.json"
-#: The key of ``Component.unifac_groups`` that holds the groups.
+#: The key of ``Component.groups`` that holds the groups.
 GROUPS = "E-PPR78"
 
 
@@ -44,10 +45,10 @@ def _groups(components) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     known, pairs = _table()
     counts = []
     for c in components:
-        g = c.unifac_groups.get(GROUPS)
+        g = c.groups.get(GROUPS)
         if not g:
             raise ValueError(f"E-PPR78: component {c.name!r} has no groups for it "
-                             f"(Component.unifac_groups[{GROUPS!r}])")
+                             f"(Component.groups[{GROUPS!r}])")
         unknown = set(g) - known
         if unknown:
             raise ValueError(f"E-PPR78: {c.name!r} has unknown groups {sorted(unknown)}")
@@ -154,10 +155,10 @@ def ppr78_kij(components: list, T: float) -> np.ndarray:
 def ppr78eos(
     mixture: Mixture,
     thermo: ThermoModel,
-) -> tuple[float, float, np.ndarray, float, dict]:
+) -> EOSResult:
     """The E-PPR78 equation of state: Peng-Robinson (1978) with predicted ``kij(T)``.
 
-    The groups of 198 components of the database are filled in (``Component.unifac_groups["E-PPR78"]``, such
+    The groups of 198 components of the database are filled in (``Component.groups["E-PPR78"]``, such
     as ``{"CH3": 2, "CH2": 1}`` for propane).  The mixing rule is its own; ``mixture.bip`` is not used.
     Some published group pairs (e.g. alkyne/alkene pairs with large ``|B/A - 1|``) extrapolate poorly far
     from 298.15 K; a ``RuntimeWarning`` is emitted when ``|kij| > 1``.
@@ -170,7 +171,7 @@ def ppr78eos(
 
     Returns
     -------
-    z_liq, z_vap, fugacity, HR, props
+    EOSResult
         As :func:`~pvttool.preos`.
 
     Raises
@@ -180,4 +181,4 @@ def ppr78eos(
     """
     Tc, _, omega = critical_constants(mixture)
     kij = _kij(mixture.components) if len(mixture.components) > 1 else None
-    return evaluate(mixture, dataclasses.replace(thermo, mixing_rule=1), PR, soave_alpha(_kappa("PR78", omega), Tc), kij)
+    return evaluate(mixture, dataclasses.replace(thermo, mixing_rule="vdw"), PR, soave_alpha(_kappa("PR78", omega), Tc), kij)

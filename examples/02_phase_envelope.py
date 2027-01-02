@@ -13,9 +13,9 @@ If matplotlib is installed (pip install "pvttool[examples]") a P-T plot is also 
 import numpy as np
 
 from pvttool import (
-    add_components,
-    add_mixture,
-    add_thermo,
+    Component,
+    Mixture,
+    ThermoModel,
     bubble_pressure,
     dew_pressure,
     phase_envelope,
@@ -24,10 +24,10 @@ from pvttool import (
 # ---------------------------------------------------------------------------
 # System: 30 mol% methane + 70 mol% propane
 # ---------------------------------------------------------------------------
-comps = add_components(["Methane", "Propane"])
-thermo = add_thermo()
+comps = Component.from_database_array(["Methane", "Propane"])
+thermo = ThermoModel()
 # T and P are not used by phase_envelope
-mix = add_mixture(comps, T=300.0, p=1e6, mole_fraction=[0.30, 0.70])
+mix = Mixture(comps, temperature=300.0, pressure=1e6, mole_fraction=[0.30, 0.70])
 
 env = phase_envelope(mix, thermo)
 bubble = env.is_bubble
@@ -54,9 +54,9 @@ print()
 print(f"{'T [K]':>8}  {'P_bub [bar]':>12}  {'P_dew [bar]':>12}")
 for T in (250.0, 300.0, 340.0, 348.0, 350.0):
     mix.temperature = T
-    P_bub, _, ok_bub = bubble_pressure(mix, thermo)
-    P_dew, _, ok_dew = dew_pressure(mix, thermo)
-    cells = [f"{P / 1e5:.3f}" if ok else "none" for P, ok in ((P_bub, ok_bub), (P_dew, ok_dew))]
+    bub = bubble_pressure(mix, thermo)
+    dew = dew_pressure(mix, thermo)
+    cells = [f"{r.P / 1e5:.3f}" if r.converged else "none" for r in (bub, dew)]
     print(f"{T:>8.1f}  {cells[0]:>12}  {cells[1]:>12}")
 print("At 348 K there is no bubble point, and a second (retrograde) dew point at higher pressure.")
 

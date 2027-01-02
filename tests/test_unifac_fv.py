@@ -5,16 +5,17 @@ import pytest
 
 from pvttool import (
     Component,
+    Mixture,
     ThermoModel,
-    UnifacError,
-    add_components,
-    add_mixture,
     binary_solubility,
     bubble_pressure,
-    extend_parameters,
     gamma_phi,
     saturated_liquid_volume,
     unifac_fv,
+)
+from pvttool.activity import (
+    UnifacError,
+    extend_parameters,
     unifac_fv_gammas,
     unifac_fv_model,
     unifac_gammas,
@@ -22,9 +23,9 @@ from pvttool import (
 
 
 def _hexane_hexadecane():
-    comps = add_components(["n-Hexane", "n-Hexadecane"])
+    comps = Component.from_database_array(["n-Hexane", "n-Hexadecane"])
     T = 298.15
-    groups = [c.unifac_groups["UNIFAC"] for c in comps]
+    groups = [c.groups["UNIFAC"] for c in comps]
     vols = [float(saturated_liquid_volume(c.Tc, c.acentric_factor, T, c.Vc)) for c in comps]
     return comps, T, groups, vols
 
@@ -71,13 +72,14 @@ def test_unifac_fv_validation_errors():
 
 
 def test_unifac_fv_integrates_with_gamma_phi_and_binary_solubility():
-    comps = add_components(["n-Hexane", "Ethanol"])
-    mix = add_mixture(comps, 323.15, 7e4, [0.5, 0.5])
-    P, y, ok = bubble_pressure(mix, ThermoModel(eos=gamma_phi, activity_model=unifac_fv))
-    assert ok and 4e4 < P < 1e5 and 0.4 < y[0] < 0.9
+    comps = Component.from_database_array(["n-Hexane", "Ethanol"])
+    mix = Mixture(comps, 323.15, 7e4, [0.5, 0.5])
+    bub = bubble_pressure(mix, ThermoModel(eos=gamma_phi, activity_model=unifac_fv))
+    assert bub.converged and 4e4 < bub.P < 1e5 and 0.4 < bub.incipient[0] < 0.9
 
-    tol, water = add_components(["Toluene", "Water"])
-    sol = binary_solubility(298.15, tol, water, unifac_fv)
+    tol, water = Component.from_database_array(["Toluene", "Water"])
+    with pytest.warns(RuntimeWarning, match="aqueous"):
+        sol = binary_solubility(298.15, tol, water, unifac_fv)
     assert sol.state == "lle" and 0.0 < sol.x1 < sol.x1_rich < 1.0
 
 
@@ -85,7 +87,7 @@ def test_unifac_fv_integrates_with_gamma_phi_and_binary_solubility():
 def test_unifac_fv_rejects_tables_without_van_der_waals_volumes(variant):
     """Dortmund's n-hexane has r = 3.795, against 4.50 from van der Waals volumes: a wrong free volume."""
     comps, T, _, vols = _hexane_hexadecane()
-    groups = [c.unifac_groups[variant] for c in comps]
+    groups = [c.groups[variant] for c in comps]
     for table in (variant, extend_parameters(variant)):
         with pytest.raises(UnifacError, match="van der Waals"):
             unifac_fv_model(table)
@@ -99,3 +101,22 @@ def test_unifac_fv_accepts_original_tables(variant):
     x = np.array([0.5, 0.5])
     expected = unifac_fv_gammas(T, x, groups, vols)[1]
     np.testing.assert_allclose(unifac_fv_model(extend_parameters(variant, variant=variant))(T, x, comps)[1], expected)
+
+
+def test_unifac_fv_warns_only_for_aqueous_mixtures():
+    import warnings
+
+    comps, T, groups, vols = _hexane_hexadecane()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        unifac_fv_gammas(T, [0.5, 0.5], groups, vols, "UNIFAC")
+        unifac_fv_gammas(T, [0.5, 0.5], [{1: 2, 2: 4}, {16: 1}], [vols[0], vols[1]], "UNIFAC-LLE")
+
+    # UNIFAC-LLE uses subgroup 17 for H2O (16 is P2).
+    with pytest.warns(RuntimeWarning, match="aqueous"):
+        unifac_fv_gammas(T, [0.5, 0.5], [{1: 2, 2: 4}, {17: 1}], [vols[0], 18.1e-6], "UNIFAC-LLE")
+
+    # Pure water is not a mixture.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        unifac_fv_gammas(T, [1.0], [{16: 1}], [18.1e-6], "UNIFAC")

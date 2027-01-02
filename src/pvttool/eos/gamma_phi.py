@@ -15,8 +15,8 @@ from pvttool._jet import Jet2
 from pvttool.classes.component import Component
 from pvttool.classes.mixture import Mixture
 from pvttool.classes.thermo_model import ThermoModel
-from pvttool.eos._cubic import PROPERTIES
-from pvttool.volume import saturated_liquid_volume
+from pvttool.eos.result import EOSResult
+from pvttool.volume import group_liquid_volume, saturated_liquid_volume
 
 
 class VapourPressureError(ValueError):
@@ -88,15 +88,20 @@ def _ln_psat_dT(components, T: float) -> tuple[np.ndarray, np.ndarray, np.ndarra
 
 def _volume(c, T: float) -> float:
     """Molar volume of the saturated liquid [m³/mol]."""
+    if np.isfinite(c.Vc) and c.Vc > 0.0:
+        return float(saturated_liquid_volume(c.Tc, c.acentric_factor, T, c.Vc))
+    v_grp = float(group_liquid_volume(c, T))
+    if np.isfinite(v_grp) and v_grp > 0.0:
+        return v_grp
     z = 0.29056 - 0.08775 * c.acentric_factor
-    v_c = c.Vc if np.isfinite(c.Vc) else R * c.Tc * z / c.Pc
+    v_c = R * c.Tc * z / c.Pc
     return float(saturated_liquid_volume(c.Tc, c.acentric_factor, T, v_c))
 
 
 def gamma_phi(
     mixture: Mixture,
     thermo: ThermoModel,
-) -> tuple[float, float, np.ndarray, float, dict]:
+) -> EOSResult:
     """Modified Raoult's law, ``y_i P = x_i gamma_i P_sat,i``, in the form of an equation of state.
 
     Use it as ``ThermoModel(eos=gamma_phi, activity_model=...)`` with any activity model: ``unifac`` and
@@ -119,14 +124,10 @@ def gamma_phi(
 
     Returns
     -------
-    z_liq, z_vap : float
-        ``P v / R T`` of the liquid (Yamada and Gunn's volumes, additive) and 1.
-    fugacity : np.ndarray, shape (n,)
-        ``gamma_i P_sat,i / P`` of the liquid, or 1.
-    HR : float
-        Enthalpy relative to the ideal gas [J/mol].
-    props : dict
-        As :func:`~pvttool.preos`.  The liquid's ``Cv_R``, ``dP_dT`` and ``dP_dv`` are NaN.
+    EOSResult
+        With ``z_liq = P v / R T`` (Yamada-Gunn volumes, additive), ``z_vap = 1.0``, and
+        ``fugacity = gamma_i P_sat,i / P`` (liquid) or ``1.0`` (vapor).  The liquid's
+        ``Cv_R``, ``dP_dT`` and ``dP_dv`` are NaN.
 
     Raises
     ------
@@ -138,8 +139,8 @@ def gamma_phi(
     x = np.asarray(mixture.mole_fraction, dtype=float)
     components = mixture.components
 
-    liquid = thermo.phase == 1
-    if thermo.residual_switch == 1 and liquid:
+    liquid = thermo.phase == "liquid"
+    if thermo.compute_residuals and liquid:
         ln_p0, ln_p1, ln_p2 = _ln_psat_dT(components, T)
         if len(components) == 1:
             g_jet = Jet2(0.0, 0.0, 0.0)
@@ -162,12 +163,22 @@ def gamma_phi(
         d1 = float(g_jet.d1) + float(x @ ln_p1)
         d2 = float(g_jet.d2) + float(x @ ln_p2)
         z_liq = P / (R * T) * float(x @ [_volume(c, T) for c in components])
-        fugacity = np.exp(here) / P if thermo.fugacity_switch == 1 else np.zeros(len(x))
+        fugacity = np.exp(here) / P if thermo.compute_fugacity else np.zeros(len(x))
         HR, GR = -R * T**2 * d1, R * T * (mid - np.log(P))
-        props = {"HR": HR, "SR": (HR - GR) / T, "GR": GR, "VR": R * T * (z_liq - 1.0) / P,
-                 "Cp_R": -R * (2.0 * T * d1 + T**2 * d2),
-                 "Cv_R": float("nan"), "dP_dT": float("nan"), "dP_dv": float("nan")}
-        return z_liq, 1.0, fugacity, props["HR"], props
+        return EOSResult(
+            z_liq=float(z_liq),
+            z_vap=1.0,
+            Z=float(z_liq),
+            fugacity=fugacity,
+            HR=float(HR),
+            SR=float((HR - GR) / T),
+            GR=float(GR),
+            VR=float(R * T * (z_liq - 1.0) / P),
+            Cp_R=float(-R * (2.0 * T * d1 + T**2 * d2)),
+            Cv_R=math.nan,
+            dP_dT=math.nan,
+            dP_dv=math.nan,
+        )
 
     def ln_f(temperature):
         """``ln(gamma P_sat)``."""
@@ -177,12 +188,28 @@ def gamma_phi(
         return np.log(gamma) + _ln_psat(components, temperature)
 
     here = ln_f(T)            # for the vapour too, so that the range of the model is the same
-    z_liq = P / (R * T) * float(x @ [_volume(c, T) for c in components])
+    z_liq = float(P / (R * T) * float(x @ [_volume(c, T) for c in components]))
     fugacity = np.zeros(len(x))
-    if thermo.fugacity_switch == 1:
+    if thermo.compute_fugacity:
         fugacity = np.exp(here) / P if liquid else np.ones(len(x))
-    if thermo.residual_switch != 1:
-        props = dict.fromkeys(PROPERTIES, float("nan"))
-    else:
-        props = dict.fromkeys(PROPERTIES, 0.0) | {"dP_dT": P / T, "dP_dv": -P**2 / (R * T)}
-    return z_liq, 1.0, fugacity, props["HR"], props
+    if not thermo.compute_residuals:
+        return EOSResult(
+            z_liq=z_liq,
+            z_vap=1.0,
+            Z=z_liq if liquid else 1.0,
+            fugacity=fugacity,
+        )
+    return EOSResult(
+        z_liq=z_liq,
+        z_vap=1.0,
+        Z=z_liq if liquid else 1.0,
+        fugacity=fugacity,
+        HR=0.0,
+        SR=0.0,
+        GR=0.0,
+        VR=0.0,
+        Cp_R=0.0,
+        Cv_R=0.0,
+        dP_dT=float(P / T),
+        dP_dv=float(-P**2 / (R * T)),
+    )

@@ -1,12 +1,46 @@
-"""Partition coefficients (pvttool.activity.partition)."""
+"""Partition coefficients, Henry's law, transfer enthalpies, screening, and unit conversions."""
+import math
+
 import numpy as np
 import pytest
 
 from pvttool import (
+    BIP,
+    Component,
+    PartitionResult,
+    ThermoModel,
+    air_liquid_partition,
     air_water_partition,
-    excess_enthalpy_infinite_many,
+    cpaeos,
     gamma_infinite_many,
+    gamma_phi,
+    henrys_constant,
+    liquid_liquid_partition,
+    nrtl,
+    octanol_water_partition,
     partition_coefficient,
+    pcsafteos,
+    psrkeos,
+    unifac,
+    unifac_dortmund,
+    unifac_fv,
+    uniquac,
+    vtpreos,
+    wilson,
+)
+from pvttool.activity import (
+    air_liquid_transfer_enthalpy,
+    excess_enthalpy_infinite_many,
+    mass_conc_to_molar,
+    mass_conc_to_mole_fraction,
+    molar_to_mass_conc,
+    molar_to_mole_fraction,
+    mole_fraction_to_mass_conc,
+    mole_fraction_to_molar,
+    partition_many,
+    solubility_many,
+    solution_enthalpy,
+    transfer_enthalpy,
 )
 from pvttool._constants import R
 
@@ -59,3 +93,223 @@ def test_temperature_dependence_is_the_transfer_enthalpy():
 def test_lists_are_accepted():
     np.testing.assert_allclose(partition_coefficient([2.0, 4.0], 1e-4, [200.0, 400.0], 2e-5), 20.0)
     assert air_water_partition([280.0, 300.0], [1e3, 1e3], V_W, [1e3, 2e3]).shape == (2,)
+
+
+# --- Henry's constant and air-liquid partition ----------------------------------------------
+
+@pytest.mark.parametrize("model", [
+    "UNIFAC 2.0",
+    "Dortmund 2.0",
+    ThermoModel(eos=gamma_phi, activity_model=unifac),
+    ThermoModel(eos=psrkeos),
+    ThermoModel(eos=vtpreos),
+    ThermoModel(eos=cpaeos),
+    ThermoModel(eos=pcsafteos),
+])
+def test_henrys_constant_and_air_liquid_partition_benzene(model):
+    benz, wat = Component.from_database_array(["Benzene", "Water"])
+    h_c = henrys_constant(benz, wat, T=T, model=model, basis="concentration")
+    h_x = henrys_constant(benz, wat, T=T, model=model, basis="mole_fraction")
+    k_aw = air_liquid_partition(benz, wat, T=T, model=model)
+    assert h_c > 0 and h_x > 0 and k_aw == pytest.approx(h_c / (R * T), rel=1e-12)
+    assert 50.0 < h_c < 5000.0
+
+
+def test_henrys_constant_supercritical_gases_eos():
+    wat = Component.from_database("Water")
+    for gas_name in ("Carbon dioxide", "Methane"):
+        gas = Component.from_database(gas_name)
+        for eos in (psrkeos, pcsafteos):
+            h_x = henrys_constant(gas, wat, T=T, model=ThermoModel(eos=eos), basis="mole_fraction")
+            h_c = henrys_constant(gas, wat, T=T, model=ThermoModel(eos=eos), basis="concentration")
+            assert math.isfinite(h_x) and h_x > 1e6
+            assert math.isfinite(h_c) and h_c > 10.0
+
+
+def test_henrys_constant_errors():
+    benz, wat = Component.from_database_array(["Benzene", "Water"])
+    with pytest.raises(ValueError, match="unknown basis"):
+        henrys_constant(benz, wat, T=T, basis="bad")
+    co2 = Component.from_database("Carbon dioxide")
+    with pytest.raises(ValueError, match="critical temperature"):
+        henrys_constant(co2, wat, T=320.0, model="UNIFAC")
+
+
+# --- Liquid-liquid and octanol-water partitioning -------------------------------------------
+
+@pytest.mark.parametrize("model", ["UNIFAC 2.0", "Dortmund 2.0"])
+def test_octanol_water_partition_triangle_and_benzene(model):
+    benz = Component.from_database("Benzene")
+    res = octanol_water_partition(benz, T=T, model=model, compute_enthalpy=True)
+    assert isinstance(res, PartitionResult)
+    assert res.log10_K == pytest.approx(2.13, abs=0.45)
+    assert res.log10_K == pytest.approx(math.log10(res.K), rel=1e-12)
+    assert res.x_a[0] > 0.6 and res.x_b[0] < 0.01
+    assert res.dH_transfer is not None and math.isfinite(res.dH_transfer)
+
+    octl, wat = Component.from_database_array(["1-Octanol", "Water"])
+    k_aw = air_liquid_partition(benz, [octl, wat], res.x_b, T=T, model=model, v_liquid=res.v_b)
+    k_oa = 1.0 / air_liquid_partition(benz, [octl, wat], res.x_a, T=T, model=model, v_liquid=res.v_a)
+    assert k_oa * k_aw == pytest.approx(res.K, rel=1e-12)
+
+    dry = octanol_water_partition(benz, T=T, model=model, wet=False)
+    np.testing.assert_allclose(dry.x_a, [1.0, 0.0])
+    np.testing.assert_allclose(dry.x_b, [0.0, 1.0])
+
+
+@pytest.mark.parametrize("eos", [psrkeos, vtpreos, cpaeos, pcsafteos])
+def test_octanol_water_partition_eos_and_triangle(eos):
+    benz, octl, wat = Component.from_database_array(["Benzene", "1-Octanol", "Water"])
+    th = ThermoModel(eos=eos)
+    res = octanol_water_partition(benz, T=T, model=th)
+    assert 0.5 < res.log10_K < 4.5
+    assert res.x_a[0] > 0.5 and res.x_b[0] < 0.01
+    k_aw = air_liquid_partition(benz, [octl, wat], res.x_b, T=T, model=th, v_liquid=res.v_b)
+    k_oa = 1.0 / air_liquid_partition(benz, [octl, wat], res.x_a, T=T, model=th, v_liquid=res.v_a)
+    assert k_oa * k_aw == pytest.approx(res.K, rel=1e-12)
+
+
+# --- Exact transfer and solution enthalpies -------------------------------------------------
+
+def _fd_slope_invT(fn, t, h=0.05):
+    return (math.log(fn(t + h)) - math.log(fn(t - h))) / (1.0 / (t + h) - 1.0 / (t - h))
+
+
+def _nrtl_bip_3():
+    bip = BIP(3)
+    bip.nrtl_cons = np.array([[0.0, 1200.0, 4500.0], [900.0, 0.0, 2100.0], [6000.0, 3200.0, 0.0]])
+    bip.nrtl_tdep = np.array([[0.0, 1.5, -2.0], [0.8, 0.0, -1.2], [-3.0, 0.5, 0.0]])
+    bip.nrtl_alfa = np.array([[0.0, 0.3, 0.2], [0.3, 0.0, 0.3], [0.2, 0.3, 0.0]])
+    return bip
+
+
+def _uniquac_bip_3():
+    bip = BIP(3)
+    bip.uniquac_cons = np.array([[0.0, 500.0, 1800.0], [-200.0, 0.0, 800.0], [2200.0, 600.0, 0.0]])
+    bip.uniquac_tdep = np.array([[0.0, 0.4, -0.5], [0.3, 0.0, -0.2], [-0.4, 0.1, 0.0]])
+    return bip
+
+
+def _wilson_bip_3():
+    bip = BIP(3)
+    bip.wilson_cons = np.array([[1.0, 0.4, 0.15], [0.7, 1.0, 0.5], [0.2, 0.8, 1.0]])
+    bip.wilson_tdep = np.array([[0.0, 5e-4, 2e-4], [3e-4, 0.0, 4e-4], [1e-4, 6e-4, 0.0]])
+    return bip
+
+
+@pytest.mark.parametrize("model, bip_fn", [
+    ("UNIFAC", None),
+    ("Dortmund", None),
+    (nrtl, _nrtl_bip_3),
+    (uniquac, _uniquac_bip_3),
+    (wilson, _wilson_bip_3),
+    (ThermoModel(eos=gamma_phi, activity_model=unifac_dortmund), None),
+    (ThermoModel(eos=psrkeos), None),
+    (ThermoModel(eos=vtpreos), None),
+    (ThermoModel(eos=cpaeos), None),
+    (ThermoModel(eos=pcsafteos), None),
+])
+def test_transfer_enthalpy_matches_vant_hoff(model, bip_fn):
+    benz, octl, wat = Component.from_database_array(["Benzene", "1-Octanol", "Water"])
+    bip = bip_fn() if bip_fn is not None else None
+    xa, xb = np.array([0.73, 0.27]), np.array([0.0, 1.0])
+    dh_ow = transfer_enthalpy(benz, octl, wat, xa, xb, T=T, model=model, bip=bip)
+    dh_aw = air_liquid_transfer_enthalpy(benz, [octl, wat], xb, T=T, model=model, bip=bip)
+    dh_oa = -air_liquid_transfer_enthalpy(benz, [octl, wat], xa, T=T, model=model, bip=bip)
+    # Enthalpy triangle closure
+    assert dh_ow == pytest.approx(dh_aw + dh_oa, rel=1e-9, abs=1e-6)
+
+    # Check K_ow at fixed volumes against van 't Hoff slope
+    slope_ow = _fd_slope_invT(
+        lambda t: liquid_liquid_partition(benz, octl, wat, t, model, x_a=xa, x_b=xb, v_a=V_O, v_b=V_W, bip=bip).K,
+        T,
+    )
+    assert slope_ow == pytest.approx(-dh_ow / R, rel=1e-5)
+
+    # Check H_x (mole-fraction Henry's constant) against dH_aw
+    slope_aw = _fd_slope_invT(
+        lambda t: henrys_constant(benz, [octl, wat], xb, t, model, bip=bip, basis="mole_fraction"),
+        T,
+    )
+    assert slope_aw == pytest.approx(-dh_aw / R, rel=1e-5)
+
+
+def test_transfer_enthalpy_unifac_fv_and_solution_enthalpy():
+    hex_c, hd_c, oct_c = Component.from_database_array(["n-Hexane", "n-Hexadecane", "n-Octane"])
+    xa, xb = np.array([0.8, 0.2]), np.array([0.1, 0.9])
+    dh = transfer_enthalpy(hex_c, hd_c, oct_c, xa, xb, T=T, model=unifac_fv)
+    slope = _fd_slope_invT(
+        lambda t: liquid_liquid_partition(hex_c, hd_c, oct_c, t, unifac_fv, x_a=xa, x_b=xb, v_a=1e-4, v_b=1e-4).K,
+        T,
+    )
+    assert slope == pytest.approx(-dh / R, rel=1e-5)
+
+    # Solution enthalpy (liquid & solid) for Naphthalene in Benzene
+    naph, benz = Component.from_database_array(["Naphthalene", "Benzene"])
+    h_liq = solution_enthalpy(naph, benz, T=T, model="Dortmund", solid=False)
+    h_sol = solution_enthalpy(naph, benz, T=T, model="Dortmund", solid=True, dCp=0.0)
+    h_sol_ent = solution_enthalpy(naph, benz, T=T, model="Dortmund", solid=True, dCp="entropy")
+    assert h_sol == pytest.approx(h_liq + naph.dH_fus, rel=1e-12)
+    assert h_sol_ent == pytest.approx(h_liq + naph.dH_fus * (T / naph.Tm), rel=1e-12)
+
+    # EOS solution enthalpy vs van 't Hoff of gamma_inf = phi_inf / phi_pure
+    wat = Component.from_database("Water")
+    h_eos = solution_enthalpy(benz, wat, T=T, model=ThermoModel(eos=psrkeos))
+    slope_g = _fd_slope_invT(lambda t: gamma_infinite_many(t, [benz], [wat], None, ThermoModel(eos=psrkeos))[0][0, 0], T)
+    assert slope_g == pytest.approx(h_eos / R, rel=1e-5)
+
+
+# --- Batch screening ------------------------------------------------------------------------
+
+def test_batch_screening_gamma_solubility_and_partition():
+    benz, hex_c, naph, octl, wat, ch4 = Component.from_database_array(
+        ["Benzene", "n-Hexane", "Naphthalene", "1-Octanol", "Water", "Methane"]
+    )
+    # gamma_infinite_many with Components, UNIFAC, callable, and EOS
+    g_u, err_u = gamma_infinite_many(T, [benz, None, naph], [wat, octl], WET, "UNIFAC 2.0")
+    assert g_u.shape == (3, 2) and err_u[0] is None and err_u[1] == "no groups" and err_u[2] is None
+    assert np.isnan(g_u[1]).all()
+
+    g_p, err_p = gamma_infinite_many(T, [benz, ch4], [wat], None, ThermoModel(eos=psrkeos))
+    assert err_p[0] is None and g_p[0, 0] > 100.0
+    assert err_p[1] is not None and np.isnan(g_p[1, 0])  # Methane is supercritical at 298.15 K
+
+    # solubility_many (single and mixed solvent)
+    s_res, s_err = solubility_many(T, [benz, hex_c, None], wat, model="UNIFAC 2.0")
+    assert s_err[0] is None and s_err[1] is None and s_err[2] == "no solute"
+    assert s_res[0].state == "lle" and s_res[1].state == "lle"
+
+    ms_res, ms_err = solubility_many(T, [naph, None], [wat, octl], x_solvent=[0.9, 0.1], model="UNIFAC 2.0")
+    assert ms_err[0] is None and ms_res[0].state == "slle" and ms_err[1] == "no solute"
+
+    # partition_many
+    p_res, p_err = partition_many([benz, hex_c, None], octl, wat, T=T, model="UNIFAC 2.0", compute_enthalpy=True)
+    assert p_err[0] is None and p_err[1] is None and p_err[2] == "no solute"
+    assert isinstance(p_res[0], PartitionResult) and p_res[0].dH_transfer is not None
+    assert p_res[1].log10_K > p_res[0].log10_K
+
+    pe_res, pe_err = partition_many([benz, naph], octl, wat, T=T, model=ThermoModel(eos=psrkeos))
+    assert pe_err[0] is None and pe_res[0].K > 1.0
+
+
+# --- Concentration conversion helpers -------------------------------------------------------
+
+def test_concentration_conversions_roundtrip_and_benzene():
+    benz = Component.from_database("Benzene")
+    v_w = 1.807e-5
+    x = np.array([1e-6, 4.09e-4, 1e-3])
+
+    c_dil = mole_fraction_to_molar(x, v_w)
+    np.testing.assert_allclose(molar_to_mole_fraction(c_dil, v_w), x, rtol=1e-14)
+
+    c_mix = mole_fraction_to_molar(x, v_w, v_solute=8.94e-5)
+    np.testing.assert_allclose(molar_to_mole_fraction(c_mix, v_w, v_solute=8.94e-5), x, rtol=1e-14)
+
+    mg_l = molar_to_mass_conc(c_dil, benz)
+    np.testing.assert_allclose(mass_conc_to_molar(mg_l, benz.MW), c_dil, rtol=1e-14)
+
+    np.testing.assert_allclose(
+        mass_conc_to_mole_fraction(mole_fraction_to_mass_conc(x, v_w, benz), v_w, benz), x, rtol=1e-14
+    )
+    # Benzene solubility in water ~1770 mg/L (x ~ 4.09e-4)
+    assert float(mole_fraction_to_mass_conc(4.09e-4, v_w, benz)) == pytest.approx(1770.0, rel=0.02)

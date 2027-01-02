@@ -194,10 +194,14 @@ def trace(fluid: Fluid, start: Point, tol: float = 1e-9, max_points: int = 1000
                 found = b
                 break
             if jump:
-                b, iterations = solve(fluid, _mirror(fluid, a), not a.bubble, -1, tol, 15, r_min)
-                if (b is not None and a.r * b.r < 0.0
-                        and np.abs(a.X[:n] + b.X[:n]).max() < 0.5 * np.abs(a.X[:n]).max()):
-                    found = b
+                mirror_X = _mirror(fluid, a)
+                for spec in (-1, main):
+                    b, iterations = solve(fluid, mirror_X, not a.bubble, spec, tol, 15, r_min)
+                    if (b is not None and a.r * b.r < 0.0
+                            and np.abs(a.X[:n] + b.X[:n]).max() < 0.5 * np.abs(a.X[:n]).max()):
+                        found = b
+                        break
+                if found is not None:
                     break
                 across = False
                 continue

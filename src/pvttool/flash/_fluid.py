@@ -12,7 +12,7 @@ from pvttool.classes.thermo_model import ThermoModel
 from pvttool.eos._roots import DensityRootError
 from pvttool.eos.gamma_phi import VapourPressureError
 
-LIQUID, VAPOR, STABLE = 1, 2, 0
+LIQUID, VAPOR, STABLE = "liquid", "vapor", "stable"
 
 #: Step of the central differences in ln n, ln T and ln P.
 _H = 1e-5
@@ -37,7 +37,7 @@ class Fluid:
         self._thermo = {}
         for phase in (LIQUID, VAPOR):
             th = copy.copy(thermo)
-            th.phase, th.fugacity_switch, th.residual_switch = phase, 1, 0
+            th.phase, th.compute_fugacity, th.compute_residuals = phase, True, False
             self._thermo[phase] = th
         comps = [c for c, a in zip(mixture.components, self.active) if a]
         self.components = comps
@@ -82,7 +82,8 @@ class Fluid:
         # Far from a solution the state can overflow; the callers check for NaN
         with np.errstate(all="ignore"):
             try:
-                z_liq, z_vap, phi, _, _ = th.eos(m, th)
+                res = th.eos(m, th)
+                z_liq, z_vap, phi = res.z_liq, res.z_vap, res.fugacity
             except (np.linalg.LinAlgError, DensityRootError):
                 return np.full(self.n, np.nan), np.nan, np.nan
             except VapourPressureError:
@@ -94,11 +95,11 @@ class Fluid:
             ln_phi = np.log(phi[self.active])
         return np.where(np.isfinite(ln_phi), ln_phi, np.nan), z_liq, z_vap
 
-    def ln_phi(self, n, phase, T=None, P=None) -> tuple[np.ndarray, float, int]:
+    def ln_phi(self, n, phase, T=None, P=None) -> tuple[np.ndarray, float, str]:
         """``ln phi``, the compressibility factor and the phase (for ``STABLE``, the one chosen) of
         a phase with mole numbers ``n`` (of any sum)."""
         T, P = T or self.T, P or self.P
-        ln_phi, z_liq, z_vap = self._call(n, phase or LIQUID, T, P)
+        ln_phi, z_liq, z_vap = self._call(n, LIQUID if phase == STABLE else phase, T, P)
         if phase != STABLE:
             return ln_phi, (z_liq if phase == LIQUID else z_vap), phase
         if z_liq == z_vap:
